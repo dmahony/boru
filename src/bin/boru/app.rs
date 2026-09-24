@@ -82,6 +82,9 @@ pub(crate) use rooms::*;
 mod home;
 pub(crate) use home::*;
 
+mod social_ui;
+pub(crate) use social_ui::*;
+
 mod home_tunnels;
 pub(crate) use home_tunnels::*;
 
@@ -3582,6 +3585,7 @@ pub(crate) struct FriendProfileDependency {
     pub(crate) has_catalogue: bool,
     pub(crate) recent_messages: Vec<String>,
     pub(crate) shared_services: Vec<FriendProfileServiceRow>,
+    pub(crate) social_feed: SocialFeedSnapshot,
 }
 
 /// One renderable row of the Discover Rooms browse surface — a Hash-friendly

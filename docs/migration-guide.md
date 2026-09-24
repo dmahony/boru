@@ -95,7 +95,7 @@ sequence. Each migration runs in its own transaction and is recorded in the
 `schema_version` table. If a migration crashes mid-way, the next `open()`
 re-runs only the unapplied versions.
 
-The application starts at V1 and migrates forward through V2, V3, ..., V28.
+The application starts at V1 and migrates forward through V2, V3, ..., V29.
 See [`message-storage-design.md`](message-storage-design.md) for the full
 schema history.
 
