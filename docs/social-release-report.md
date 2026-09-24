@@ -1,0 +1,25 @@
+# Boru profiles/newsfeed release report
+
+Date: 2026-09-24
+
+## Verified in this checkout
+
+- The existing persistent Boru identity, profile wire, friends store, SQLite migration runner, chat/file/call paths, and Iced home/profile surfaces were reused.
+- The local social service persists posts through the managed SQLite database, allocates an author sequence, deduplicates request IDs, filters home feeds to the local author plus accepted feed-visible friends, and applies terminal author-only deletion tombstones.
+- Home and profile projections use the same `SocialService` read path and hide deleted posts.
+- Profile presence continues to use the existing profile update path; no second identity or transport was introduced.
+- GUI binary compilation passed remotely with `/home/dan/bin/rb check --features gui --bin boru --quiet`.
+- Focused social tests passed remotely with `/home/dan/bin/rb test --lib social --no-fail-fast`: 2 passed, 0 failed.
+- Added `social_protocol` as the single versioned, domain-separated wire contract: bounded capability/recent/changes/ack frames, signed create/delete events, strict version/signature checks, and response limits. `/home/dan/bin/rb test --lib social_protocol --no-fail-fast -q`: 3 passed, 0 failed.
+
+## Known release gaps
+
+The first-release gate is not met by this checkout. In particular, there is no dedicated authenticated social protocol or sync worker, signed social wire create/delete records, durable social outbox/acknowledgement path, catch-up/gap recovery, private social-image transfer, owner composer/post/delete actions, feed pagination/mute controls, or two-peer restart/reconnect acceptance matrix. The current UI is a read-only projection of locally committed social rows.
+
+These gaps are intentionally recorded rather than represented as delivered functionality. The current implementation must not claim remote recipient delivery, offline author-history availability, or private image availability until those paths are implemented and tested.
+
+## Existing verification caveats
+
+- `just` is unavailable in the build environment, so the documented `just check-gui` recipe could not be used.
+- GUI compilation emits many pre-existing unused/dead-code warnings; it completed without errors.
+- The full library suite is not a bounded social verification command and includes long-running existing integration tests; the focused social test command above is the evidence for this slice.
