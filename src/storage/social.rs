@@ -17,6 +17,23 @@ pub struct SocialPostRow {
     pub deleted: bool,
 }
 
+/// Durable social event projection, including deletion tombstones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocialEventRow {
+    /// Stable post identifier.
+    pub post_id: Vec<u8>,
+    /// Author identity bytes.
+    pub author_id: Vec<u8>,
+    /// Author sequence.
+    pub author_seq: u64,
+    /// Creation timestamp.
+    pub created_at_ms: u64,
+    /// Deletion timestamp when tombstoned.
+    pub deleted_at_ms: Option<u64>,
+    /// Body, absent for a tombstone.
+    pub body: Option<String>,
+}
+
 /// Result of an idempotent social-post write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SocialPostWriteResult {
@@ -52,6 +69,39 @@ pub struct SocialSyncOutboxRow {
 }
 
 impl Storage {
+    pub(crate) fn list_social_events_after(
+        &self,
+        author: &[u8; 32],
+        after_seq: u64,
+        limit: usize,
+    ) -> Result<Vec<SocialEventRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT post_id, author_id, author_seq, created_at_ms, deleted_at_ms, body
+             FROM social_posts WHERE author_id = ?1 AND author_seq > ?2
+             ORDER BY author_seq ASC LIMIT ?3",
+            )
+            .std_context("prepare social event history")?;
+        let rows = stmt
+            .query_map(
+                params![author.as_slice(), after_seq as i64, limit.min(100) as i64],
+                |row| {
+                    Ok(SocialEventRow {
+                        post_id: row.get(0)?,
+                        author_id: row.get(1)?,
+                        author_seq: row.get::<_, i64>(2)? as u64,
+                        created_at_ms: row.get::<_, i64>(3)? as u64,
+                        deleted_at_ms: row.get::<_, Option<i64>>(4)?.map(|v| v as u64),
+                        body: row.get(5)?,
+                    })
+                },
+            )
+            .std_context("query social event history")?;
+        rows.map(|row| row.std_context("read social event history row"))
+            .collect()
+    }
+
     pub(crate) fn enqueue_social_sync(
         &self,
         peer_id: &[u8; 32],

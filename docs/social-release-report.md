@@ -12,10 +12,11 @@ Date: 2026-09-24
 - Focused social tests passed remotely with `/home/dan/bin/rb test --lib social --no-fail-fast -q`: 6 passed, 0 failed.
 - Added `social_protocol` as the single versioned, domain-separated wire contract: bounded capability/recent/changes/ack frames, signed create/delete events, strict version/signature checks, and response limits. `/home/dan/bin/rb test --lib social_protocol --no-fail-fast -q`: 3 passed, 0 failed.
 - Added SQLite schema v30 durable social-sync outbox rows with idempotent enqueue, due-row reads, retry bookkeeping, and stored-ACK completion. Signed remote events are verified and accepted only from accepted friends before being applied idempotently to the local timeline.
+- Registered the social ALPN in the desktop router and added a bounded QUIC request/response handler. Incoming peers must be accepted friends; publish events are signature-checked and applied before a stored acknowledgement is returned, while recent pages are signed from the existing local projection.
 
 ## Known release gaps
 
-The first-release gate is not met by this checkout. In particular, there is no dedicated authenticated social protocol or sync worker, signed social wire create/delete records, durable social outbox/acknowledgement path, catch-up/gap recovery, private social-image transfer, owner composer/post/delete actions, feed pagination/mute controls, or two-peer restart/reconnect acceptance matrix. The current UI is a read-only projection of locally committed social rows.
+The first-release gate is not met by this checkout. In particular, there is no outbound social scheduler/client consuming the durable outbox, complete signed deletion/catch-up/gap recovery, private social-image transfer, owner composer/post/delete actions, feed pagination/mute controls, or two-peer restart/reconnect acceptance matrix. The current UI is a read-only projection of locally committed social rows.
 
 These gaps are intentionally recorded rather than represented as delivered functionality. The current implementation must not claim remote recipient delivery, offline author-history availability, or private image availability until those paths are implemented and tested.
 
