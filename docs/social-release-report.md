@@ -9,8 +9,9 @@ Date: 2026-09-24
 - Home and profile projections use the same `SocialService` read path and hide deleted posts.
 - Profile presence continues to use the existing profile update path; no second identity or transport was introduced.
 - GUI binary compilation passed remotely with `/home/dan/bin/rb check --features gui --bin boru --quiet`.
-- Focused social tests passed remotely with `/home/dan/bin/rb test --lib social --no-fail-fast`: 2 passed, 0 failed.
+- Focused social tests passed remotely with `/home/dan/bin/rb test --lib social --no-fail-fast -q`: 6 passed, 0 failed.
 - Added `social_protocol` as the single versioned, domain-separated wire contract: bounded capability/recent/changes/ack frames, signed create/delete events, strict version/signature checks, and response limits. `/home/dan/bin/rb test --lib social_protocol --no-fail-fast -q`: 3 passed, 0 failed.
+- Added SQLite schema v30 durable social-sync outbox rows with idempotent enqueue, due-row reads, retry bookkeeping, and stored-ACK completion. Signed remote events are verified and accepted only from accepted friends before being applied idempotently to the local timeline.
 
 ## Known release gaps
 

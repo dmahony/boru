@@ -28,7 +28,141 @@ pub struct SocialPostWriteResult {
     pub inserted: bool,
 }
 
+/// A durable signed social event waiting for delivery to one accepted friend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocialSyncOutboxRow {
+    /// Durable row identifier.
+    pub id: i64,
+    /// Accepted friend receiving the event.
+    pub peer_id: Vec<u8>,
+    /// Event author identity.
+    pub author_id: Vec<u8>,
+    /// Stable post identifier.
+    pub post_id: Vec<u8>,
+    /// Author sequence carried by the event.
+    pub author_seq: u64,
+    /// Postcard-encoded signed event.
+    pub event: Vec<u8>,
+    /// Queue state (`queued` or `acked`).
+    pub state: String,
+    /// Number of delivery attempts.
+    pub attempts: u64,
+    /// Earliest next delivery time.
+    pub next_attempt_at_ms: u64,
+}
+
 impl Storage {
+    pub(crate) fn enqueue_social_sync(
+        &self,
+        peer_id: &[u8; 32],
+        author_id: &[u8; 32],
+        post_id: &[u8; 32],
+        author_seq: u64,
+        event: &[u8],
+        next_attempt_at_ms: u64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO social_sync_outbox
+             (peer_id, author_id, post_id, author_seq, event, next_attempt_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(peer_id, author_id, post_id, author_seq) DO UPDATE SET
+                 event = excluded.event,
+                 state = CASE WHEN social_sync_outbox.state = 'acked' THEN 'acked' ELSE 'queued' END,
+                 next_attempt_at_ms = MIN(social_sync_outbox.next_attempt_at_ms, excluded.next_attempt_at_ms)",
+            params![peer_id.as_slice(), author_id.as_slice(), post_id.as_slice(), author_seq as i64, event, next_attempt_at_ms as i64],
+        ).std_context("enqueue social sync event")?;
+        Ok(())
+    }
+
+    /// Return queued events due for delivery, oldest first.
+    pub(crate) fn list_due_social_sync(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<SocialSyncOutboxRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, peer_id, author_id, post_id, author_seq, event, state, attempts, next_attempt_at_ms
+             FROM social_sync_outbox
+             WHERE state != 'acked' AND next_attempt_at_ms <= ?1
+             ORDER BY id LIMIT ?2",
+        ).std_context("prepare due social sync")?;
+        let rows = stmt
+            .query_map(params![now_ms as i64, limit.min(100) as i64], |row| {
+                Ok(SocialSyncOutboxRow {
+                    id: row.get(0)?,
+                    peer_id: row.get(1)?,
+                    author_id: row.get(2)?,
+                    post_id: row.get(3)?,
+                    author_seq: row.get::<_, i64>(4)? as u64,
+                    event: row.get(5)?,
+                    state: row.get(6)?,
+                    attempts: row.get::<_, i64>(7)? as u64,
+                    next_attempt_at_ms: row.get::<_, i64>(8)? as u64,
+                })
+            })
+            .std_context("query due social sync")?;
+        rows.map(|row| row.std_context("read due social sync row"))
+            .collect()
+    }
+
+    pub(crate) fn finish_social_sync_attempt(
+        &self,
+        id: i64,
+        success: bool,
+        next_attempt_at_ms: u64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE social_sync_outbox SET state = CASE WHEN ?1 THEN 'acked' ELSE 'queued' END,
+             attempts = attempts + 1, next_attempt_at_ms = ?2,
+             acked_at_ms = CASE WHEN ?1 THEN ?2 ELSE acked_at_ms END WHERE id = ?3",
+            params![success, next_attempt_at_ms as i64, id],
+        )
+        .std_context("finish social sync attempt")?;
+        Ok(())
+    }
+
+    pub(crate) fn apply_remote_social_event(
+        &self,
+        author_id: &[u8; 32],
+        post_id: &[u8; 32],
+        author_seq: u64,
+        created_at_ms: u64,
+        body: Option<&str>,
+        deleted_at_ms: Option<u64>,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn
+            .unchecked_transaction()
+            .std_context("begin remote social event")?;
+        let existing: Option<(i64, i64)> = tx.query_row(
+            "SELECT author_seq, deleted FROM social_posts WHERE post_id = ?1 AND author_id = ?2",
+            params![post_id.as_slice(), author_id.as_slice()], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().std_context("find remote social event")?;
+        let changed = match (body, deleted_at_ms, existing) {
+            (Some(text), None, None) => {
+                tx.execute("INSERT INTO social_posts(post_id, author_id, author_seq, created_at_ms, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![post_id.as_slice(), author_id.as_slice(), author_seq as i64, created_at_ms as i64, text])
+                    .std_context("insert remote social post")?;
+                tx.execute("INSERT INTO social_author_sequences(author_id, next_seq) VALUES (?1, ?2) ON CONFLICT(author_id) DO UPDATE SET next_seq = MAX(next_seq, excluded.next_seq)",
+                    params![author_id.as_slice(), (author_seq + 1) as i64])
+                    .std_context("advance remote social sequence")?;
+                true
+            }
+            (None, Some(deleted_at), Some((_, deleted))) if deleted == 0 => {
+                tx.execute("UPDATE social_posts SET deleted = 1, deleted_at_ms = ?1 WHERE post_id = ?2 AND author_id = ?3",
+                    params![deleted_at as i64, post_id.as_slice(), author_id.as_slice()])
+                    .std_context("delete remote social post")?;
+                true
+            }
+            _ => false,
+        };
+        tx.commit().std_context("commit remote social event")?;
+        Ok(changed)
+    }
+
     pub(crate) fn create_social_post(
         &self,
         author_id: &[u8; 32],
