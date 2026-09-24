@@ -275,6 +275,7 @@ impl super::Storage {
                 27 => self.migrate_v27(&tx)?,
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
+                30 => self.migrate_v30(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -904,8 +905,18 @@ impl super::Storage {
     }
     /// v24 adds a rebuildable local-only full-text search projection.
     fn migrate_v24(&self, conn: &Connection) -> Result<()> {
-        Self::add_column_if_missing(conn, "chat_messages", "search_kind", "TEXT NOT NULL DEFAULT ''")?;
-        Self::add_column_if_missing(conn, "chat_messages", "search_body", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(
+            conn,
+            "chat_messages",
+            "search_kind",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        Self::add_column_if_missing(
+            conn,
+            "chat_messages",
+            "search_body",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
         Self::add_column_if_missing(conn, "chat_messages", "search_filename", "TEXT")?;
         conn.execute_batch(
             "CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(
@@ -1039,6 +1050,32 @@ impl super::Storage {
             );",
         )
         .std_context("migrate v29 social posts")?;
+        Ok(())
+    }
+
+    /// v30 adds a durable social-sync outbox. Network workers may claim rows,
+    /// retry after reconnect, and only remove them after a recipient ACK.
+    fn migrate_v30(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS social_sync_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                peer_id BLOB NOT NULL,
+                author_id BLOB NOT NULL,
+                post_id BLOB NOT NULL,
+                author_seq INTEGER NOT NULL,
+                event BLOB NOT NULL,
+                state TEXT NOT NULL DEFAULT 'queued',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at_ms INTEGER NOT NULL,
+                acked_at_ms INTEGER,
+                UNIQUE(peer_id, author_id, post_id, author_seq)
+            );
+            CREATE INDEX IF NOT EXISTS idx_social_sync_due
+                ON social_sync_outbox(state, next_attempt_at_ms, id);
+            CREATE INDEX IF NOT EXISTS idx_social_sync_peer
+                ON social_sync_outbox(peer_id, state, id);",
+        )
+        .std_context("migrate v30 social sync outbox")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse

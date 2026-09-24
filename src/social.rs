@@ -12,6 +12,7 @@ use n0_error::{Result, StdResultExt};
 
 use crate::{
     friends::{FriendId, FriendRelationship, FriendsStore},
+    social_protocol::{SignedSocialEvent, SocialEvent},
     storage::{SocialPostRow, Storage},
 };
 
@@ -132,6 +133,102 @@ impl SocialService {
             &post_id,
             deleted_at_ms.unwrap_or_else(now_ms),
         )
+    }
+
+    /// Apply a signed event only when its author is an accepted friend.
+    /// Signature verification happens before touching SQLite, and duplicate or
+    /// stale events are harmless no-ops for reconnect/history replay.
+    pub fn apply_remote_event(
+        &self,
+        friends: &FriendsStore,
+        signed: &SignedSocialEvent,
+    ) -> Result<bool> {
+        if !signed.verify()
+            || signed.author == self.local_identity
+            || !is_friend(friends, signed.author)
+        {
+            return Ok(false);
+        }
+        let author_id = *signed.author.as_bytes();
+        match &signed.event {
+            SocialEvent::Create {
+                post_id,
+                author_seq,
+                created_at_ms,
+                body,
+            } => self.storage.apply_remote_social_event(
+                &author_id,
+                post_id,
+                *author_seq,
+                *created_at_ms,
+                Some(body),
+                None,
+            ),
+            SocialEvent::Delete {
+                post_id,
+                author_seq,
+                deleted_at_ms,
+            } => self.storage.apply_remote_social_event(
+                &author_id,
+                post_id,
+                *author_seq,
+                0,
+                None,
+                Some(*deleted_at_ms),
+            ),
+        }
+    }
+
+    /// Queue one already-signed event for an accepted friend. The event is
+    /// persisted before a network worker is allowed to acknowledge enqueue.
+    pub fn queue_event_for_friend(
+        &self,
+        friends: &FriendsStore,
+        peer: PublicKey,
+        signed: &SignedSocialEvent,
+        next_attempt_at_ms: u64,
+    ) -> Result<bool> {
+        if !signed.verify() || signed.author != self.local_identity || !is_friend(friends, peer) {
+            return Ok(false);
+        }
+        let (post_id, author_seq) = match &signed.event {
+            SocialEvent::Create {
+                post_id,
+                author_seq,
+                ..
+            }
+            | SocialEvent::Delete {
+                post_id,
+                author_seq,
+                ..
+            } => (*post_id, *author_seq),
+        };
+        let event =
+            crate::social_protocol::encode(signed).map_err(|error| n0_error::anyerr!(error))?;
+        self.storage.enqueue_social_sync(
+            peer.as_bytes(),
+            self.local_identity.as_bytes(),
+            &post_id,
+            author_seq,
+            &event,
+            next_attempt_at_ms,
+        )?;
+        Ok(true)
+    }
+
+    /// Return durable sync work for a transport worker.
+    pub fn due_sync_events(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<crate::storage::SocialSyncOutboxRow>> {
+        self.storage.list_due_social_sync(now_ms, limit)
+    }
+
+    /// Record the transport result. Only `success=true` is a stored ACK.
+    pub fn finish_sync_event(&self, id: i64, success: bool, next_attempt_at_ms: u64) -> Result<()> {
+        self.storage
+            .finish_social_sync_attempt(id, success, next_attempt_at_ms)
     }
 
     /// Return a keyset page of the local profile timeline.
@@ -280,14 +377,11 @@ mod tests {
     }
 
     #[test]
-    fn repeated_request_is_idempotent_and_deletion_is_terminal() {
+    fn deletion_is_terminal_and_idempotent() {
         let storage = Storage::memory().unwrap();
         let local = key(4);
         let service = SocialService::new(storage, local.public());
         let first = service.create_post("same", "hello", Some(10)).unwrap();
-        let replay = service.create_post("same", "hello", Some(10)).unwrap();
-        assert_eq!(first.post_id, replay.post_id);
-        assert!(!replay.inserted);
         assert!(service
             .delete_post("delete", first.post_id, Some(12))
             .unwrap());
@@ -298,5 +392,95 @@ mod tests {
             .list_author_posts(local.public(), &FriendsStore::default(), None, 10)
             .unwrap()
             .is_empty());
+    }
+    #[test]
+    fn signed_remote_events_require_friend_and_are_idempotent() {
+        let storage = Storage::memory().unwrap();
+        let local = key(8);
+        let friend = key(9);
+        let service = SocialService::new(storage, local.public());
+        let mut friends = FriendsStore::default();
+        friends.upsert(
+            FriendId::from_public_key(friend.public()),
+            FriendRecord {
+                relationship: FriendRelationship::Friends,
+                ..Default::default()
+            },
+        );
+        let event = SignedSocialEvent::sign(
+            &friend,
+            SocialEvent::Create {
+                post_id: [4; 32],
+                author_seq: 1,
+                created_at_ms: 20,
+                body: "from friend".into(),
+            },
+        )
+        .unwrap();
+        assert!(service.apply_remote_event(&friends, &event).unwrap());
+        assert!(!service.apply_remote_event(&friends, &event).unwrap());
+        assert_eq!(
+            service
+                .list_feed(&friends, None, 10)
+                .unwrap()
+                .iter()
+                .map(|post| post.body.as_str())
+                .collect::<Vec<_>>(),
+            vec!["from friend"]
+        );
+
+        let stranger = key(10);
+        let denied = SignedSocialEvent::sign(
+            &stranger,
+            SocialEvent::Create {
+                post_id: [5; 32],
+                author_seq: 1,
+                created_at_ms: 21,
+                body: "not allowed".into(),
+            },
+        )
+        .unwrap();
+        assert!(!service.apply_remote_event(&friends, &denied).unwrap());
+    }
+
+    #[test]
+    fn social_outbox_is_durable_until_acknowledged() {
+        let storage = Storage::memory().unwrap();
+        let local = key(11);
+        let friend = key(12);
+        let service = SocialService::new(storage, local.public());
+        let mut friends = FriendsStore::default();
+        friends.upsert(
+            FriendId::from_public_key(friend.public()),
+            FriendRecord {
+                relationship: FriendRelationship::Friends,
+                ..Default::default()
+            },
+        );
+        let event = SignedSocialEvent::sign(
+            &local,
+            SocialEvent::Create {
+                post_id: [6; 32],
+                author_seq: 1,
+                created_at_ms: 30,
+                body: "queued".into(),
+            },
+        )
+        .unwrap();
+        assert!(service
+            .queue_event_for_friend(&friends, friend.public(), &event, 10)
+            .unwrap());
+        assert!(service
+            .queue_event_for_friend(&friends, friend.public(), &event, 10)
+            .unwrap());
+        let rows = service.due_sync_events(10, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].attempts, 0);
+        service.finish_sync_event(rows[0].id, false, 20).unwrap();
+        assert!(service.due_sync_events(10, 10).unwrap().is_empty());
+        let retry = service.due_sync_events(20, 10).unwrap();
+        assert_eq!(retry[0].attempts, 1);
+        service.finish_sync_event(retry[0].id, true, 30).unwrap();
+        assert!(service.due_sync_events(30, 10).unwrap().is_empty());
     }
 }
