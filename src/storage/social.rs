@@ -174,6 +174,36 @@ impl Storage {
         Ok(())
     }
 
+    /// Complete a queued event when an acknowledgement arrives without the
+    /// worker's row id. The full delivery key prevents cross-event ACK reuse.
+    pub(crate) fn finish_social_sync_by_key(
+        &self,
+        peer_id: &[u8; 32],
+        author_id: &[u8; 32],
+        post_id: &[u8; 32],
+        author_seq: u64,
+        acked_at_ms: u64,
+    ) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn
+            .execute(
+                "UPDATE social_sync_outbox
+                 SET state = 'acked', attempts = attempts + 1,
+                     next_attempt_at_ms = ?1, acked_at_ms = ?1
+                 WHERE peer_id = ?2 AND author_id = ?3 AND post_id = ?4
+                   AND author_seq = ?5 AND state != 'acked'",
+                params![
+                    acked_at_ms as i64,
+                    peer_id.as_slice(),
+                    author_id.as_slice(),
+                    post_id.as_slice(),
+                    author_seq as i64,
+                ],
+            )
+            .std_context("ack social sync event")?;
+        Ok(changed > 0)
+    }
+
     pub(crate) fn apply_remote_social_event(
         &self,
         author_id: &[u8; 32],
