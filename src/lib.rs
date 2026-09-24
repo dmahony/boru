@@ -72,6 +72,8 @@ pub mod replies;
 pub mod reactions;
 /// Local profile timelines and friends-only home feed operations.
 pub mod social;
+/// Versioned, signed, bounded protocol records for friends-only social sync.
+pub mod social_protocol;
 /// Authenticated, deterministic pinned-message state and operations.
 #[cfg(feature = "net")]
 pub mod pinned_messages;
