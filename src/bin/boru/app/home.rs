@@ -106,6 +106,9 @@ pub(crate) struct ChatListDependency {
     pub(crate) mesh_events: Vec<MeshEventRow>,
     pub(crate) people_activity: PeopleActivityCardData,
     pub(crate) tunnels: TunnelsCardData,
+    /// Locally committed, friends-authorised social projection. The service
+    /// layer owns filling this snapshot; Home only renders it.
+    pub(crate) social_feed: SocialFeedSnapshot,
     /// f32 bit pattern of the home menu item background opacity — included
     /// so the lazy home screen re-renders when the setting changes.
     pub(crate) home_menu_item_opacity_bits: u32,
@@ -1354,6 +1357,7 @@ impl IcedChat {
             mesh_events,
             people_activity: self.people_activity_card_data(),
             tunnels: self.tunnels_card_data(),
+            social_feed: self.social_home_snapshot(),
             home_menu_item_opacity_bits: self.home_menu_item_opacity.to_bits(),
 
             reduced_motion: self.reduced_motion,
@@ -1883,7 +1887,7 @@ impl IcedChat {
                 grid_columns
             };
 
-        let main_content: iced::Element<'_, AppMessage> = if row_mode {
+        let dashboard_content: iced::Element<'_, AppMessage> = if row_mode {
             // Row mode is intentionally a semantic, responsive flow: it uses
             // the same typed section order but lays cards side-by-side. The
             // content width remains Fill so cards shrink rather than
@@ -1955,6 +1959,18 @@ impl IcedChat {
                 .width(Length::Fill)
                 .into()
         };
+
+        // The social feed is deliberately below the existing hero/dashboard
+        // content. It is a separate reusable surface so new posts can be
+        // applied without changing the established Home layout or viewport.
+        let social_feed = view_feed(&dep.social_feed);
+        let main_content: iced::Element<'static, AppMessage> = Column::new()
+            .push(dashboard_content)
+            .push(Space::new().height(Length::Fixed(card_gap)))
+            .push(social_feed)
+            .spacing(0)
+            .width(Length::Fill)
+            .into();
 
         // ── Connection footer: one truthful, compact status strip ──
         // Encryption status is derived from actual connection state: iroh
