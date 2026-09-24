@@ -115,7 +115,7 @@ impl SocialSyncProtocol {
                 SocialResponse::UnsupportedVersion
             }),
             SocialRequest::Publish { event } => {
-                if event.author != remote || !event.verify() {
+                if event.author != remote || !is_friend(&self.friends, remote) || !event.verify() {
                     return Ok(SocialResponse::Denied);
                 }
                 let (post_id, author_seq) = event_key(&event);
@@ -141,6 +141,12 @@ impl SocialSyncProtocol {
                 if author != self.secret.public() {
                     return Ok(SocialResponse::Denied);
                 }
+                self.service.acknowledge_sync_event(
+                    remote,
+                    post_id,
+                    author_seq,
+                    unix_ms(),
+                )?;
                 Ok(SocialResponse::StoredAck {
                     author,
                     post_id,
@@ -348,5 +354,101 @@ fn event_key(event: &SignedSocialEvent) -> ([u8; 32], u64) {
             author_seq,
             ..
         } => (post_id, author_seq),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::friends::{FriendId, FriendRecord};
+    use crate::social_protocol::{SocialEvent, SocialRequest, SocialResponse};
+
+    fn friend_store(peer: PublicKey) -> FriendsStore {
+        let mut friends = FriendsStore::default();
+        friends.upsert(
+            FriendId::from_public_key(peer),
+            FriendRecord {
+                relationship: FriendRelationship::Friends,
+                ..Default::default()
+            },
+        );
+        friends
+    }
+
+    #[test]
+    fn publish_requires_accepted_friend_and_returns_stored_ack() {
+        let local = SecretKey::from_bytes(&[41; 32]);
+        let friend = SecretKey::from_bytes(&[42; 32]);
+        let service = SocialSyncProtocol::new(
+            Storage::memory().unwrap(),
+            local.clone(),
+            friend_store(friend.public()),
+        );
+        let event = SignedSocialEvent::sign(
+            &friend,
+            SocialEvent::Create {
+                post_id: [9; 32],
+                author_seq: 1,
+                created_at_ms: 10,
+                body: "hello".into(),
+            },
+        )
+        .unwrap();
+
+        let response = service
+            .handle(friend.public(), SocialRequest::Publish { event })
+            .unwrap();
+        assert!(matches!(response, SocialResponse::StoredAck { author, .. } if author == friend.public()));
+
+        let stranger = SecretKey::from_bytes(&[43; 32]);
+        let denied = service
+            .handle(
+                stranger.public(),
+                SocialRequest::Publish {
+                    event: SignedSocialEvent::sign(
+                        &stranger,
+                        SocialEvent::Create {
+                            post_id: [8; 32],
+                            author_seq: 1,
+                            created_at_ms: 11,
+                            body: "blocked".into(),
+                        },
+                    )
+                    .unwrap(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(denied, SocialResponse::Denied));
+    }
+
+    #[test]
+    fn changes_after_includes_delete_tombstones_after_cursor() {
+        let local = SecretKey::from_bytes(&[51; 32]);
+        let friend = SecretKey::from_bytes(&[52; 32]);
+        let storage = Storage::memory().unwrap();
+        let local_service = SocialService::new(storage.clone(), local.public());
+        let created = local_service.create_post("create", "remove me", Some(20)).unwrap();
+        local_service
+            .delete_post("delete", created.post_id, Some(30))
+            .unwrap();
+        let sync = SocialSyncProtocol::new(storage, local.clone(), friend_store(friend.public()));
+
+        let response = sync
+            .handle(
+                friend.public(),
+                SocialRequest::ChangesAfter {
+                    author: local.public(),
+                    after_seq: 0,
+                    limit: 10,
+                },
+            )
+            .unwrap();
+        let SocialResponse::Records { records, .. } = response else {
+            panic!("expected social records");
+        };
+        // The terminal tombstone replaces the create at the same author
+        // sequence, so replay after the cursor yields one safe delete event.
+        assert_eq!(records.len(), 1);
+        assert!(matches!(records[0].event, SocialEvent::Delete { .. }));
     }
 }

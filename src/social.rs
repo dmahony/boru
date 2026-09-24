@@ -246,16 +246,16 @@ impl SocialService {
                     .try_into()
                     .map_err(|_| n0_error::anyerr!("invalid social post id"))?;
                 let event = match (row.body, row.deleted_at_ms) {
+                    (_, Some(deleted_at_ms)) => SocialEvent::Delete {
+                        post_id,
+                        author_seq: row.author_seq,
+                        deleted_at_ms,
+                    },
                     (Some(body), None) => SocialEvent::Create {
                         post_id,
                         author_seq: row.author_seq,
                         created_at_ms: row.created_at_ms,
                         body,
-                    },
-                    (None, Some(deleted_at_ms)) => SocialEvent::Delete {
-                        post_id,
-                        author_seq: row.author_seq,
-                        deleted_at_ms,
                     },
                     _ => return Err(n0_error::anyerr!("invalid social event row")),
                 };
@@ -269,6 +269,24 @@ impl SocialService {
     pub fn finish_sync_event(&self, id: i64, success: bool, next_attempt_at_ms: u64) -> Result<()> {
         self.storage
             .finish_social_sync_attempt(id, success, next_attempt_at_ms)
+    }
+
+    /// Complete a queued event from a protocol acknowledgement keyed by its
+    /// peer, author, post id, and author sequence.
+    pub fn acknowledge_sync_event(
+        &self,
+        peer: PublicKey,
+        post_id: [u8; 32],
+        author_seq: u64,
+        acked_at_ms: u64,
+    ) -> Result<bool> {
+        self.storage.finish_social_sync_by_key(
+            peer.as_bytes(),
+            self.local_identity.as_bytes(),
+            &post_id,
+            author_seq,
+            acked_at_ms,
+        )
     }
 
     /// Return a keyset page of the local profile timeline.
