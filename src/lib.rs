@@ -74,6 +74,9 @@ pub mod reactions;
 pub mod social;
 /// Versioned, signed, bounded protocol records for friends-only social sync.
 pub mod social_protocol;
+/// Friends-only QUIC transport for authenticated social synchronization.
+#[cfg(feature = "net")]
+pub mod social_sync;
 /// Authenticated, deterministic pinned-message state and operations.
 #[cfg(feature = "net")]
 pub mod pinned_messages;

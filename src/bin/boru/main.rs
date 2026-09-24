@@ -106,6 +106,7 @@ use boru_core::protocol_version::CATALOGUE_ALPN;
 use boru_core::room::RoomStore;
 use boru_core::room_history::RoomHistoryStore;
 use boru_core::storage::Storage;
+use boru_core::social_sync::SocialSyncProtocol;
 use boru_core::outbox_delivery::{
     AllowListedPolicy, CallbackTransport, OutboxDeliveryWorker,
 };
@@ -1299,6 +1300,12 @@ fn main() -> Result<()> {
             info!("> loaded {} friend(s) from disk", friends.len());
         }
 
+        let social_sync_handler = SocialSyncProtocol::new(
+            (*storage).clone(),
+            secret_key.clone(),
+            friends.clone(),
+        );
+
         // ── Catalogue handler (serves file catalogues to peers) ────────
         let catalogue_handler = CatalogueHandler::new(
             storage.clone(),
@@ -1349,6 +1356,7 @@ fn main() -> Result<()> {
             .accept(BACKFILL_ALPN, backfill_handler)
             .accept(WHISPER_ALPN, whisper_handler)
             .accept(INBOX_ALPN, inbox_protocol)
+            .accept(boru_core::social_protocol::SOCIAL_ALPN, social_sync_handler)
             .accept(CATALOGUE_ALPN, catalogue_handler)
             .accept(boru_core::net::FILE_ACCESS_ALPN, file_access_handler)
             .accept(FILE_OFFER_ALPN, file_offer_handler)
@@ -1358,6 +1366,12 @@ fn main() -> Result<()> {
         #[cfg(feature = "screen-sharing")]
         let router_builder = router_builder.accept(SCREEN_SHARE_ALPN, screen_share.0.clone());
         let router = router_builder.spawn();
+        let _social_outbox_worker = boru_core::social_sync::spawn_social_outbox_worker(
+            endpoint.clone(),
+            (*storage).clone(),
+            secret_key.clone(),
+            friends.clone(),
+        );
         splash_send("Protocol router ready");
 
         // Create the discovered-peers channel for UI display. Peer discovery
