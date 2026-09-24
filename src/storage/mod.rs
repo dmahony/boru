@@ -61,7 +61,7 @@ mod pins;
 mod search;
 mod social;
 pub use search::{LocalSearchFilter, LocalSearchHit, LocalSearchPage};
-pub use social::{SocialPostRow, SocialPostWriteResult, SocialSyncOutboxRow};
+pub use social::{SocialEventRow, SocialPostRow, SocialPostWriteResult, SocialSyncOutboxRow};
 
 /// Maximum number of rows inspected by a single outbox claim query.
 pub const MAX_OUTBOX_CLAIM_LIMIT: u32 = 100;

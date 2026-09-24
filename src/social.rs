@@ -225,6 +225,46 @@ impl SocialService {
         self.storage.list_due_social_sync(now_ms, limit)
     }
 
+    /// Return signed author history after a sequence, retaining delete tombstones.
+    pub fn list_author_events_after(
+        &self,
+        author: PublicKey,
+        friends: &FriendsStore,
+        after_seq: u64,
+        limit: usize,
+        secret: &iroh::SecretKey,
+    ) -> Result<Vec<SignedSocialEvent>> {
+        if author != self.local_identity && !is_friend(friends, author) {
+            return Ok(Vec::new());
+        }
+        self.storage
+            .list_social_events_after(author.as_bytes(), after_seq, limit)?
+            .into_iter()
+            .map(|row| {
+                let post_id = row
+                    .post_id
+                    .try_into()
+                    .map_err(|_| n0_error::anyerr!("invalid social post id"))?;
+                let event = match (row.body, row.deleted_at_ms) {
+                    (Some(body), None) => SocialEvent::Create {
+                        post_id,
+                        author_seq: row.author_seq,
+                        created_at_ms: row.created_at_ms,
+                        body,
+                    },
+                    (None, Some(deleted_at_ms)) => SocialEvent::Delete {
+                        post_id,
+                        author_seq: row.author_seq,
+                        deleted_at_ms,
+                    },
+                    _ => return Err(n0_error::anyerr!("invalid social event row")),
+                };
+                SignedSocialEvent::sign(secret, event)
+                    .map_err(|e| n0_error::anyerr!("sign social event: {e}"))
+            })
+            .collect()
+    }
+
     /// Record the transport result. Only `success=true` is a stored ACK.
     pub fn finish_sync_event(&self, id: i64, success: bool, next_attempt_at_ms: u64) -> Result<()> {
         self.storage

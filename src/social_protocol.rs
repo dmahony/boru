@@ -69,6 +69,11 @@ pub enum SocialRequest {
         post_id: [u8; 32],
         author_seq: u64,
     },
+    /// Deliver one signed event. The receiver commits it before returning the
+    /// stored acknowledgement.
+    Publish {
+        event: SignedSocialEvent,
+    },
 }
 
 /// Response to a bounded request.
