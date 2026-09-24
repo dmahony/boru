@@ -2293,7 +2293,7 @@ impl IcedChat {
             dark_mode: self.dark_mode,
             theme_revision: self.theme_revision,
             peer,
-            display_name,
+            display_name: display_name.clone(),
             presence,
             has_addrs,
             friend_profile_rename_input: self.friend_profile_rename_input.clone(),
@@ -2301,6 +2301,7 @@ impl IcedChat {
             has_catalogue,
             recent_messages,
             shared_services,
+            social_feed: self.social_profile_snapshot(peer, display_name.clone()),
         }
     }
 
@@ -2749,6 +2750,12 @@ impl IcedChat {
 
             body = body.push(shared_services_section);
         }
+
+        // ── Friends-only social timeline ──
+        // The reusable renderer keeps profile and Home cards visually aligned;
+        // the service layer will replace this bounded snapshot with committed,
+        // authorised posts as the social projection is populated.
+        body = body.push(view_feed(&dep.social_feed));
 
         // Separator line
         body = body.push(

@@ -274,6 +274,7 @@ impl super::Storage {
                 26 => self.migrate_v26(&tx)?,
                 27 => self.migrate_v27(&tx)?,
                 28 => self.migrate_v28(&tx)?,
+                29 => self.migrate_v29(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -998,6 +999,46 @@ impl super::Storage {
             [],
         )
         .std_context("backfill durable dm envelopes")?;
+        Ok(())
+    }
+
+    /// v29 adds the local social-post projection and feed preferences.
+    fn migrate_v29(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS social_posts (
+                post_id BLOB PRIMARY KEY,
+                author_id BLOB NOT NULL,
+                author_seq INTEGER NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at_ms INTEGER,
+                UNIQUE(author_id, author_seq),
+                UNIQUE(author_id, post_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_social_posts_author
+                ON social_posts(author_id, deleted, created_at_ms DESC, post_id DESC);
+            CREATE INDEX IF NOT EXISTS idx_social_posts_feed
+                ON social_posts(deleted, created_at_ms DESC, post_id DESC);
+            CREATE TABLE IF NOT EXISTS social_author_sequences (
+                author_id BLOB PRIMARY KEY,
+                next_seq INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS social_requests (
+                author_id BLOB NOT NULL,
+                request_id TEXT NOT NULL,
+                request_hash BLOB NOT NULL,
+                post_id BLOB NOT NULL REFERENCES social_posts(post_id),
+                PRIMARY KEY(author_id, request_id)
+            );
+            CREATE TABLE IF NOT EXISTS social_preferences (
+                owner_id BLOB NOT NULL,
+                author_id BLOB NOT NULL,
+                visible INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY(owner_id, author_id)
+            );",
+        )
+        .std_context("migrate v29 social posts")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse

@@ -70,6 +70,8 @@ pub mod proto;
 pub mod replies;
 /// Deterministic actor-scoped reaction state and event projection.
 pub mod reactions;
+/// Local profile timelines and friends-only home feed operations.
+pub mod social;
 /// Authenticated, deterministic pinned-message state and operations.
 #[cfg(feature = "net")]
 pub mod pinned_messages;
