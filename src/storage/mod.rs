@@ -55,13 +55,16 @@ use crate::store::{DeliveryStatus, MessageId, OutboxRow, StoredEnvelope};
 // ── Current schema version ────────────────────────────────────────────────
 
 /// Bump every time a new migration is added.
-pub const CURRENT_SCHEMA_VERSION: u32 = 30;
+pub const CURRENT_SCHEMA_VERSION: u32 = 37;
 
 mod pins;
 mod search;
 mod social;
 pub use search::{LocalSearchFilter, LocalSearchHit, LocalSearchPage};
-pub use social::{SocialEventRow, SocialPostRow, SocialPostWriteResult, SocialSyncOutboxRow};
+pub use social::{
+    SocialDispatchIntent, SocialDraftRow, SocialEventRow, SocialPostRow, SocialPostWriteResult,
+    SocialSyncOutboxRow, VerifiedSocialEventOutcome,
+};
 
 /// Maximum number of rows inspected by a single outbox claim query.
 pub const MAX_OUTBOX_CLAIM_LIMIT: u32 = 100;
@@ -646,6 +649,28 @@ pub struct DmOutboxRow {
 pub enum AckProcessingFault {
     /// Fail after acknowledgement state is written, before commit.
     Database,
+}
+
+/// Deterministic failure point for social-post transaction rollback tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SocialWriteFault {
+    /// Fail after inserting the local post projection.
+    AfterPost,
+    /// Fail after advancing the local author's sequence.
+    AfterSequence,
+    /// Fail after recording a local create request.
+    AfterRequest,
+    /// Fail after writing a local deletion tombstone.
+    AfterTombstone,
+    /// Fail after recording a local deletion request.
+    AfterDeleteRequest,
+    /// Fail after all post, sequence, and request rows are written, before commit.
+    BeforeCommit,
+    /// Fail after the durable dispatch intent is staged.
+    AfterDispatchIntent,
+
+    /// Fail after the verified event projection but before the sync cursor write.
+    BeforeCursor,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

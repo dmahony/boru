@@ -17,10 +17,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
     friends::{FriendRelationship, FriendsStore},
-    social::SocialService,
+    social::{RemoteSocialEventOutcome, SocialService},
     social_protocol::{
-        decode, encode, validate_response, SignedSocialEvent, SocialEvent, SocialRequest,
-        SocialResponse, MAX_SOCIAL_FRAME_BYTES, MAX_SOCIAL_RECORDS, SOCIAL_PROTOCOL_VERSION,
+        decode, encode, validate_response, SignedSocialAck, SignedSocialEvent, SocialEvent,
+        SocialRequest, SocialResponse, MAX_SOCIAL_FRAME_BYTES, MAX_SOCIAL_RECORDS,
+        SOCIAL_PROTOCOL_VERSION,
     },
     storage::Storage,
 };
@@ -118,40 +119,54 @@ impl SocialSyncProtocol {
                 if event.author != remote || !is_friend(&self.friends, remote) || !event.verify() {
                     return Ok(SocialResponse::Denied);
                 }
-                let (post_id, author_seq) = event_key(&event);
-                // A false result is an idempotent duplicate, not a delivery
-                // failure: peer authorization and signature checks already
-                // passed, so it is safe to acknowledge the durable state.
-                self.service.apply_remote_event(&self.friends, &event)?;
-                if event.author == remote {
-                    Ok(SocialResponse::StoredAck {
-                        author: event.author,
-                        post_id,
-                        author_seq,
-                    })
-                } else {
-                    Ok(SocialResponse::Denied)
+
+                match self.service.apply_remote_event(&self.friends, &event)? {
+                    RemoteSocialEventOutcome::RecoveryRequired => {
+                        return Ok(SocialResponse::RecoveryRequired);
+                    }
+                    RemoteSocialEventOutcome::Unauthorized => {
+                        return Ok(SocialResponse::Denied);
+                    }
+                    RemoteSocialEventOutcome::Applied | RemoteSocialEventOutcome::Duplicate => {}
                 }
+                let model = crate::social_protocol::model_event(event.author, &event.event)
+                    .map_err(|e| n0_error::anyerr!("canonical social event model: {e}"))?;
+                let (event_id, author_seq) = match model {
+                    crate::social_types::SocialEventModel::Create {
+                        event_id,
+                        author_seq,
+                        ..
+                    }
+                    | crate::social_types::SocialEventModel::Delete {
+                        event_id,
+                        author_seq,
+                        ..
+                    }
+                    | crate::social_types::SocialEventModel::DeleteV2 {
+                        event_id,
+                        author_seq,
+                        ..
+                    } => (event_id, author_seq),
+                };
+                let acknowledgement = SignedSocialAck::sign(
+                    &self.secret,
+                    crate::social_types::AuthorId(*event.author.as_bytes()),
+                    event_id,
+                    author_seq,
+                )
+                .map_err(|e| n0_error::anyerr!("sign social acknowledgement: {e}"))?;
+                Ok(SocialResponse::StoredAck { acknowledgement })
             }
             SocialRequest::Ack {
-                author,
-                post_id,
-                author_seq,
+                author: _,
+                post_id: _,
+                author_seq: _,
             } => {
-                if author != self.secret.public() {
-                    return Ok(SocialResponse::Denied);
-                }
-                self.service.acknowledge_sync_event(
-                    remote,
-                    post_id,
-                    author_seq,
-                    unix_ms(),
-                )?;
-                Ok(SocialResponse::StoredAck {
-                    author,
-                    post_id,
-                    author_seq,
-                })
+                // This legacy unsigned request cannot prove which peer stored
+                // which canonical event. The signed ACK is returned directly
+                // to Publish callers instead; fail closed without mutating the
+                // durable outbox.
+                Ok(SocialResponse::Denied)
             }
             SocialRequest::Recent { author, limit } => {
                 if author != self.secret.public() {
@@ -175,7 +190,9 @@ impl SocialSyncProtocol {
                                 post_id: post.post_id,
                                 author_seq: post.author_seq,
                                 created_at_ms: post.created_at_ms,
+                                audience: post.audience,
                                 body: post.body,
+                                attachments: post.attachments,
                             },
                         )
                     })
@@ -185,7 +202,8 @@ impl SocialSyncProtocol {
                     .iter()
                     .filter_map(|r| match r.event {
                         SocialEvent::Create { author_seq, .. }
-                        | SocialEvent::Delete { author_seq, .. } => Some(author_seq),
+                        | SocialEvent::Delete { author_seq, .. }
+                        | SocialEvent::DeleteV2 { author_seq, .. } => Some(author_seq),
                     })
                     .max()
                     .unwrap_or(0);
@@ -214,7 +232,8 @@ impl SocialSyncProtocol {
                     .iter()
                     .map(|record| match record.event {
                         SocialEvent::Create { author_seq, .. }
-                        | SocialEvent::Delete { author_seq, .. } => author_seq,
+                        | SocialEvent::Delete { author_seq, .. }
+                        | SocialEvent::DeleteV2 { author_seq, .. } => author_seq,
                     })
                     .max()
                     .unwrap_or(after_seq);
@@ -240,6 +259,36 @@ pub fn spawn_social_outbox_worker(
         let service = SocialService::new(storage, secret.public());
         loop {
             let now = unix_ms();
+            if let Ok(intents) = service.due_dispatch_intents(32) {
+                for intent in intents {
+                    let Ok(unsigned) = postcard::from_bytes::<SocialEvent>(&intent.event) else {
+                        continue;
+                    };
+                    let Ok(signed) = SignedSocialEvent::sign(&secret, unsigned) else {
+                        continue;
+                    };
+                    let Ok(encoded) = encode(&signed) else {
+                        continue;
+                    };
+                    let peers: Vec<([u8; 32], u64)> = friends
+                        .iter()
+                        .filter_map(|(id, record)| {
+                            (record.relationship == FriendRelationship::Friends)
+                                .then(|| {
+                                    id.parse_public_key()
+                                        .ok()
+                                        .map(|peer| (*peer.as_bytes(), now))
+                                })
+                                .flatten()
+                        })
+                        .collect();
+                    let intent = crate::storage::SocialDispatchIntent {
+                        event: encoded,
+                        ..intent
+                    };
+                    let _ = service.complete_dispatch_intent(&intent, &peers);
+                }
+            }
             if let Ok(rows) = service.due_sync_events(now, 32) {
                 for row in rows {
                     let Ok(peer_bytes) = <[u8; 32]>::try_from(row.peer_id.as_slice()) else {
@@ -256,18 +305,66 @@ pub fn spawn_social_outbox_worker(
                     if record.relationship != FriendRelationship::Friends {
                         continue;
                     }
-                    let Ok(event) = decode::<SignedSocialEvent>(&row.event) else {
-                        continue;
+                    let event = match service.reconstruct_sync_event(&row, &secret) {
+                        Ok(event) => event,
+                        Err(error) => {
+                            tracing::warn!(row_id = row.id, %error, "social outbox row remains pending: canonical reconstruction failed");
+                            let _ = service.finish_sync_event(
+                                row.id,
+                                false,
+                                now.saturating_add(retry_delay(row.attempts)),
+                            );
+                            continue;
+                        }
                     };
-                    let delivered = send_publish(&endpoint, record.known_addrs.iter(), &event)
+                    let delivered = match send_publish(&endpoint, record.known_addrs.iter(), &event)
                         .await
-                        .is_ok();
-                    let next = if delivered {
-                        now
-                    } else {
-                        now.saturating_add(retry_delay(row.attempts))
+                    {
+                        Ok(()) => {
+                            let (post_id, author_seq) = match event.event {
+                                SocialEvent::Create {
+                                    post_id,
+                                    author_seq,
+                                    ..
+                                }
+                                | SocialEvent::Delete {
+                                    post_id,
+                                    author_seq,
+                                    ..
+                                }
+                                | SocialEvent::DeleteV2 {
+                                    post_id,
+                                    author_seq,
+                                    ..
+                                } => (post_id, author_seq),
+                            };
+                            match service.acknowledge_sync_event(peer, post_id, author_seq, now) {
+                                Ok(true) => true,
+                                Ok(false) => {
+                                    tracing::warn!(
+                                        row_id = row.id,
+                                        "verified social ACK did not match a pending outbox row"
+                                    );
+                                    false
+                                }
+                                Err(error) => {
+                                    tracing::warn!(row_id = row.id, %error, "failed to persist verified social ACK");
+                                    false
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            tracing::debug!(row_id = row.id, %error, "social publish failed");
+                            false
+                        }
                     };
-                    let _ = service.finish_sync_event(row.id, delivered, next);
+                    if !delivered {
+                        let _ = service.finish_sync_event(
+                            row.id,
+                            false,
+                            now.saturating_add(retry_delay(row.attempts)),
+                        );
+                    }
                 }
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -309,15 +406,14 @@ async fn send_publish<'a>(
         recv.read_exact(&mut bytes)
             .await
             .map_err(|e| n0_error::anyerr!(e))?;
+        let expected_ack_author = connection.remote_id();
         let response: SocialResponse = decode(&bytes).map_err(|e| n0_error::anyerr!(e))?;
-        if let SocialResponse::StoredAck {
-            author,
-            post_id,
-            author_seq,
-        } = response
-        {
-            let (expected_id, expected_seq) = event_key(event);
-            if author == event.author && post_id == expected_id && author_seq == expected_seq {
+        if let SocialResponse::StoredAck { acknowledgement } = response {
+            if acknowledgement.verifies_event(
+                event,
+                expected_ack_author,
+                endpoint.secret_key().public(),
+            ) {
                 return Ok(());
             }
         }
@@ -340,21 +436,6 @@ fn is_friend(friends: &FriendsStore, peer: PublicKey) -> bool {
     friends
         .get(&crate::friends::FriendId::from_public_key(peer))
         .is_some_and(|r| r.relationship == FriendRelationship::Friends)
-}
-
-fn event_key(event: &SignedSocialEvent) -> ([u8; 32], u64) {
-    match event.event {
-        SocialEvent::Create {
-            post_id,
-            author_seq,
-            ..
-        }
-        | SocialEvent::Delete {
-            post_id,
-            author_seq,
-            ..
-        } => (post_id, author_seq),
-    }
 }
 
 #[cfg(test)]
@@ -391,14 +472,26 @@ mod tests {
                 author_seq: 1,
                 created_at_ms: 10,
                 body: "hello".into(),
+                audience: crate::social_types::Audience::Friends,
+                attachments: Vec::new(),
             },
         )
         .unwrap();
 
         let response = service
-            .handle(friend.public(), SocialRequest::Publish { event })
+            .handle(
+                friend.public(),
+                SocialRequest::Publish {
+                    event: event.clone(),
+                },
+            )
             .unwrap();
-        assert!(matches!(response, SocialResponse::StoredAck { author, .. } if author == friend.public()));
+        let SocialResponse::StoredAck { acknowledgement } = response else {
+            panic!("expected signed stored acknowledgement");
+        };
+        assert!(acknowledgement.verifies_event(&event, local.public(), friend.public()));
+        assert_eq!(acknowledgement.author_id.0, *local.public().as_bytes());
+        assert_eq!(acknowledgement.recipient_id.0, *friend.public().as_bytes());
 
         let stranger = SecretKey::from_bytes(&[43; 32]);
         let denied = service
@@ -412,6 +505,8 @@ mod tests {
                             author_seq: 1,
                             created_at_ms: 11,
                             body: "blocked".into(),
+                            audience: crate::social_types::Audience::Friends,
+                            attachments: Vec::new(),
                         },
                     )
                     .unwrap(),
@@ -426,8 +521,16 @@ mod tests {
         let local = SecretKey::from_bytes(&[51; 32]);
         let friend = SecretKey::from_bytes(&[52; 32]);
         let storage = Storage::memory().unwrap();
-        let local_service = SocialService::new(storage.clone(), local.public());
-        let created = local_service.create_post("create", "remove me", Some(20)).unwrap();
+        let local_service = SocialService::with_publish_authority(
+            storage.clone(),
+            crate::social::SocialPublishAuthority::new(
+                local.clone(),
+                std::sync::Arc::new(std::sync::Mutex::new(FriendsStore::default())),
+            ),
+        );
+        let created = local_service
+            .create_post("create", "remove me", Some(20))
+            .unwrap();
         local_service
             .delete_post("delete", created.post_id, Some(30))
             .unwrap();
@@ -446,9 +549,35 @@ mod tests {
         let SocialResponse::Records { records, .. } = response else {
             panic!("expected social records");
         };
-        // The terminal tombstone replaces the create at the same author
-        // sequence, so replay after the cursor yields one safe delete event.
+        // ChangesAfter is an ordered event stream: the Create remains in its
+        // original sequence and the signed Delete is appended at the next.
+        assert_eq!(records.len(), 2);
+        assert!(matches!(
+            records[0].event,
+            SocialEvent::Create { author_seq: 1, .. }
+        ));
+        assert!(matches!(
+            records[1].event,
+            SocialEvent::DeleteV2 { author_seq: 2, .. }
+        ));
+
+        let response = sync
+            .handle(
+                friend.public(),
+                SocialRequest::ChangesAfter {
+                    author: local.public(),
+                    after_seq: 1,
+                    limit: 10,
+                },
+            )
+            .unwrap();
+        let SocialResponse::Records { records, .. } = response else {
+            panic!("expected social records after the Create cursor");
+        };
         assert_eq!(records.len(), 1);
-        assert!(matches!(records[0].event, SocialEvent::Delete { .. }));
+        assert!(matches!(
+            records[0].event,
+            SocialEvent::DeleteV2 { author_seq: 2, .. }
+        ));
     }
 }

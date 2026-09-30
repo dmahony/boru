@@ -44,10 +44,11 @@ impl super::Storage {
             let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
         }
 
-        // Crash-safety pragmas: WAL journal for crash recovery, busy timeout
-        // for concurrent access, synchronous=NORMAL for performance + safety.
+        // Crash-safety pragmas: WAL journal for crash recovery, busy timeout,
+        // and synchronous=FULL so a successful commit is synced before an
+        // operation can acknowledge durable admission or delivery.
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;\n             PRAGMA foreign_keys = ON;\n             PRAGMA busy_timeout = 5000;\n             PRAGMA synchronous = NORMAL;",
+            "PRAGMA journal_mode = WAL;\n             PRAGMA foreign_keys = ON;\n             PRAGMA busy_timeout = 5000;\n             PRAGMA synchronous = FULL;",
         )
         .std_context("set crash-safety pragmas")?;
 
@@ -79,7 +80,7 @@ impl super::Storage {
     /// Open an in-memory database (for tests) with explicit catalogue limits.
     pub fn memory_with_catalogue_limits(catalogue_limits: CatalogueLimitsConfig) -> Result<Self> {
         let conn = Connection::open_in_memory().std_context("open in-memory sqlite db")?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;\n             PRAGMA synchronous = NORMAL;")
+        conn.execute_batch("PRAGMA foreign_keys = ON;\n             PRAGMA synchronous = FULL;")
             .std_context("set pragmas")?;
         let storage = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -192,6 +193,28 @@ impl super::Storage {
         Ok(())
     }
     fn run_migrations(&self) -> Result<()> {
+        self.run_migrations_internal(CURRENT_SCHEMA_VERSION, None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_migrations_through(&self, target_version: u32) -> Result<()> {
+        self.run_migrations_internal(target_version, None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_migrations_through_with_failure(
+        &self,
+        target_version: u32,
+        fail_after_version: u32,
+    ) -> Result<()> {
+        self.run_migrations_internal(target_version, Some(fail_after_version))
+    }
+
+    fn run_migrations_internal(
+        &self,
+        target_version: u32,
+        fail_after_version: Option<u32>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
 
         // First ensure the version table itself exists.
@@ -215,33 +238,33 @@ impl super::Storage {
         // application, refuse to open it. This prevents data loss that
         // could occur if we silently skipped migrations.
         if let Some(version) = current {
-            if version > CURRENT_SCHEMA_VERSION {
+            if version > target_version {
                 return Err(anyhow!(
                     "Database has schema version {version}, but this application \
                      only supports up to version {max}. The database was created \
                      by a newer version. Upgrade the application or restore from \
                      a backup created by an older version.",
-                    max = CURRENT_SCHEMA_VERSION,
+                    max = target_version,
                 )
                 .into());
             }
         }
 
         let start = current.unwrap_or(0);
-        if start >= CURRENT_SCHEMA_VERSION {
+        if start >= target_version {
             debug!(version = start, "database already at latest schema");
             return Ok(());
         }
 
         info!(
             from_version = start,
-            to_version = CURRENT_SCHEMA_VERSION,
+            to_version = target_version,
             "running database migrations"
         );
 
         // Commit each migration together with its version marker. If either
         // fails, dropping the transaction rolls back the entire step.
-        for v in (start + 1)..=CURRENT_SCHEMA_VERSION {
+        for v in (start + 1)..=target_version {
             let tx = conn
                 .unchecked_transaction()
                 .std_context("begin schema migration")?;
@@ -276,7 +299,17 @@ impl super::Storage {
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
                 30 => self.migrate_v30(&tx)?,
+                31 => self.migrate_v31(&tx)?,
+                32 => self.migrate_v32(&tx)?,
+                33 => self.migrate_v33(&tx)?,
+                34 => self.migrate_v34(&tx)?,
+                35 => self.migrate_v35(&tx)?,
+                36 => self.migrate_v36(&tx)?,
+                37 => self.migrate_v37(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
+            }
+            if fail_after_version == Some(v) {
+                return Err(anyhow!("injected migration interruption after v{v}").into());
             }
             let now = now_ms();
             tx.execute(
@@ -1076,6 +1109,122 @@ impl super::Storage {
                 ON social_sync_outbox(peer_id, state, id);",
         )
         .std_context("migrate v30 social sync outbox")?;
+        Ok(())
+    }
+
+    /// v31 persists audience and attachment metadata. Existing rows retain the
+    /// v1 Friends/empty-manifest defaults; outbox bytes remain preserved and
+    /// are rebuilt from authoritative post rows at send time.
+    fn migrate_v31(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "ALTER TABLE social_posts ADD COLUMN audience INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE social_posts ADD COLUMN attachments BLOB NOT NULL DEFAULT X'00';",
+        )
+        .std_context("migrate v31 social event metadata")?;
+        Ok(())
+    }
+
+    /// v32 stores verified event bytes separately from the live projection
+    /// and preserves conflicting valid sequence claims for recovery.
+    fn migrate_v32(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE social_event_log (
+                author_id BLOB NOT NULL, author_seq INTEGER NOT NULL,
+                event_id BLOB NOT NULL, signed_bytes BLOB NOT NULL,
+                event_kind INTEGER NOT NULL, post_id BLOB NOT NULL,
+                PRIMARY KEY(author_id, author_seq, event_id)
+            );
+            CREATE TABLE social_event_quarantine (
+                author_id BLOB NOT NULL, author_seq INTEGER NOT NULL,
+                event_id BLOB NOT NULL, signed_bytes BLOB NOT NULL,
+                reason TEXT NOT NULL, quarantined_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(author_id, author_seq, event_id)
+            );",
+        )
+        .std_context("migrate v32 social event recovery")?;
+        Ok(())
+    }
+
+    /// v33 adds durable social drafts and normalized post-to-file relations.
+    /// The signed manifest remains authoritative; relation rows reference
+    /// file objects only when those objects are present locally.
+    fn migrate_v33(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS social_drafts (
+                author_id BLOB NOT NULL,
+                draft_id TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                body TEXT NOT NULL,
+                audience INTEGER NOT NULL DEFAULT 0,
+                attachments BLOB NOT NULL DEFAULT X'00',
+                created_at_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(author_id, draft_id),
+                UNIQUE(author_id, request_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_social_drafts_updated
+                ON social_drafts(author_id, updated_at_ms DESC, draft_id);
+            CREATE TABLE IF NOT EXISTS social_post_attachments (
+                post_id BLOB NOT NULL REFERENCES social_posts(post_id) ON DELETE CASCADE,
+                content_hash TEXT NOT NULL REFERENCES file_objects(content_hash),
+                position INTEGER NOT NULL DEFAULT 0,
+                display_filename TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                media_type TEXT NOT NULL,
+                PRIMARY KEY(post_id, content_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_social_post_attachments_hash
+                ON social_post_attachments(content_hash);",
+        )
+        .std_context("migrate v33 social drafts and attachments")?;
+        Ok(())
+    }
+
+    /// v34 stores per-peer social synchronization progress.
+    fn migrate_v34(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS social_sync_cursors (
+                owner_id BLOB NOT NULL, peer_id BLOB NOT NULL, author_id BLOB NOT NULL,
+                last_author_seq INTEGER NOT NULL DEFAULT 0, updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(owner_id, peer_id, author_id)
+            );",
+        )
+        .std_context("migrate v34 social sync cursors")?;
+        Ok(())
+    }
+
+    fn migrate_v35(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS social_dispatch_intents (id INTEGER PRIMARY KEY AUTOINCREMENT, author_id BLOB NOT NULL, post_id BLOB NOT NULL, author_seq INTEGER NOT NULL, event BLOB NOT NULL, created_at_ms INTEGER NOT NULL, UNIQUE(author_id, post_id, author_seq)); CREATE INDEX IF NOT EXISTS idx_social_dispatch_intents_id ON social_dispatch_intents(id);")
+            .std_context("migrate v35 social dispatch intents")?;
+        Ok(())
+    }
+
+    /// v36 adds a local media staging reference to durable social drafts.
+    fn migrate_v36(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch("ALTER TABLE social_drafts ADD COLUMN media_staging_ref TEXT;")
+            .std_context("migrate v36 social draft media staging reference")?;
+        Ok(())
+    }
+
+    /// v37 assigns a unified durable insertion sequence to canonical post projections.
+    fn migrate_v37(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE social_projection_sequence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                author_id BLOB NOT NULL,
+                post_id BLOB NOT NULL,
+                UNIQUE(author_id, post_id)
+            );
+            INSERT INTO social_projection_sequence(author_id, post_id)
+                SELECT author_id, post_id FROM social_event_log
+                GROUP BY author_id, post_id ORDER BY MIN(author_seq), author_id, post_id;
+            INSERT INTO social_projection_sequence(author_id, post_id)
+                SELECT author_id, post_id FROM social_posts
+                WHERE NOT EXISTS (SELECT 1 FROM social_projection_sequence s WHERE s.author_id=social_posts.author_id AND s.post_id=social_posts.post_id)
+                ORDER BY created_at_ms, post_id;
+            CREATE INDEX idx_social_projection_author ON social_projection_sequence(author_id, id);",
+        )
+        .std_context("migrate v37 social projection sequence")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse

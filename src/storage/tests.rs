@@ -5,6 +5,477 @@ use crate::mailbox::MailboxIdentity;
 use crate::reactions::ReactionEvent;
 
 #[test]
+fn social_post_transaction_fault_rolls_back_post_sequence_and_request_key() {
+    let signing_key = iroh::SecretKey::from_bytes(&[0xA1; 32]);
+    let author = *signing_key.public().as_bytes();
+    let request_hash = [0xB2; 32];
+    for (index, fault) in [
+        SocialWriteFault::AfterPost,
+        SocialWriteFault::AfterSequence,
+        SocialWriteFault::AfterRequest,
+        SocialWriteFault::AfterDispatchIntent,
+        SocialWriteFault::BeforeCommit,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let storage = Storage::memory().unwrap();
+        assert!(storage
+            .create_social_post(
+                &author,
+                &format!("faulted-{index}"),
+                &request_hash,
+                &[0xC3 + index as u8; 32],
+                "body",
+                crate::social_types::Audience::Friends,
+                &[],
+                10,
+                |author_seq| {
+                    crate::social_protocol::SignedSocialEvent::sign(
+                        &signing_key,
+                        crate::social_protocol::SocialEvent::Create {
+                            post_id: [0xC3 + index as u8; 32],
+                            author_seq,
+                            created_at_ms: 10,
+                            audience: crate::social_types::Audience::Friends,
+                            body: "body".into(),
+                            attachments: Vec::new(),
+                        },
+                    )
+                    .map_err(anyhow::Error::from)
+                },
+                Some(fault)
+            )
+            .is_err());
+        storage
+            .with_conn(|conn| {
+                for table in [
+                    "social_posts",
+                    "social_requests",
+                    "social_author_sequences",
+                    "social_dispatch_intents",
+                    "social_event_log",
+                ] {
+                    let count: i64 = conn
+                        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                            row.get(0)
+                        })
+                        .map_err(|error| anyhow!(error))?;
+                    assert_eq!(count, 0, "{table} must roll back");
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn signed_social_create_proof_is_canonical_idempotent_and_durable() {
+    let dir = tempfile::tempdir().unwrap();
+    let signing_key = iroh::SecretKey::from_bytes(&[0xA4; 32]);
+    let author = *signing_key.public().as_bytes();
+    let request_hash = [0xB4; 32];
+    let post_id = [0xC5; 32];
+    let first_signed_bytes;
+    let sign = |author_seq| {
+        crate::social_protocol::SignedSocialEvent::sign(
+            &signing_key,
+            crate::social_protocol::SocialEvent::Create {
+                post_id,
+                author_seq,
+                created_at_ms: 42,
+                audience: crate::social_types::Audience::Friends,
+                body: "durable proof".into(),
+                attachments: Vec::new(),
+            },
+        )
+        .map_err(anyhow::Error::from)
+    };
+    let created;
+    {
+        let storage = Storage::open(dir.path()).unwrap();
+        created = storage
+            .create_social_post(
+                &author,
+                "stable-request",
+                &request_hash,
+                &post_id,
+                "durable proof",
+                crate::social_types::Audience::Friends,
+                &[],
+                42,
+                sign,
+                None,
+            )
+            .unwrap();
+        let (stored_id, bytes) = storage
+            .get_local_social_create_proof(&author, &post_id)
+            .unwrap()
+            .unwrap();
+        first_signed_bytes = bytes.clone();
+        let signed: crate::social_protocol::SignedSocialEvent =
+            postcard::from_bytes(&bytes).unwrap();
+        assert!(signed.verify());
+        assert_eq!(signed.author, signing_key.public());
+        assert!(matches!(
+            signed.event,
+            crate::social_protocol::SocialEvent::Create { author_seq: 1, .. }
+        ));
+        let canonical = crate::social_protocol::model_event(signed.author, &signed.event).unwrap();
+        let canonical_id = match canonical {
+            crate::social_types::SocialEventModel::Create { event_id, .. } => event_id.0,
+            _ => panic!("expected Create"),
+        };
+        assert_eq!(stored_id, canonical_id);
+        assert_eq!(created.event_id, canonical_id);
+        let retry = storage
+            .create_social_post(
+                &author,
+                "stable-request",
+                &request_hash,
+                &[0xD6; 32],
+                "durable proof",
+                crate::social_types::Audience::Friends,
+                &[],
+                42,
+                |_| panic!("duplicate retry must not sign a replacement"),
+                None,
+            )
+            .unwrap();
+        assert!(!retry.inserted);
+        assert_eq!(retry.post_id, created.post_id);
+        assert_eq!(retry.author_seq, created.author_seq);
+        assert_eq!(retry.event_id, created.event_id);
+    }
+    let reopened = Storage::open(dir.path()).unwrap();
+    let (stored_id, bytes) = reopened
+        .get_local_social_create_proof(&author, &post_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        bytes, first_signed_bytes,
+        "reopen must return the exact signed envelope"
+    );
+    assert_eq!(stored_id, created.event_id);
+    let signed: crate::social_protocol::SignedSocialEvent = postcard::from_bytes(&bytes).unwrap();
+    assert!(signed.verify());
+    assert!(matches!(
+        signed.event,
+        crate::social_protocol::SocialEvent::Create { author_seq: 1, .. }
+    ));
+}
+
+#[test]
+fn local_social_delete_faults_roll_back_tombstone_and_request_key() {
+    for (index, fault) in [
+        SocialWriteFault::AfterTombstone,
+        SocialWriteFault::AfterDeleteRequest,
+        SocialWriteFault::AfterDispatchIntent,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let storage = Storage::memory().unwrap();
+        let signing_key = iroh::SecretKey::from_bytes(&[0xA2; 32]);
+        let author = *signing_key.public().as_bytes();
+        let post = [0xC4; 32];
+        let hash = [0xB3; 32];
+        let created = storage
+            .create_social_post(
+                &author,
+                "create",
+                &hash,
+                &post,
+                "body",
+                crate::social_types::Audience::Friends,
+                &[],
+                10,
+                |author_seq| {
+                    crate::social_protocol::SignedSocialEvent::sign(
+                        &signing_key,
+                        crate::social_protocol::SocialEvent::Create {
+                            post_id: post,
+                            author_seq,
+                            created_at_ms: 10,
+                            audience: crate::social_types::Audience::Friends,
+                            body: "body".into(),
+                            attachments: Vec::new(),
+                        },
+                    )
+                    .map_err(anyhow::Error::from)
+                },
+                None,
+            )
+            .unwrap();
+        let request = format!("delete-{index}");
+        assert!(storage
+            .delete_social_post(
+                &author,
+                &request,
+                &hash,
+                &post,
+                1,
+                created.event_id,
+                20,
+                |author_seq| {
+                    crate::social_protocol::SignedSocialEvent::sign(
+                        &signing_key,
+                        crate::social_protocol::SocialEvent::DeleteV2 {
+                            post_id: post,
+                            author_seq,
+                            deleted_at_ms: 20,
+                            create_author_seq: 1,
+                            create_event_id: created.event_id,
+                        },
+                    )
+                    .map_err(anyhow::Error::from)
+                },
+                Some(fault),
+            )
+            .is_err());
+        storage
+            .with_conn(|conn| {
+                let deleted: i64 = conn
+                    .query_row(
+                        "SELECT deleted FROM social_posts WHERE post_id=?1",
+                        params![post.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(deleted, 0);
+                let requests: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM social_requests WHERE request_id=?1",
+                        params![request],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(requests, 0);
+                let events: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM social_event_log WHERE author_id=?1",
+                        params![author.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(events, 1, "failed Delete must not enter event ledger");
+                let dispatches: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM social_dispatch_intents WHERE author_id=?1 AND post_id=?2",
+                        params![author.as_slice(), post.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(dispatches, 1, "failed Delete must not enqueue dispatch");
+                let next_seq: i64 = conn
+                    .query_row(
+                        "SELECT next_seq FROM social_author_sequences WHERE author_id=?1",
+                        params![author.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(next_seq, 2, "failed Delete must not advance sequence");
+                Ok(())
+            })
+            .unwrap();
+        let retry = format!("retry-{index}");
+        assert!(storage
+            .delete_social_post(
+                &author,
+                &retry,
+                &hash,
+                &post,
+                1,
+                created.event_id,
+                21,
+                |author_seq| {
+                    crate::social_protocol::SignedSocialEvent::sign(
+                        &signing_key,
+                        crate::social_protocol::SocialEvent::DeleteV2 {
+                            post_id: post,
+                            author_seq,
+                            deleted_at_ms: 21,
+                            create_author_seq: 1,
+                            create_event_id: created.event_id,
+                        },
+                    )
+                    .map_err(anyhow::Error::from)
+                },
+                None,
+            )
+            .unwrap());
+        let events = storage.list_social_events_after(&author, 0, 10).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].author_seq, 2);
+        assert_eq!(events[1].deleted_at_ms, Some(21));
+        assert!(events[1].body.is_none());
+        storage
+            .with_conn(|conn| {
+                let dispatches: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM social_dispatch_intents WHERE author_id=?1 AND post_id=?2",
+                        params![author.as_slice(), post.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(dispatches, 1);
+                let next_seq: i64 = conn
+                    .query_row(
+                        "SELECT next_seq FROM social_author_sequences WHERE author_id=?1",
+                        params![author.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(next_seq, 3);
+                Ok(())
+            })
+            .unwrap();
+        assert!(!storage
+            .delete_social_post(
+                &author,
+                &retry,
+                &hash,
+                &post,
+                1,
+                created.event_id,
+                22,
+                |author_seq| {
+                    crate::social_protocol::SignedSocialEvent::sign(
+                        &signing_key,
+                        crate::social_protocol::SocialEvent::DeleteV2 {
+                            post_id: post,
+                            author_seq,
+                            deleted_at_ms: 22,
+                            create_author_seq: 1,
+                            create_event_id: created.event_id,
+                        },
+                    )
+                    .map_err(anyhow::Error::from)
+                },
+                None,
+            )
+            .unwrap());
+        assert!(!storage
+            .delete_social_post(
+                &author,
+                &format!("new-request-{index}"),
+                &hash,
+                &post,
+                1,
+                created.event_id,
+                23,
+                |author_seq| {
+                    crate::social_protocol::SignedSocialEvent::sign(
+                        &signing_key,
+                        crate::social_protocol::SocialEvent::DeleteV2 {
+                            post_id: post,
+                            author_seq,
+                            deleted_at_ms: 23,
+                            create_author_seq: 1,
+                            create_event_id: created.event_id,
+                        },
+                    )
+                    .map_err(anyhow::Error::from)
+                },
+                None,
+            )
+            .unwrap());
+        assert_eq!(
+            storage
+                .list_social_events_after(&author, 0, 10)
+                .unwrap()
+                .len(),
+            2
+        );
+        storage
+            .with_conn(|conn| {
+                let dispatches: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM social_dispatch_intents WHERE author_id=?1 AND post_id=?2",
+                        params![author.as_slice(), post.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(dispatches, 1);
+                let next_seq: i64 = conn
+                    .query_row(
+                        "SELECT next_seq FROM social_author_sequences WHERE author_id=?1",
+                        params![author.as_slice()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| anyhow!(error))?;
+                assert_eq!(next_seq, 3);
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn social_drafts_and_sync_cursors_are_scoped_and_durable() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = [0x11; 32];
+    let peer = [0x22; 32];
+    let author = [0x33; 32];
+    let draft = SocialDraftRow {
+        draft_id: "draft-a".into(),
+        request_id: "request-a".into(),
+        body: "draft body".into(),
+        audience: crate::social_types::Audience::Friends,
+        attachments: Vec::new(),
+        media_staging_ref: Some("stage/draft-a".into()),
+        created_at_ms: 10,
+        updated_at_ms: 20,
+    };
+    {
+        let storage = Storage::open(dir.path()).unwrap();
+        storage.save_social_draft(&owner, &draft).unwrap();
+        let mut updated = draft.clone();
+        updated.body = "edited".into();
+        updated.updated_at_ms = 30;
+        storage.save_social_draft(&owner, &updated).unwrap();
+        let mut oversized = updated.clone();
+        oversized.body = "x".repeat(crate::social_types::MAX_SOCIAL_POST_BYTES + 1);
+        assert!(storage.save_social_draft(&owner, &oversized).is_err());
+        assert_eq!(
+            storage.get_social_draft(&owner, "draft-a").unwrap(),
+            Some(updated)
+        );
+        assert_eq!(storage.get_social_draft(&peer, "draft-a").unwrap(), None);
+
+        assert_eq!(
+            storage.social_sync_cursor(&owner, &peer, &author).unwrap(),
+            0
+        );
+        storage
+            .advance_social_sync_cursor(&owner, &peer, &author, 8, 40)
+            .unwrap();
+        storage
+            .advance_social_sync_cursor(&owner, &peer, &author, 5, 50)
+            .unwrap();
+        assert_eq!(
+            storage.social_sync_cursor(&owner, &peer, &author).unwrap(),
+            8
+        );
+    }
+    let storage = Storage::open(dir.path()).unwrap();
+    assert_eq!(
+        storage
+            .get_social_draft(&owner, "draft-a")
+            .unwrap()
+            .unwrap()
+            .body,
+        "edited"
+    );
+    assert_eq!(
+        storage.social_sync_cursor(&owner, &peer, &author).unwrap(),
+        8
+    );
+    assert!(storage.delete_social_draft(&owner, "draft-a").unwrap());
+    assert!(!storage.delete_social_draft(&owner, "draft-a").unwrap());
+}
+
+#[test]
 fn legacy_outbox_import_queues_only_proven_queued_rows() {
     let storage = Storage::memory().unwrap();
     let topic = crate::proto::TopicId::from_bytes([0x91; 32]);
@@ -12,17 +483,13 @@ fn legacy_outbox_import_queues_only_proven_queued_rows() {
     let mut sent = crate::outbox::OutboxEntry::new(42, topic, vec![4, 5, 6]);
     sent.delivery_state = crate::chat_history::DeliveryState::Sent;
 
-    let (admitted, quarantined) = storage
-        .import_legacy_outbox(&[queued, sent])
-        .unwrap();
+    let (admitted, quarantined) = storage.import_legacy_outbox(&[queued, sent]).unwrap();
     assert_eq!((admitted, quarantined), (1, 1));
     assert_eq!(storage.list_pending_outgoing().unwrap().len(), 1);
     assert_eq!(storage.count_delivery_quarantine().unwrap(), 1);
 
     // The migration ledger makes restart/retry idempotent.
-    let again = storage
-        .import_legacy_outbox(&[])
-        .unwrap();
+    let again = storage.import_legacy_outbox(&[]).unwrap();
     assert_eq!(again, (0, 0));
     assert_eq!(storage.list_pending_outgoing().unwrap().len(), 1);
 }
@@ -49,11 +516,16 @@ fn room_authorization_survives_restart_and_keeps_event_order() {
     state.apply(&event).unwrap();
 
     let storage = Storage::memory().unwrap();
-    storage.save_room_authorization(&topic, &state, &event).unwrap();
+    storage
+        .save_room_authorization(&topic, &state, &event)
+        .unwrap();
     let (restored, events) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(restored, state);
     assert_eq!(events, vec![event]);
-    assert!(!restored.allows(&member.public(), crate::authorization::Permission::PinMessages));
+    assert!(!restored.allows(
+        &member.public(),
+        crate::authorization::Permission::PinMessages
+    ));
 }
 
 // ── Room-directory hide preferences (BORU-DIR-12, PDF Task 4.3) ──
@@ -269,7 +741,10 @@ fn pending_dm_projection_repair_recreates_missing_retry_rows() {
 
     assert_eq!(storage.repair_pending_dm_projections(42).unwrap(), 1);
     assert_eq!(storage.fetch_due_outbox(42).unwrap().len(), 1);
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_some());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_some());
 }
 
 #[test]
@@ -374,7 +849,10 @@ fn outgoing_ack_requires_success_and_commits_atomically() {
     assert!(storage
         .process_outgoing_ack(recipient_sk.public(), &rejected)
         .is_err());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_some());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_some());
     assert!(!storage.dm_acknowledged(&outgoing.message_id).unwrap());
 
     let accepted = MailboxAck::sign_at(
@@ -391,14 +869,20 @@ fn outgoing_ack_requires_success_and_commits_atomically() {
             AckProcessingFault::Database,
         )
         .is_err());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_some());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_some());
     assert!(!storage.dm_acknowledged(&outgoing.message_id).unwrap());
 
     assert!(storage
         .process_outgoing_ack(recipient_sk.public(), &accepted)
         .unwrap());
     assert!(storage.dm_acknowledged(&outgoing.message_id).unwrap());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_none());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_none());
     assert!(!storage
         .process_outgoing_ack(recipient_sk.public(), &accepted)
         .unwrap());
@@ -1269,60 +1753,112 @@ fn test_stale_pending_timestamp_reset_storage() {
 
 #[test]
 fn test_partial_migration_resumes_on_reopen() {
-    // Verify that a partially-applied migration can resume on reopen.
-    // The IF NOT EXISTS in each migration makes re-runs idempotent.
     let dir = tempfile::tempdir().unwrap();
+    let conn = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
+    let storage = Storage {
+        conn: Arc::new(Mutex::new(conn)),
+        catalogue_limits: CatalogueLimitsConfig::default(),
+        #[cfg(feature = "net")]
+        activity: Arc::new(DbActivity::default()),
+    };
+    storage.run_migrations_through(32).unwrap();
+    drop(storage);
 
-    // Open and close — runs all migrations
-    {
-        let _s = Storage::open(dir.path()).unwrap();
-    }
-
-    // Insert a fake partial state: remove v2–v7 tables, keep v1.
-    {
-        let db_path = dir.path().join("boru.db");
-        let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch(
-            "PRAGMA foreign_keys = OFF;
-                 DROP TABLE IF EXISTS file_verification;
-                 DROP TABLE IF EXISTS file_replacements;
-                 DROP TABLE IF EXISTS shared_file_permissions;
-                 DROP TABLE IF EXISTS file_collection_items;
-                 DROP TABLE IF EXISTS file_collections;
-                 DROP TABLE IF EXISTS message_attachments;
-                 DROP TABLE IF EXISTS shared_files;
-                 DROP TABLE IF EXISTS downloads;
-                 DROP TABLE IF EXISTS profile_manifest_state;
-                 DROP TABLE IF EXISTS file_objects;
-                 DROP TABLE IF EXISTS dm_outbox;
-                 DROP TABLE IF EXISTS dm_messages;
-                 DROP TABLE IF EXISTS dm_sender_sequences;
-                 DROP TABLE IF EXISTS dm_conversations;
-                 DROP TABLE IF EXISTS dm_acknowledgements;
-                 DROP TABLE IF EXISTS sync_dedup;
-                 DROP TABLE IF EXISTS outbox;
-                 DELETE FROM schema_version;",
-        )
+    let storage = Storage::open(dir.path()).unwrap();
+    assert!(storage.file_object_exists("test").is_ok());
+    let version: u32 = storage
+        .with_conn(|conn| {
+            Ok(conn
+                .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| anyhow!("{e}"))?)
+        })
         .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+}
+
+#[test]
+fn v33_migration_preserves_v32_data_and_is_safe_to_rerun() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let conn = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let storage = Storage {
+            conn: Arc::new(Mutex::new(conn)),
+            catalogue_limits: CatalogueLimitsConfig::default(),
+            #[cfg(feature = "net")]
+            activity: Arc::new(DbActivity::default()),
+        };
+        storage.run_migrations_through(32).unwrap();
+        storage.with_conn(|conn| {
+            conn.execute("INSERT INTO contacts(user_id, device_id, identity_key, last_seen_ms, expires_at_ms) VALUES (X'01', X'02', X'03', 10, 20)", []).unwrap();
+            conn.execute("INSERT INTO profile_manifest_state(user_id, revision, manifest_hash, created_at_ms) VALUES ('profile-v33-test', 4, 'keep-me', 11)", []).unwrap();
+            conn.execute("INSERT INTO file_objects(content_hash, size, filename, created_at_ms) VALUES ('social-v33-file', 1, 'image.png', 12)", []).unwrap();
+            conn.execute("INSERT INTO social_posts(post_id, author_id, author_seq, created_at_ms, body) VALUES (X'04', X'05', 1, 13, 'preserve me')", []).unwrap();
+            conn.execute("INSERT INTO shared_file_permissions(content_hash, grantor_user_id, grantee_user_id, permission, created_at_ms) VALUES ('social-v33-file', 'owner', 'friend', 'read', 14)", []).unwrap();
+            conn.execute("INSERT INTO chat_messages(msg_hash, topic, sender, timestamp_ms, signed_bytes) VALUES (X'06', X'07', X'08', 15, X'090A')", []).unwrap();
+            Ok(())
+        }).unwrap();
     }
 
-    // Reopen — should re-apply v2 migration
-    {
-        let storage = Storage::open(dir.path()).unwrap();
-        // Verify v2 tables exist again
-        assert!(storage.file_object_exists("test").is_ok());
-        // Schema version should be back to current
-        let version: u32 = storage
-            .with_conn(|conn| {
-                Ok(conn
-                    .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
-                        row.get(0)
-                    })
-                    .map_err(|e| anyhow!("{e}"))?)
-            })
-            .unwrap();
-        assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    }
+    // Opening a v32 fixture applies v33; reopening is safe and preserves data.
+    let storage = Storage::open(dir.path()).unwrap();
+    drop(storage);
+    let storage = Storage::open(dir.path()).unwrap();
+    storage.with_conn(|conn| {
+        let contact: i64 = conn.query_row("SELECT COUNT(*) FROM contacts", [], |r| r.get(0)).unwrap();
+        let profile: String = conn.query_row("SELECT manifest_hash FROM profile_manifest_state WHERE user_id = 'profile-v33-test'", [], |r| r.get(0)).unwrap();
+        let post: String = conn.query_row("SELECT body FROM social_posts WHERE post_id = X'04'", [], |r| r.get(0)).unwrap();
+        let file: i64 = conn.query_row("SELECT COUNT(*) FROM file_objects WHERE content_hash = 'social-v33-file'", [], |r| r.get(0)).unwrap();
+        let message: Vec<u8> = conn.query_row("SELECT signed_bytes FROM chat_messages WHERE msg_hash = X'06'", [], |r| r.get(0)).unwrap();
+        let grant: String = conn.query_row("SELECT permission FROM shared_file_permissions WHERE grantee_user_id = 'friend'", [], |r| r.get(0)).unwrap();
+        let version: u32 = conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0)).unwrap();
+        assert_eq!((contact, profile.as_str(), post.as_str(), file, message.as_slice(), grant.as_str(), version), (1, "keep-me", "preserve me", 1, &[9, 10][..], "read", CURRENT_SCHEMA_VERSION));
+        let unique_indexes: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_index_list('social_drafts') WHERE \"unique\" = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(unique_indexes, 2);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn interrupted_v33_migration_rolls_back_and_reopens_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+    let storage = Storage {
+        conn: Arc::new(Mutex::new(conn)),
+        catalogue_limits: CatalogueLimitsConfig::default(),
+        #[cfg(feature = "net")]
+        activity: Arc::new(DbActivity::default()),
+    };
+    storage.run_migrations_through(32).unwrap();
+    storage.with_conn(|conn| {
+        conn.execute("INSERT INTO social_posts(post_id, author_id, author_seq, created_at_ms, body) VALUES (X'01', X'02', 1, 10, 'kept')", []).unwrap();
+        Ok(())
+    }).unwrap();
+    assert!(storage
+        .run_migrations_through_with_failure(CURRENT_SCHEMA_VERSION, 33)
+        .is_err());
+    drop(storage);
+    let storage = Storage::open(dir.path()).unwrap();
+    storage
+        .with_conn(|conn| {
+            let body: String = conn
+                .query_row(
+                    "SELECT body FROM social_posts WHERE post_id = X'01'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let version: u32 = conn
+                .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(body, "kept");
+            assert_eq!(version, CURRENT_SCHEMA_VERSION);
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]
@@ -3231,34 +3767,70 @@ fn d171_upgrade_backfills_envelope_and_preserves_retry_after_cleanup() {
     let original = {
         let storage = Storage::open(dir.path()).unwrap();
         let original = storage
-            .queue_outgoing_dm([0xD8; 32], sender.public(), "upgrade-intent", "payload", recipient_id, &sender)
+            .queue_outgoing_dm(
+                [0xD8; 32],
+                sender.public(),
+                "upgrade-intent",
+                "payload",
+                recipient_id,
+                &sender,
+            )
             .unwrap();
         // Restore the exact pre-v28 table shape and migration ledger while
         // retaining the pending envelope in the existing transport queue.
-        storage.with_conn(|conn| {
-            conn.execute_batch("ALTER TABLE dm_messages DROP COLUMN envelope; DELETE FROM schema_version WHERE version >= 28;")
+        storage
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "ALTER TABLE dm_messages DROP COLUMN envelope;
+                DROP TABLE social_event_log;
+                DROP TABLE social_event_quarantine;
+                DROP TABLE social_posts;
+                DROP TABLE social_author_sequences;
+                DROP TABLE social_requests;
+                DROP TABLE social_preferences;
+                DROP TABLE social_sync_outbox;
+                DROP TABLE social_drafts;
+                DROP TABLE social_post_attachments;
+                DELETE FROM schema_version WHERE version >= 28;",
+                )
                 .map_err(|e| anyhow::anyhow!(e))?;
-            Ok(())
-        }).unwrap();
+                Ok(())
+            })
+            .unwrap();
         original
     };
     {
         let storage = Storage::open(dir.path()).unwrap();
-        storage.with_conn(|conn| {
-            conn.execute("DELETE FROM dm_outbox", [])
-                .map_err(|e| anyhow::anyhow!(e))?;
-            Ok(())
-        }).unwrap();
+        storage
+            .with_conn(|conn| {
+                conn.execute("DELETE FROM dm_outbox", [])
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                Ok(())
+            })
+            .unwrap();
     }
     let storage = Storage::open(dir.path()).unwrap();
     let retry = storage
-        .queue_outgoing_dm([0xD8; 32], sender.public(), "upgrade-intent", "payload", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD8; 32],
+            sender.public(),
+            "upgrade-intent",
+            "payload",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     assert_eq!(retry.message_id, original.message_id);
     assert_eq!(retry.sequence, original.sequence);
-    assert_eq!(postcard::to_stdvec(&retry.envelope).unwrap(), postcard::to_stdvec(&original.envelope).unwrap());
+    assert_eq!(
+        postcard::to_stdvec(&retry.envelope).unwrap(),
+        postcard::to_stdvec(&original.envelope).unwrap()
+    );
     assert!(storage.get_dm_outbox(&retry.message_id).unwrap().is_none());
-    assert_eq!(storage.list_dm_messages([0xD8; 32], 0, None).unwrap().len(), 1);
+    assert_eq!(
+        storage.list_dm_messages([0xD8; 32], 0, None).unwrap().len(),
+        1
+    );
 }
 
 // ── D15 transactional crash-boundary coverage ─────────────────────────────
@@ -3286,14 +3858,24 @@ fn d15_admission_faults_leave_no_partial_rows_after_restart() {
                     fault,
                 )
                 .is_err());
-            assert_eq!(storage.next_dm_sequence([0xD1; 32], sender.public()).unwrap(), 1);
+            assert_eq!(
+                storage
+                    .next_dm_sequence([0xD1; 32], sender.public())
+                    .unwrap(),
+                1
+            );
         }
         let storage = Storage::open(dir.path()).unwrap();
         assert!(storage
             .list_dm_messages([0xD1; 32], 0, None)
             .unwrap()
             .is_empty());
-        assert_eq!(storage.next_dm_sequence([0xD1; 32], sender.public()).unwrap(), 1);
+        assert_eq!(
+            storage
+                .next_dm_sequence([0xD1; 32], sender.public())
+                .unwrap(),
+            1
+        );
     }
 }
 
@@ -3308,7 +3890,14 @@ fn d15_retry_after_cleanup_and_restart_reuses_identity_but_new_intent_is_distinc
     let first = {
         let storage = Storage::open(dir.path()).unwrap();
         storage
-            .queue_outgoing_dm([0xD2; 32], sender.public(), "intent-a", "same", recipient_id, &sender)
+            .queue_outgoing_dm(
+                [0xD2; 32],
+                sender.public(),
+                "intent-a",
+                "same",
+                recipient_id,
+                &sender,
+            )
             .unwrap()
     };
     {
@@ -3325,10 +3914,24 @@ fn d15_retry_after_cleanup_and_restart_reuses_identity_but_new_intent_is_distinc
     }
     let storage = Storage::open(dir.path()).unwrap();
     let retry = storage
-        .queue_outgoing_dm([0xD2; 32], sender.public(), "intent-a", "same", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD2; 32],
+            sender.public(),
+            "intent-a",
+            "same",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     let second = storage
-        .queue_outgoing_dm([0xD2; 32], sender.public(), "intent-b", "same", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD2; 32],
+            sender.public(),
+            "intent-b",
+            "same",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     assert_eq!(retry.message_id, first.message_id);
     assert_eq!(retry.sequence, first.sequence);
@@ -3339,7 +3942,10 @@ fn d15_retry_after_cleanup_and_restart_reuses_identity_but_new_intent_is_distinc
     assert!(storage.get_dm_outbox(&first.message_id).unwrap().is_none());
     assert_ne!(second.message_id, first.message_id);
     assert_eq!(second.sequence, first.sequence + 1);
-    assert_eq!(storage.list_dm_messages([0xD2; 32], 0, None).unwrap().len(), 2);
+    assert_eq!(
+        storage.list_dm_messages([0xD2; 32], 0, None).unwrap().len(),
+        2
+    );
 }
 
 /// Receipt processing must be all-or-nothing, and a valid receipt remains
@@ -3351,7 +3957,14 @@ fn d15_receipt_fault_invalid_and_late_duplicate_are_safe() {
     let recipient = SecretKey::generate();
     let recipient_id = MailboxIdentity::from_secret(&recipient).public_key();
     let outgoing = storage
-        .queue_outgoing_dm([0xD3; 32], sender.public(), "receipt", "payload", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD3; 32],
+            sender.public(),
+            "receipt",
+            "payload",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     let envelope_id = outgoing.envelope.message_id();
     let rejected = MailboxAck::sign_at(
@@ -3385,7 +3998,10 @@ fn d15_receipt_fault_invalid_and_late_duplicate_are_safe() {
         .process_outgoing_ack(recipient.public(), &accepted)
         .unwrap());
     assert!(storage.dm_acknowledged(&outgoing.message_id).unwrap());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_none());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_none());
     assert!(!storage
         .process_outgoing_ack(recipient.public(), &accepted)
         .unwrap());
@@ -3400,9 +4016,19 @@ fn d15_acknowledged_rows_remain_terminal_across_retry_race() {
     let recipient = SecretKey::generate();
     let recipient_id = MailboxIdentity::from_secret(&recipient).public_key();
     let outgoing = storage
-        .queue_outgoing_dm([0xD4; 32], sender.public(), "race", "payload", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD4; 32],
+            sender.public(),
+            "race",
+            "payload",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
-    let row = storage.get_dm_outbox(&outgoing.message_id).unwrap().unwrap();
+    let row = storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .unwrap();
     storage
         .mark_sent(&outgoing.message_id, recipient.public(), u64::MAX)
         .unwrap();
@@ -3413,10 +4039,18 @@ fn d15_acknowledged_rows_remain_terminal_across_retry_race() {
         3,
         Some("accepted".into()),
     );
-    assert!(storage.process_outgoing_ack(recipient.public(), &ack).unwrap());
-    assert!(storage.claim_pending_deliveries(10, u64::MAX).unwrap().is_empty());
+    assert!(storage
+        .process_outgoing_ack(recipient.public(), &ack)
+        .unwrap());
+    assert!(storage
+        .claim_pending_deliveries(10, u64::MAX)
+        .unwrap()
+        .is_empty());
     storage
         .mark_sent(&outgoing.message_id, recipient.public(), u64::MAX)
         .unwrap();
-    assert!(storage.claim_pending_deliveries(10, u64::MAX).unwrap().is_empty());
+    assert!(storage
+        .claim_pending_deliveries(10, u64::MAX)
+        .unwrap()
+        .is_empty());
 }
