@@ -1,22 +1,22 @@
 # Tauri migration baseline
 
-**Status:** incomplete — baseline build/launch verification is blocked pending access to the requested DEBSRV host.
+**Status:** verified — the existing Iced GUI checks, builds, and remains running in a headless X11 smoke session. No application source or migration changes were made for this baseline.
 
 ## Checkout and branch
 
 - Repository: `dmahony/boru` (`origin`); upstream: `n0-computer/iroh-gossip`
-- Baseline commit: `92b32603e684850813ad99b44a426f07af20defe`
-- Commit subject/date: `fix(ci): keep Cargo.lock in step with the version bump` / 2026-11-19
-- Work branch: `wt/t_463610ce`, in isolated worktree `/home/dan/iroh-gossip-chat/.worktrees/t_463610ce`; no work is being performed on `main`.
-- Initial `git status --short --branch`: clean (`## wt/t_463610ce`).
+- Audit base commit: `92b32603e684850813ad99b44a426f07af20defe` (`fix(ci): keep Cargo.lock in step with the version bump`, 2026-11-19)
+- Documentation commit: `b324bf1137bba4b3ad51fa00e0ea632d48e4dd46` (`docs: record Tauri migration baseline`)
+- Work branch: `wt/t_463610ce`, isolated worktree `/home/dan/iroh-gossip-chat/.worktrees/t_463610ce`; no work was committed directly to `main`.
+- Build host checkout: `/home/dan/iroh-gossip-chat` on DEBSRV, clean at `c0b55a37eeffb2fe59b92093d36bc8a4eb15ff94` (`origin/main`). The DEBSRV checkout is the audited clean project baseline used for build and launch validation; it is distinct from this documentation worktree.
 
-## Environment observed
+## Environment observed (DEBSRV)
 
-- OS: Linux x86_64, kernel `6.8.0-149-generic` (Ubuntu host; exact distro release not independently queried).
-- Rust: `rustc 1.100.0 (0ef1bc386 2026-11-09)`
-- Cargo: `cargo 1.100.0 (3acc79c0c 2026-11-05)`
+- OS: Debian GNU/Linux x86_64, kernel `6.1.0-56-amd64` (`Linux debsrv`).
+- Rust: `rustc 1.97.1 (8bab26f4f 2026-07-14)`.
+- Cargo: `cargo 1.97.1 (c980f4866 2026-06-30)`.
+- Just: `just 1.59.0`.
 - Repository MSRV: Rust 1.96 (`Cargo.toml`).
-- `just` is not installed in the current environment.
 
 ## Existing GUI target and feature matrix
 
@@ -27,13 +27,17 @@
 
 ## Build and launch verification
 
-Requested command on the project build host: `just check-gui` (or `cargo check --features gui --bin boru` if `just` is unavailable). A live Iced launch smoke should follow successful build on DEBSRV with its desktop/display environment.
+Commands were run remotely on DEBSRV in the clean checkout at `c0b55a37eeffb2fe59b92093d36bc8a4eb15ff94`:
 
-**Not run:** The requested build-host connection was attempted using `ssh -o BatchMode=yes -o ConnectTimeout=8 DEBSRV ...` and failed: `ssh: connect to host debsrv port 22: No route to host`. This means neither the GUI build nor launch acceptance criterion is verified. `just check-gui` cannot run in the current environment because `just` is absent. Do not treat this document as a passing baseline until those checks are repeated on DEBSRV and their outputs recorded here.
+- `just check-gui` — succeeded, `Finished dev profile` with 0 errors and 246 existing warnings (30.67s on the initial verification).
+- `just build-gui` — succeeded, `Finished dev profile` with 246 warnings and 0 errors (3m 11s on the fresh build).
+- `timeout 15s xvfb-run -a cargo run --features gui --bin boru` — launched the GUI process (`Running target/debug/boru`) and remained running until the 15-second timeout (exit 124), confirming the app did not immediately exit or crash in headless X11. This verifies process startup, not visual correctness or interactive flows.
+
+No Rust/application source changes were made by these checks. The 246 compiler warnings are pre-existing and are not treated as errors.
 
 ## Commands and evidence
 
-- `git status --short --branch`: clean before this documentation change; branch was `wt/t_463610ce`.
-- `git rev-parse HEAD`: `92b32603e684850813ad99b44a426f07af20defe`.
-- `rustc --version`, `cargo --version`, `uname -a`: values above.
+- Local worktree `git status --short`: clean before updating this document; branch `wt/t_463610ce`.
+- Local worktree `git rev-parse HEAD`: `b324bf1137bba4b3ad51fa00e0ea632d48e4dd46` before this evidence update.
+- DEBSRV commands: `rustc --version`, `cargo --version`, `just --version`, `uname -a`, `git rev-parse HEAD`, `git status --short`, `just check-gui`, `just build-gui`, and the Xvfb launch smoke above.
 - CI source reviewed: `.github/workflows/ci.yaml`, `tests.yaml`, `build-boru.yml`, `release.yaml`, `docs.yaml`, `simulation.yaml`.
