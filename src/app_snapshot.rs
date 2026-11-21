@@ -95,6 +95,113 @@ mod tests {
         fn transfers(&self) -> Vec<TransferSummary> { self.transfers.clone() }
     }
 
+    fn empty_fixture() -> FixtureSnapshotSource {
+        FixtureSnapshotSource {
+            identity: None,
+            profile: None,
+            rooms: Vec::new(),
+            dms: Vec::new(),
+            unread: Vec::new(),
+            activity: Vec::new(),
+            health: None,
+            transfers: Vec::new(),
+        }
+    }
+
+    fn populated_fixture() -> FixtureSnapshotSource {
+        FixtureSnapshotSource {
+            identity: Some(IdentitySnapshot { id: "peer-1".into(), display_name: Some("A".into()) }),
+            profile: Some(ProfileSnapshot { id: "profile-1".into(), display_name: "A".into(), description: Some("bio".into()) }),
+            rooms: vec![RoomSnapshot { id: "room-1".into(), name: "General".into(), topic: Some("topic".into()), participant_count: Some(2), last_activity_at_ms: Some(10) }],
+            dms: vec![DirectMessageSnapshot { id: "dm-1".into(), peer_id: "peer-2".into(), peer_name: "B".into(), last_message_preview: Some("hello".into()), last_activity_at_ms: Some(11) }],
+            unread: vec![UnreadSnapshot { conversation_id: "room-1".into(), count: 3 }],
+            activity: vec![ActivitySnapshot { id: "event-1".into(), kind: "message".into(), summary: "new message".into(), occurred_at_ms: 12, conversation_id: Some("room-1".into()) }],
+            health: Some(NetworkHealthSnapshot { ready: true, status: "connected".into(), connected_peer_count: Some(1), relay_url: None }),
+            transfers: vec![TransferSummary { id: "transfer-1".into(), direction: "download".into(), file_name: "file.bin".into(), state: "complete".into(), transferred_bytes: 5, total_bytes: Some(5) }],
+        }
+    }
+
+    #[test]
+    fn identity_projection_preserves_values_and_none() {
+        let mut source = empty_fixture();
+        assert_eq!(AppSnapshot::project(&source).identity, None);
+        source.identity = Some(IdentitySnapshot { id: "peer-x".into(), display_name: None });
+        assert_eq!(AppSnapshot::project(&source).identity, source.identity);
+    }
+
+    #[test]
+    fn active_profile_projection_preserves_values_and_none() {
+        let mut source = empty_fixture();
+        assert_eq!(AppSnapshot::project(&source).active_profile, None);
+        source.profile = Some(ProfileSnapshot { id: "p".into(), display_name: "Profile".into(), description: None });
+        assert_eq!(AppSnapshot::project(&source).active_profile, source.profile);
+    }
+
+    #[test]
+    fn rooms_projection_preserves_entries_and_empty_collection() {
+        let mut source = empty_fixture();
+        assert!(AppSnapshot::project(&source).rooms.is_empty());
+        source.rooms = populated_fixture().rooms;
+        assert_eq!(AppSnapshot::project(&source).rooms, source.rooms);
+    }
+
+    #[test]
+    fn direct_messages_projection_preserves_entries_and_empty_collection() {
+        let mut source = empty_fixture();
+        assert!(AppSnapshot::project(&source).direct_messages.is_empty());
+        source.dms = populated_fixture().dms;
+        assert_eq!(AppSnapshot::project(&source).direct_messages, source.dms);
+    }
+
+    #[test]
+    fn unread_projection_preserves_counts_and_empty_collection() {
+        let mut source = empty_fixture();
+        assert!(AppSnapshot::project(&source).unread.is_empty());
+        source.unread = populated_fixture().unread;
+        assert_eq!(AppSnapshot::project(&source).unread, source.unread);
+    }
+
+    #[test]
+    fn activity_projection_preserves_events_and_empty_collection() {
+        let mut source = empty_fixture();
+        assert!(AppSnapshot::project(&source).activity.is_empty());
+        source.activity = populated_fixture().activity;
+        assert_eq!(AppSnapshot::project(&source).activity, source.activity);
+    }
+
+    #[test]
+    fn network_health_projection_preserves_values_and_none() {
+        let mut source = empty_fixture();
+        assert_eq!(AppSnapshot::project(&source).network_health, None);
+        source.health = populated_fixture().health;
+        assert_eq!(AppSnapshot::project(&source).network_health, source.health);
+    }
+
+    #[test]
+    fn transfers_projection_preserves_entries_and_empty_collection() {
+        let mut source = empty_fixture();
+        assert!(AppSnapshot::project(&source).transfers.is_empty());
+        source.transfers = populated_fixture().transfers;
+        assert_eq!(AppSnapshot::project(&source).transfers, source.transfers);
+    }
+
+    #[test]
+    fn empty_source_projects_valid_empty_contract_without_mutation() {
+        let source = empty_fixture();
+        let before = source.clone();
+        let snapshot = AppSnapshot::project(&source);
+        assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
+        assert_eq!(snapshot.identity, None);
+        assert_eq!(snapshot.active_profile, None);
+        assert!(snapshot.rooms.is_empty());
+        assert!(snapshot.direct_messages.is_empty());
+        assert!(snapshot.unread.is_empty());
+        assert!(snapshot.activity.is_empty());
+        assert_eq!(snapshot.network_health, None);
+        assert!(snapshot.transfers.is_empty());
+        assert_eq!(source, before);
+    }
+
     #[test]
     fn projection_populates_every_field_without_mutating_source() {
         let source = FixtureSnapshotSource {
