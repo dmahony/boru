@@ -19,7 +19,15 @@ build-gui-release:
 check-gui:
     cargo check --features gui --bin boru
 
-# ── Run ──────────────────────────────────────────────────────────────────
+# Check the Tauri Rust application
+check-tauri:
+    cargo check --manifest-path desktop/src-tauri/Cargo.toml
+
+# Run Tauri Rust tests
+test-tauri:
+    cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+# ── Run ─────────────────────────────────────────────────────────────────
 
 # Run the Boru GUI binary with perf instrumentation
 run-gui:
