@@ -25,6 +25,9 @@ pub mod authorization;
 /// Shared application service for conversation queries and local text sends.
 #[cfg(feature = "net")]
 pub mod application_service;
+/// GUI-independent desktop runtime components.
+#[cfg(feature = "net")]
+pub mod desktop_runtime;
 /// Privacy-preserving boundary for optional background push notification
 /// brokers. No provider credentials or arbitrary callback URLs are accepted.
 pub mod background_push;
