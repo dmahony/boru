@@ -1,0 +1,19 @@
+@import url("./theme.css");
+
+* { box-sizing: border-box; }
+html { color-scheme: light dark; font-family: "Public Sans", "Segoe UI", sans-serif; font-synthesis: none; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--color-canvas); color: var(--color-text); }
+button, input, textarea, select { font: inherit; }
+button { color: var(--color-text); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.app-shell { min-height: 100vh; display: grid; place-items: center; padding: var(--space-6); }
+.welcome { width: min(100%, 34rem); padding: var(--space-6); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-card); text-align: center; }
+.wordmark { margin: 0 0 var(--space-4); font-family: Raleway, "Segoe UI", sans-serif; font-size: 2rem; font-weight: 800; letter-spacing: .04em; }
+.welcome p { color: var(--color-text-muted); }
+.theme-picker { display: flex; justify-content: center; gap: var(--space-2); margin-top: var(--space-5); }
+.theme-picker button { padding: var(--space-2) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); cursor: pointer; }
+.theme-picker button[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-accent); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+@media (prefers-reduced-motion: no-preference) { :root { transition: color 160ms ease, background-color 160ms ease; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { color-scheme: dark; } }
+@media (min-resolution: 1.5dppx) { :root { --hairline: 1px; } }
