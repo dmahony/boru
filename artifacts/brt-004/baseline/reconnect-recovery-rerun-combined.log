@@ -1,0 +1,2512 @@
+   Compiling boru-core v0.249.4 (/home/dan/boru-baseline-92b32603)
+warning: unused imports: `AtomicBool` and `Ordering`
+  --> src/bin/boru/app/calls.rs:50:25
+   |
+50 | use std::sync::atomic::{AtomicBool, Ordering};
+   |                         ^^^^^^^^^^  ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Duration`
+  --> src/bin/boru/app/calls.rs:52:17
+   |
+52 | use std::time::{Duration, Instant};
+   |                 ^^^^^^^^
+
+warning: unused imports: `CallHistoryOutcome` and `event_text as call_history_text`
+   --> src/bin/boru/app.rs:137:32
+    |
+137 | use boru_core::call::history::{event_text as call_history_text, CallHistoryOutcome};
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `PlaybackCoordinator`, `VideoInstanceKey`, `verify_local_attachment_unmanaged`, and `verify_local_attachment`
+   --> src/bin/boru/app.rs:223:35
+    |
+223 |     validate_attachment_filename, verify_local_attachment, verify_local_attachment_unmanaged,
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+224 |     PlaybackCoordinator, VideoInstanceKey,
+    |     ^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^
+
+warning: unused import: `SPACE_28`
+   --> src/bin/boru/app.rs:608:25
+    |
+608 |     SPACE_20, SPACE_24, SPACE_28, SPACE_4, SPACE_8,
+    |                         ^^^^^^^^
+
+warning: field `inject_protocol_errors` is never read
+  --> tests/test_deterministic_harness.rs:80:9
+   |
+76 | pub struct FaultConfig {
+   |            ----------- field in this struct
+...
+80 |     pub inject_protocol_errors: bool,
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `FaultConfig` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `0` is never read
+  --> tests/test_deterministic_harness.rs:89:17
+   |
+89 |     PeerStarted(PeerId),
+   |     ----------- ^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+89 -     PeerStarted(PeerId),
+89 +     PeerStarted(()),
+   |
+
+warning: field `0` is never read
+  --> tests/test_deterministic_harness.rs:90:17
+   |
+90 |     PeerStopped(PeerId),
+   |     ----------- ^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+90 -     PeerStopped(PeerId),
+90 +     PeerStopped(()),
+   |
+
+warning: fields `0` and `1` are never read
+  --> tests/test_deterministic_harness.rs:91:21
+   |
+91 |     GossipConnected(PeerId, PublicKey),
+   |     --------------- ^^^^^^  ^^^^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the fields to be of unit type to suppress this warning while preserving the field numbering, or remove the fields
+   |
+91 -     GossipConnected(PeerId, PublicKey),
+91 +     GossipConnected((), ()),
+   |
+
+warning: fields `0` and `1` are never read
+  --> tests/test_deterministic_harness.rs:93:17
+   |
+93 |     MessageSent(PeerId, String),
+   |     ----------- ^^^^^^  ^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the fields to be of unit type to suppress this warning while preserving the field numbering, or remove the fields
+   |
+93 -     MessageSent(PeerId, String),
+93 +     MessageSent((), ()),
+   |
+
+warning: fields `0` and `1` are never read
+  --> tests/test_deterministic_harness.rs:94:21
+   |
+94 |     MessageReceived(PeerId, String),
+   |     --------------- ^^^^^^  ^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the fields to be of unit type to suppress this warning while preserving the field numbering, or remove the fields
+   |
+94 -     MessageReceived(PeerId, String),
+94 +     MessageReceived((), ()),
+   |
+
+warning: fields `0` and `1` are never read
+  --> tests/test_deterministic_harness.rs:97:23
+   |
+97 |     FriendRequestSent(PeerId, PublicKey),
+   |     ----------------- ^^^^^^  ^^^^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the fields to be of unit type to suppress this warning while preserving the field numbering, or remove the fields
+   |
+97 -     FriendRequestSent(PeerId, PublicKey),
+97 +     FriendRequestSent((), ()),
+   |
+
+warning: field `0` is never read
+  --> tests/test_deterministic_harness.rs:98:25
+   |
+98 |     MailboxKeyExchanged(PeerId),
+   |     ------------------- ^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+98 -     MailboxKeyExchanged(PeerId),
+98 +     MailboxKeyExchanged(()),
+   |
+
+warning: fields `0` and `1` are never read
+   --> tests/test_deterministic_harness.rs:100:19
+    |
+100 |     FaultInjected(PeerId, String),
+    |     ------------- ^^^^^^  ^^^^^^
+    |     |
+    |     fields in this variant
+    |
+    = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the fields to be of unit type to suppress this warning while preserving the field numbering, or remove the fields
+    |
+100 -     FaultInjected(PeerId, String),
+100 +     FaultInjected((), ()),
+    |
+
+warning: field `0` is never read
+   --> tests/test_deterministic_harness.rs:101:20
+    |
+101 |     AddressChanged(PeerId),
+    |     -------------- ^^^^^^
+    |     |
+    |     field in this variant
+    |
+    = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+101 -     AddressChanged(PeerId),
+101 +     AddressChanged(()),
+    |
+
+warning: variants `GossipDisconnected`, `NeighborUp`, `NeighborDown`, `MailboxEnvelopeSent`, and `ProtocolErrorInjected` are never constructed
+   --> tests/test_deterministic_harness.rs:92:5
+    |
+ 88 | pub enum HarnessEvent {
+    |          ------------ variants in this enum
+...
+ 92 |     GossipDisconnected(PeerId, PublicKey),
+    |     ^^^^^^^^^^^^^^^^^^
+...
+ 95 |     NeighborUp(PeerId, PublicKey),
+    |     ^^^^^^^^^^
+ 96 |     NeighborDown(PeerId, PublicKey),
+    |     ^^^^^^^^^^^^
+...
+ 99 |     MailboxEnvelopeSent(PeerId, PublicKey),
+    |     ^^^^^^^^^^^^^^^^^^^
+...
+102 |     ProtocolErrorInjected(PeerId),
+    |     ^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `HarnessEvent` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `id` is never read
+   --> tests/test_deterministic_harness.rs:236:9
+    |
+235 | pub struct TestPeer {
+    |            -------- field in this struct
+236 |     pub id: PeerId,
+    |         ^^
+    |
+    = note: `TestPeer` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: method `clear_events` is never used
+   --> tests/test_deterministic_harness.rs:262:12
+    |
+247 | impl TestPeer {
+    | ------------- method in this implementation
+...
+262 |     pub fn clear_events(&self) {
+    |            ^^^^^^^^^^^^
+
+warning: field `mailbox_store` is never read
+   --> tests/test_deterministic_harness.rs:369:9
+    |
+363 | pub struct PeerNode {
+    |            -------- field in this struct
+...
+369 |     pub mailbox_store: MailboxStore,
+    |         ^^^^^^^^^^^^^
+
+warning: associated items `with_faults`, `clear_events`, and `inject_protocol_error` are never used
+   --> tests/test_deterministic_harness.rs:505:12
+    |
+470 | impl TestHarness {
+    | ---------------- associated items in this implementation
+...
+505 |     pub fn with_faults(alice_fault: FaultConfig, bob_fault: FaultConfig) -> Self {
+    |            ^^^^^^^^^^^
+...
+520 |     pub fn clear_events(&self) {
+    |            ^^^^^^^^^^^^
+...
+676 |     pub async fn inject_protocol_error(&mut self, from: PeerId) -> Result<()> {
+    |                  ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `boru-core` (test "test_reconnect_recovery") generated 15 warnings
+warning: unused variable: `runtime_available`
+   --> src/bin/boru/download_progress_view.rs:912:5
+    |
+912 |     runtime_available: bool,
+    |     ^^^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_runtime_available`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `label` and `key` are never used
+  --> src/bin/boru/activity_log_view_model.rs:64:19
+   |
+54 | impl ActivityDirection {
+   | ---------------------- methods in this implementation
+...
+64 |     pub(crate) fn label(self) -> &'static str {
+   |                   ^^^^^
+...
+72 |     pub(crate) fn key(self) -> &'static str {
+   |                   ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `label` is never used
+  --> src/bin/boru/activity_log_view_model.rs:98:19
+   |
+94 | impl ActivityOutcome {
+   | -------------------- method in this implementation
+...
+98 |     pub(crate) fn label(self) -> &'static str {
+   |                   ^^^^^
+
+warning: constant `CREATE_ROOM_NAME_INPUT` is never used
+   --> src/bin/boru/app.rs:370:7
+    |
+370 | const CREATE_ROOM_NAME_INPUT: &str = "create-room-name-input";
+    |       ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Small` and `Large` are never constructed
+   --> src/bin/boru/app.rs:395:5
+    |
+393 | pub(crate) enum LogoSize {
+    |                 -------- variants in this enum
+394 |     /// Compact header — ~16 px.
+395 |     Small,
+    |     ^^^^^
+...
+400 |     Large,
+    |     ^^^^^
+    |
+    = note: `LogoSize` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `boru_logo` is never used
+   --> src/bin/boru/app.rs:427:15
+    |
+427 | pub(crate) fn boru_logo<'a>(size: LogoSize) -> BoruLogo<'a> {
+    |               ^^^^^^^^^
+
+warning: methods `color` and `into_element` are never used
+   --> src/bin/boru/app.rs:446:12
+    |
+443 | impl<'a> BoruLogo<'a> {
+    | --------------------- methods in this implementation
+...
+446 |     pub fn color(mut self, color: iced::Color) -> Self {
+    |            ^^^^^
+...
+452 |     pub fn into_element(self) -> iced::Element<'a, AppMessage> {
+    |            ^^^^^^^^^^^^
+
+warning: function `bg_selected` is never used
+   --> src/bin/boru/app.rs:850:4
+    |
+850 | fn bg_selected(theme: &iced::Theme) -> Color {
+    |    ^^^^^^^^^^^
+
+warning: function `accent_soft` is never used
+   --> src/bin/boru/app.rs:882:15
+    |
+882 | pub(crate) fn accent_soft(theme: &iced::Theme) -> Color {
+    |               ^^^^^^^^^^^
+
+warning: constant `ICON_EMOJI` is never used
+   --> src/bin/boru/app.rs:923:18
+    |
+923 | pub(crate) const ICON_EMOJI: &str = "😊";
+    |                  ^^^^^^^^^^
+
+warning: constant `BUTTON_CARD` is never used
+    --> src/bin/boru/app.rs:1287:18
+     |
+1287 | pub(crate) const BUTTON_CARD: fn(
+     |                  ^^^^^^^^^^^
+
+warning: variants `UnsupportedCodec`, `CorruptFile`, `MissingFile`, `PermissionDenied`, `Initialization`, and `Unknown` are never constructed
+    --> src/bin/boru/app.rs:1439:5
+     |
+1438 | pub(crate) enum InlinePlaybackErrorKind {
+     |                 ----------------------- variants in this enum
+1439 |     UnsupportedCodec,
+     |     ^^^^^^^^^^^^^^^^
+1440 |     CorruptFile,
+     |     ^^^^^^^^^^^
+1441 |     MissingFile,
+     |     ^^^^^^^^^^^
+1442 |     PermissionDenied,
+     |     ^^^^^^^^^^^^^^^^
+1443 |     Initialization,
+     |     ^^^^^^^^^^^^^^
+1444 |     Unknown,
+     |     ^^^^^^^
+     |
+     = note: `InlinePlaybackErrorKind` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: associated function `from_backend` is never used
+    --> src/bin/boru/app.rs:1455:19
+     |
+1454 | impl InlinePlaybackError {
+     | ------------------------ associated function in this implementation
+1455 |     pub(crate) fn from_backend(error: impl Into<String>) -> Self {
+     |                   ^^^^^^^^^^^^
+
+warning: fields `dark_mode` and `theme_revision` are never read
+    --> src/bin/boru/app.rs:3452:16
+     |
+3451 | pub(crate) struct PeerProfileDependency {
+     |                   --------------------- fields in this struct
+3452 |     pub(crate) dark_mode: bool,
+     |                ^^^^^^^^^
+...
+3455 |     pub(crate) theme_revision: u64,
+     |                ^^^^^^^^^^^^^^
+     |
+     = note: `PeerProfileDependency` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: variant `Delivered` is never constructed
+    --> src/bin/boru/app.rs:3813:5
+     |
+3811 | pub enum OfflineDeliveryStatus {
+     |          --------------------- variant in this enum
+3812 |     Queued,
+3813 |     Delivered,
+     |     ^^^^^^^^^
+     |
+     = note: `OfflineDeliveryStatus` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `description` is never read
+    --> src/bin/boru/app.rs:4022:9
+     |
+4015 |     GroupCreated {
+     |     ------------ field in this variant
+...
+4022 |         description: String,
+     |         ^^^^^^^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `display_name` is never read
+    --> src/bin/boru/app.rs:4655:9
+     |
+4650 |     ImageDownloaded {
+     |     --------------- field in this variant
+...
+4655 |         display_name: String,
+     |         ^^^^^^^^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `0` is never read
+    --> src/bin/boru/app.rs:4808:22
+     |
+4808 |     ContextCopyImage(usize),
+     |     ---------------- ^^^^^
+     |     |
+     |     field in this variant
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+     |
+4808 -     ContextCopyImage(usize),
+4808 +     ContextCopyImage(()),
+     |
+
+warning: field `room_history` is never read
+    --> src/bin/boru/app.rs:4981:9
+     |
+4979 |     ClearHistoryFinished {
+     |     -------------------- field in this variant
+4980 |         topic: TopicId,
+4981 |         room_history: RoomHistoryStore,
+     |         ^^^^^^^^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `topic` is never read
+    --> src/bin/boru/app.rs:4986:9
+     |
+4985 |     ClearHistoryFailed {
+     |     ------------------ field in this variant
+4986 |         topic: TopicId,
+     |         ^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `peer` and `request_id` are never read
+    --> src/bin/boru/app.rs:5031:9
+     |
+5030 |     FriendRequestSent {
+     |     ----------------- fields in this variant
+5031 |         peer: PublicKey,
+     |         ^^^^
+5032 |         request_id: String,
+     |         ^^^^^^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `request_id` is never read
+    --> src/bin/boru/app.rs:5059:9
+     |
+5058 |     IncomingFriendRequestProcessed {
+     |     ------------------------------ field in this variant
+5059 |         request_id: String,
+     |         ^^^^^^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: multiple variants are never constructed
+    --> src/bin/boru/app.rs:3996:5
+     |
+3894 | pub(crate) enum AppMessage {
+     |                 ---------- variants in this enum
+...
+3996 |     ImportFriendFromFile,
+     |     ^^^^^^^^^^^^^^^^^^^^
+...
+4050 |     JoinTicketInputChanged(String),
+     |     ^^^^^^^^^^^^^^^^^^^^^^
+4051 |     NewChatCreated,
+     |     ^^^^^^^^^^^^^^
+4052 |     RoomSelected(TopicId),
+     |     ^^^^^^^^^^^^
+...
+4200 |     WindowFocusChanged(bool),
+     |     ^^^^^^^^^^^^^^^^^^
+...
+4208 |     SelectMicrophone(String),
+     |     ^^^^^^^^^^^^^^^^
+4209 |     SelectSpeaker(String),
+     |     ^^^^^^^^^^^^^
+...
+4252 |     ClearConversation,
+     |     ^^^^^^^^^^^^^^^^^
+4253 |     /// Toggle the right-side details panel.
+4254 |     ToggleDetailsPanel,
+     |     ^^^^^^^^^^^^^^^^^^
+...
+4352 |     DashboardDownloadingRefresh,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4353 |     /// A peer catalogue fetch failed. Carries the error message.
+4354 |     CatalogueFetchFailed(String),
+     |     ^^^^^^^^^^^^^^^^^^^^
+...
+4358 |     ToggleSidebarSectionCollapsed(usize),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+4365 |     FriendRequestSentResult(Result<FriendRequest, String>),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+4366 |     FriendRequestActionResult(Result<FriendRequest, String>),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+4381 |     FileSent(String),
+     |     ^^^^^^^^
+...
+4425 |     InlineVideoShowControls,
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+...
+4452 |     StreamUrl(String),
+     |     ^^^^^^^^^
+...
+4472 |     PauseDownloadAt(usize),
+     |     ^^^^^^^^^^^^^^^
+...
+4502 |     DownloadInitiated {
+     |     ^^^^^^^^^^^^^^^^^
+...
+4511 |     DownloadInitiationFailed {
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+4530 |     OpenShareVncTunnel,
+     |     ^^^^^^^^^^^^^^^^^^
+...
+4567 |     ShareLocalServiceHttpToggled(bool),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+4614 |     ShowInviteMemberDialog,
+     |     ^^^^^^^^^^^^^^^^^^^^^^
+...
+4632 |     DismissToast,
+     |     ^^^^^^^^^^^^
+...
+4698 |     RemoveFriend(PublicKey),
+     |     ^^^^^^^^^^^^
+...
+4701 |     DeleteRoom(TopicId),
+     |     ^^^^^^^^^^
+...
+4794 |     SaveProfile,
+     |     ^^^^^^^^^^^
+4795 |     /// Profile was saved to disk; broadcast ProfileUpdate.
+4796 |     ProfileSaved,
+     |     ^^^^^^^^^^^^
+...
+4910 |     ToggleInviteAddressSharing(bool),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+5040 |     FriendRequestReceived {
+     |     ^^^^^^^^^^^^^^^^^^^^^
+...
+5046 |     FriendRequestRetry(PublicKey),
+     |     ^^^^^^^^^^^^^^^^^^
+...
+5070 |     CloseConversation(TopicId),
+     |     ^^^^^^^^^^^^^^^^^
+5071 |     /// Send a text message to the specified conversation.
+5072 |     SendMessage {
+     |     ^^^^^^^^^^^
+...
+5109 |     InviteWhisperInputChanged(String),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+5110 |     /// Send a room invite via whisper to the entered peer key.
+5111 |     InviteSendWhisper,
+     |     ^^^^^^^^^^^^^^^^^
+...
+5125 |     FileOfferCached {
+     |     ^^^^^^^^^^^^^^^
+...
+5156 |     GuiTestWaitSatisfied(String),
+     |     ^^^^^^^^^^^^^^^^^^^^
+5157 |     /// A wait condition timed out.
+5158 |     GuiTestWaitTimedOut {
+     |     ^^^^^^^^^^^^^^^^^^^
+...
+5199 |     ToggleAdvertiseRoom(TopicId),
+     |     ^^^^^^^^^^^^^^^^^^^
+...
+5231 |     DiscoverSpotlightChanged(Option<[u8; 32]>),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+5239 |     DirectoryRoomJoin(RoomAdvertisement),
+     |     ^^^^^^^^^^^^^^^^^
+...
+5265 |     DeleteDirectoryRoom(TopicId),
+     |     ^^^^^^^^^^^^^^^^^^^
+5266 |     /// A room advertisement was received from the directory gossip topic.
+5267 |     DirectoryRoomUpdate(RoomAdvertisement, PublicKey),
+     |     ^^^^^^^^^^^^^^^^^^^
+...
+5274 |     DirectoryRoomWithdrawal(TopicId, PublicKey),
+     |     ^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `AppMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: struct `SidebarIdentityCacheKey` is never constructed
+    --> src/bin/boru/app.rs:5715:8
+     |
+5715 | struct SidebarIdentityCacheKey {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `PROFILE_HEADER_AVATAR_SIZE` is never used
+    --> src/bin/boru/app.rs:5730:7
+     |
+5730 | const PROFILE_HEADER_AVATAR_SIZE: f32 = crate::design_tokens::AVATAR_PROFILE;
+     |       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `content_type_for_filename` and `stream_for_external_play` are never used
+    --> src/bin/boru/app.rs:8792:8
+     |
+8672 | impl IcedChat {
+     | ------------- associated items in this implementation
+...
+8792 |     fn content_type_for_filename(name: &str) -> String {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+8815 |     fn stream_for_external_play(
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `view_sidebar`, `empty_state_block`, and `view_sidebar_ticket_join` are never used
+    --> src/bin/boru/app/sidebar.rs:261:19
+     |
+ 156 | impl IcedChat {
+     | ------------- associated items in this implementation
+...
+ 261 |     pub(crate) fn view_sidebar(&self) -> iced::Element<'_, AppMessage> {
+     |                   ^^^^^^^^^^^^
+...
+ 839 |     fn empty_state_block<'a>(
+     |        ^^^^^^^^^^^^^^^^^
+...
+1154 |     pub(crate) fn view_sidebar_ticket_join(&self) -> iced::Element<'_, AppMessage> {
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `view_local_profile_block` is never used
+    --> src/bin/boru/app/sidebar.rs:2245:15
+     |
+2245 | pub(crate) fn view_local_profile_block(
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `CompanionTick` is never constructed
+   --> src/bin/boru/app/settings.rs:293:5
+    |
+271 | pub(crate) enum SettingsMessage {
+    |                 --------------- variant in this enum
+...
+293 |     CompanionTick,
+    |     ^^^^^^^^^^^^^
+    |
+    = note: `SettingsMessage` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `view_group_info_panel` is never used
+    --> src/bin/boru/app/chat.rs:4146:19
+     |
+  96 | impl IcedChat {
+     | ------------- method in this implementation
+...
+4146 |     pub(crate) fn view_group_info_panel(&self) -> iced::Element<'_, AppMessage> {
+     |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: variant `Paused` is never constructed
+   --> src/bin/boru/app/files.rs:348:5
+    |
+334 | pub(crate) enum DownloadState {
+    |                 ------------- variant in this enum
+...
+348 |     Paused {
+    |     ^^^^^^
+    |
+    = note: `DownloadState` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: function `requires_download_before_playback` is never used
+   --> src/bin/boru/app/files.rs:525:15
+    |
+525 | pub(crate) fn requires_download_before_playback(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `0` is never read
+   --> src/bin/boru/app/files.rs:554:12
+    |
+554 |     Failed(String),
+    |     ------ ^^^^^^
+    |     |
+    |     field in this variant
+    |
+    = note: `CatalogueDownloadState` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+554 -     Failed(String),
+554 +     Failed(()),
+    |
+
+warning: associated function `new_folder` is never used
+   --> src/bin/boru/app/files.rs:715:19
+    |
+668 | impl DownloadAttachment {
+    | ----------------------- associated function in this implementation
+...
+715 |     pub(crate) fn new_folder(
+    |                   ^^^^^^^^^^
+
+warning: methods `view_peers_downloading_from_me` and `peer_download_row` are never used
+    --> src/bin/boru/app/files.rs:3358:19
+     |
+1853 | impl IcedChat {
+     | ------------- methods in this implementation
+...
+3358 |     pub(crate) fn view_peers_downloading_from_me(&self, theme: &iced::Theme) -> iced::Element<'_, AppMessage> {
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3393 |     pub(crate) fn peer_download_row<'a>(
+     |                   ^^^^^^^^^^^^^^^^^
+
+warning: field `auto_subscribed_rooms` is never read
+   --> src/bin/boru/app/rooms.rs:162:16
+    |
+101 | pub(crate) struct RoomsState {
+    |                   ---------- field in this struct
+...
+162 |     pub(crate) auto_subscribed_rooms: HashSet<TopicId>,
+    |                ^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `RoomsState` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: constant `PEERS_BODY_MIN` is never used
+   --> src/bin/boru/app/home.rs:205:18
+    |
+205 | pub(crate) const PEERS_BODY_MIN: f32 = 128.0;
+    |                  ^^^^^^^^^^^^^^
+
+warning: constant `PEERS_BODY_MAX` is never used
+   --> src/bin/boru/app/home.rs:210:18
+    |
+210 | pub(crate) const PEERS_BODY_MAX: f32 =
+    |                  ^^^^^^^^^^^^^^
+
+warning: function `tunnels_empty_message` is never used
+   --> src/bin/boru/app/home.rs:245:15
+    |
+245 | pub(crate) fn tunnels_empty_message() -> String {
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `mesh_events_empty_message` is never used
+   --> src/bin/boru/app/home.rs:251:15
+    |
+251 | pub(crate) fn mesh_events_empty_message() -> String {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: associated functions `view_online_peers_card`, `online_peers_body_height`, `view_recent_activity_card`, `tunnels_header_action_label`, and `view_photo_home_hero` are never used
+    --> src/bin/boru/app/home.rs:447:19
+     |
+ 313 | impl IcedChat {
+     | ------------- associated functions in this implementation
+...
+ 447 |     pub(crate) fn view_online_peers_card(
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+...
+ 603 |     pub(crate) fn online_peers_body_height(rows: usize, btheme: crate::theme::BoruTheme) -> f32 {
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+ 615 |     pub(crate) fn view_recent_activity_card(
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+1271 |     pub(crate) fn tunnels_header_action_label(rows: usize) -> String {
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+1437 |     fn view_photo_home_hero(
+     |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `MeshEventTone` is never used
+    --> src/bin/boru/app/home.rs:2198:17
+     |
+2198 | pub(crate) enum MeshEventTone {
+     |                 ^^^^^^^^^^^^^
+
+warning: function `mesh_event_tone` is never used
+    --> src/bin/boru/app/home.rs:2221:15
+     |
+2221 | pub(crate) fn mesh_event_tone(message: &str) -> MeshEventTone {
+     |               ^^^^^^^^^^^^^^^
+
+warning: function `mesh_event_visual` is never used
+    --> src/bin/boru/app/home.rs:2237:15
+     |
+2237 | pub(crate) fn mesh_event_visual(tone: MeshEventTone) -> (&'static [u8], fn(&iced::Theme) -> Color) {
+     |               ^^^^^^^^^^^^^^^^^
+
+warning: function `transport_label` is never used
+ --> src/bin/boru/app/network_connection.rs:7:15
+  |
+7 | pub(super) fn transport_label(relay_connected: bool, direct: u32, relayed: u32) -> &'static str {
+  |               ^^^^^^^^^^^^^^^
+
+warning: field `is_http` is never read
+  --> src/bin/boru/app/tunnels.rs:79:16
+   |
+75 | pub(crate) struct SharedTunnelState {
+   |                   ----------------- field in this struct
+...
+79 |     pub(crate) is_http: bool,
+   |                ^^^^^^^
+   |
+   = note: `SharedTunnelState` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `tunnel_status_label` is never used
+    --> src/bin/boru/app/tunnels.rs:1464:15
+     |
+1464 | pub(crate) fn tunnel_status_label(def: &boru_core::tunnel::service::TunnelDefinition) -> &'static str {
+     |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `tunnel_status_color` is never used
+    --> src/bin/boru/app/tunnels.rs:1475:15
+     |
+1475 | pub(crate) fn tunnel_status_color(
+     |               ^^^^^^^^^^^^^^^^^^^
+
+warning: variant `Message` is never constructed
+   --> src/bin/boru/app/notifications.rs:193:5
+    |
+189 | pub(crate) enum ActivityKind {
+    |                 ------------ variant in this enum
+...
+193 |     Message,
+    |     ^^^^^^^
+    |
+    = note: `ActivityKind` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: associated function `new` is never used
+   --> src/bin/boru/app/notifications.rs:198:19
+    |
+197 | impl RecentActivityEvent {
+    | ------------------------ associated function in this implementation
+198 |     pub(crate) fn new(description: impl Into<String>) -> Self {
+    |                   ^^^
+
+warning: variants `Neutral`, `Success`, `Warning`, and `Danger` are never constructed
+  --> src/bin/boru/card_shell.rs:68:5
+   |
+66 | pub enum StatusBadgeKind {
+   |          --------------- variants in this enum
+67 |     /// Neutral / informational — muted surface.
+68 |     Neutral,
+   |     ^^^^^^^
+69 |     /// Success / healthy — green tint.
+70 |     Success,
+   |     ^^^^^^^
+71 |     /// Warning / degraded — amber tint.
+72 |     Warning,
+   |     ^^^^^^^
+73 |     /// Danger / offline / error — red tint.
+74 |     Danger,
+   |     ^^^^^^
+   |
+   = note: `StatusBadgeKind` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `status_badge`, `empty_icon`, and `row_spacing` are never used
+   --> src/bin/boru/card_shell.rs:213:12
+    |
+153 | impl<'a, Message: Clone + 'a> CardShell<'a, Message> {
+    | ---------------------------------------------------- methods in this implementation
+...
+213 |     pub fn status_badge(mut self, label: impl Into<String>, kind: StatusBadgeKind) -> Self {
+    |            ^^^^^^^^^^^^
+...
+242 |     pub fn empty_icon(mut self, element: Element<'a, Message>) -> Self {
+    |            ^^^^^^^^^^
+...
+254 |     pub fn row_spacing(mut self, spacing: f32) -> Self {
+    |            ^^^^^^^^^^^
+
+warning: function `short_peer_id` is never used
+  --> src/bin/boru/dashboard_filters.rs:59:15
+   |
+59 | pub(crate) fn short_peer_id(id: &str) -> String {
+   |               ^^^^^^^^^^^^^
+
+warning: method `apply` is never used
+   --> src/bin/boru/dashboard_filters.rs:261:19
+    |
+246 | impl DownloadedSort {
+    | ------------------- method in this implementation
+...
+261 |     pub(crate) fn apply(self, items: &mut [CompletedDownloadItem]) {
+    |                   ^^^^^
+
+warning: enum `ScreenStatus` is never used
+  --> src/bin/boru/dashboard_view_model.rs:42:17
+   |
+42 | pub(crate) enum ScreenStatus {
+   |                 ^^^^^^^^^^^^
+
+warning: method `fraction` is never used
+  --> src/bin/boru/dashboard_view_model.rs:82:19
+   |
+72 | impl Progress {
+   | ------------- method in this implementation
+...
+82 |     pub(crate) fn fraction(&self) -> Option<f32> {
+   |                   ^^^^^^^^
+
+warning: variants `Allowed`, `Denied`, and `Unknown` are never constructed
+   --> src/bin/boru/dashboard_view_model.rs:101:5
+    |
+100 | pub(crate) enum AccessState {
+    |                 ----------- variants in this enum
+101 |     Allowed,
+    |     ^^^^^^^
+102 |     Denied,
+    |     ^^^^^^
+103 |     Unknown,
+    |     ^^^^^^^
+    |
+    = note: `AccessState` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: enum `DownloadStatus` is never used
+   --> src/bin/boru/dashboard_view_model.rs:310:17
+    |
+310 | pub(crate) enum DownloadStatus {
+    |                 ^^^^^^^^^^^^^^
+
+warning: struct `DownloadRow` is never constructed
+   --> src/bin/boru/dashboard_view_model.rs:325:19
+    |
+325 | pub(crate) struct DownloadRow {
+    |                   ^^^^^^^^^^^
+
+warning: enum `ActivityKind` is never used
+   --> src/bin/boru/dashboard_view_model.rs:338:17
+    |
+338 | pub(crate) enum ActivityKind {
+    |                 ^^^^^^^^^^^^
+
+warning: struct `ActivityEvent` is never constructed
+   --> src/bin/boru/dashboard_view_model.rs:349:19
+    |
+349 | pub(crate) struct ActivityEvent {
+    |                   ^^^^^^^^^^^^^
+
+warning: associated function `new` is never used
+   --> src/bin/boru/dashboard_view_model.rs:357:19
+    |
+356 | impl ActivityEvent {
+    | ------------------ associated function in this implementation
+357 |     pub(crate) fn new(id: impl Into<String>, occurred_at_ms: u64, kind: ActivityKind) -> Self {
+    |                   ^^^
+
+warning: struct `SharingMetrics` is never constructed
+   --> src/bin/boru/dashboard_view_model.rs:368:19
+    |
+368 | pub(crate) struct SharingMetrics {
+    |                   ^^^^^^^^^^^^^^
+
+warning: struct `DashboardState` is never constructed
+   --> src/bin/boru/dashboard_view_model.rs:375:19
+    |
+375 | pub(crate) struct DashboardState {
+    |                   ^^^^^^^^^^^^^^
+
+warning: associated function `empty` is never used
+   --> src/bin/boru/dashboard_view_model.rs:387:19
+    |
+386 | impl DashboardState {
+    | ------------------- associated function in this implementation
+387 |     pub(crate) fn empty(status: ScreenStatus) -> Self {
+    |                   ^^^^^
+
+warning: function `project_local_shared_file` is never used
+   --> src/bin/boru/dashboard_view_model.rs:401:15
+    |
+401 | pub(crate) fn project_local_shared_file(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `project_remote_shared_file` is never used
+   --> src/bin/boru/dashboard_view_model.rs:419:15
+    |
+419 | pub(crate) fn project_remote_shared_file(owner_id: &str, file: &RemoteSharedFile) -> SharedItem {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `project_download` is never used
+   --> src/bin/boru/dashboard_view_model.rs:432:15
+    |
+432 | pub(crate) fn project_download(
+    |               ^^^^^^^^^^^^^^^^
+
+warning: function `project_transfer_event` is never used
+   --> src/bin/boru/dashboard_view_model.rs:460:15
+    |
+460 | pub(crate) fn project_transfer_event(event: &TransferLifecycleEvent) -> ActivityEvent {
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `sort_activity` is never used
+   --> src/bin/boru/dashboard_view_model.rs:469:15
+    |
+469 | pub(crate) fn sort_activity(events: &mut [ActivityEvent]) {
+    |               ^^^^^^^^^^^^^
+
+warning: function `sort_shared_items` is never used
+   --> src/bin/boru/dashboard_view_model.rs:477:15
+    |
+477 | pub(crate) fn sort_shared_items(items: &mut [SharedItem]) {
+    |               ^^^^^^^^^^^^^^^^^
+
+warning: function `sort_downloads` is never used
+   --> src/bin/boru/dashboard_view_model.rs:485:15
+    |
+485 | pub(crate) fn sort_downloads(downloads: &mut [DownloadRow]) {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `metrics` is never used
+   --> src/bin/boru/dashboard_view_model.rs:493:15
+    |
+493 | pub(crate) fn metrics(
+    |               ^^^^^^^
+
+warning: function `format_progress` is never used
+   --> src/bin/boru/dashboard_view_model.rs:530:15
+    |
+530 | pub(crate) fn format_progress(progress: &Progress) -> String {
+    |               ^^^^^^^^^^^^^^^
+
+warning: function `download_status` is never used
+   --> src/bin/boru/dashboard_view_model.rs:540:4
+    |
+540 | fn download_status(value: &str) -> DownloadStatus {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `activity_kind` is never used
+   --> src/bin/boru/dashboard_view_model.rs:556:4
+    |
+556 | fn activity_kind(value: &str) -> ActivityKind {
+    |    ^^^^^^^^^^^^^
+
+warning: function `activity_label` is never used
+   --> src/bin/boru/dashboard_view_model.rs:568:4
+    |
+568 | fn activity_label(kind: ActivityKind) -> &'static str {
+    |    ^^^^^^^^^^^^^^
+
+warning: constant `SIDEBAR` is never used
+  --> src/bin/boru/design_tokens.rs:31:7
+   |
+31 | const SIDEBAR: Color = Color::from_rgb(
+   |       ^^^^^^^
+
+warning: constant `PRIMARY_LEGACY` is never used
+   --> src/bin/boru/design_tokens.rs:117:11
+    |
+117 | pub const PRIMARY_LEGACY: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^
+
+warning: constant `PRIMARY_HOVER_LEGACY` is never used
+   --> src/bin/boru/design_tokens.rs:126:11
+    |
+126 | pub const PRIMARY_HOVER_LEGACY: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SPACE_40` is never used
+   --> src/bin/boru/design_tokens.rs:157:11
+    |
+157 | pub const SPACE_40: f32 = 40.0;
+    |           ^^^^^^^^
+
+warning: constant `CONTROL_HEIGHT` is never used
+   --> src/bin/boru/design_tokens.rs:160:11
+    |
+160 | pub const CONTROL_HEIGHT: f32 = 40.0;
+    |           ^^^^^^^^^^^^^^
+
+warning: constant `CONTROL_HEIGHT_COMPACT` is never used
+   --> src/bin/boru/design_tokens.rs:161:11
+    |
+161 | pub const CONTROL_HEIGHT_COMPACT: f32 = 36.0;
+    |           ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `RADIUS_XL` is never used
+   --> src/bin/boru/design_tokens.rs:167:11
+    |
+167 | pub const RADIUS_XL: f32 = 16.0; // hero cards, composer
+    |           ^^^^^^^^^
+
+warning: constant `AVATAR_LG` is never used
+   --> src/bin/boru/design_tokens.rs:179:11
+    |
+179 | pub const AVATAR_LG: f32 = 64.0;
+    |           ^^^^^^^^^
+
+warning: constant `TABLE_ROW_HEIGHT_COMPACT` is never used
+   --> src/bin/boru/design_tokens.rs:237:11
+    |
+237 | pub const TABLE_ROW_HEIGHT_COMPACT: f32 = 48.0;
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `sidebar_width_for` is never used
+   --> src/bin/boru/design_tokens.rs:260:8
+    |
+260 | pub fn sidebar_width_for(window_width: f32) -> f32 {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: function `is_compact` is never used
+   --> src/bin/boru/design_tokens.rs:267:8
+    |
+267 | pub fn is_compact(width: f32) -> bool {
+    |        ^^^^^^^^^^
+
+warning: function `is_medium` is never used
+   --> src/bin/boru/design_tokens.rs:272:8
+    |
+272 | pub fn is_medium(width: f32) -> bool {
+    |        ^^^^^^^^^
+
+warning: function `is_large` is never used
+   --> src/bin/boru/design_tokens.rs:277:8
+    |
+277 | pub fn is_large(width: f32) -> bool {
+    |        ^^^^^^^^
+
+warning: function `home_content_width` is never used
+   --> src/bin/boru/design_tokens.rs:288:8
+    |
+288 | pub fn home_content_width(window_width: f32) -> f32 {
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: function `status_card_content_width` is never used
+   --> src/bin/boru/design_tokens.rs:323:8
+    |
+323 | pub fn status_card_content_width(content_width: f32) -> f32 {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `color_sidebar` is never used
+   --> src/bin/boru/design_tokens.rs:430:8
+    |
+430 | pub fn color_sidebar(theme: &Theme) -> Color {
+    |        ^^^^^^^^^^^^^
+
+warning: function `selected_surface` is never used
+   --> src/bin/boru/design_tokens.rs:807:8
+    |
+807 | pub fn selected_surface(theme: &Theme) -> Color {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `focus_border` is never used
+   --> src/bin/boru/design_tokens.rs:830:8
+    |
+830 | pub fn focus_border(theme: &Theme) -> iced::Border {
+    |        ^^^^^^^^^^^^
+
+warning: function `surface_style` is never used
+   --> src/bin/boru/design_tokens.rs:839:8
+    |
+839 | pub fn surface_style(theme: &Theme) -> container::Style {
+    |        ^^^^^^^^^^^^^
+
+warning: function `elevated_style` is never used
+   --> src/bin/boru/design_tokens.rs:869:8
+    |
+869 | pub fn elevated_style(theme: &Theme) -> container::Style {
+    |        ^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_BG_TOP` is never used
+   --> src/bin/boru/design_tokens.rs:926:11
+    |
+926 | pub const STATUS_CARD_BG_TOP: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_BG_MID` is never used
+   --> src/bin/boru/design_tokens.rs:932:11
+    |
+932 | pub const STATUS_CARD_BG_MID: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_BG_BOTTOM` is never used
+   --> src/bin/boru/design_tokens.rs:938:11
+    |
+938 | pub const STATUS_CARD_BG_BOTTOM: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_BORDER` is never used
+   --> src/bin/boru/design_tokens.rs:945:11
+    |
+945 | pub const STATUS_CARD_BORDER: Color = Color::from_rgba(
+    |           ^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_RADIUS` is never used
+   --> src/bin/boru/design_tokens.rs:954:11
+    |
+954 | pub const STATUS_CARD_RADIUS: f32 = RADIUS_CARD;
+    |           ^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_SECONDARY_TEXT` is never used
+   --> src/bin/boru/design_tokens.rs:983:11
+    |
+983 | pub const STATUS_SECONDARY_TEXT: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_NETWORK_LINE` is never used
+   --> src/bin/boru/design_tokens.rs:991:11
+    |
+991 | pub const STATUS_NETWORK_LINE: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_NETWORK_NODE` is never used
+   --> src/bin/boru/design_tokens.rs:999:11
+    |
+999 | pub const STATUS_NETWORK_NODE: Color = Color::from_rgb(
+    |           ^^^^^^^^^^^^^^^^^^^
+
+warning: function `action_button` is never used
+   --> src/bin/boru/download_progress_view.rs:540:15
+    |
+540 | pub(crate) fn action_button<'a>(label: &'a str, msg: AppMessage) -> iced::Element<'a, AppMessage> {
+    |               ^^^^^^^^^^^^^
+
+warning: constant `MAX_DOWNLOADED_HISTORY` is never used
+  --> src/bin/boru/downloaded_view_model.rs:23:18
+   |
+23 | pub(crate) const MAX_DOWNLOADED_HISTORY: usize = 200;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `LocalFileState` is never used
+  --> src/bin/boru/downloaded_view_model.rs:27:17
+   |
+27 | pub(crate) enum LocalFileState {
+   |                 ^^^^^^^^^^^^^^
+
+warning: methods `label` and `exists` are never used
+  --> src/bin/boru/downloaded_view_model.rs:39:19
+   |
+38 | impl LocalFileState {
+   | ------------------- methods in this implementation
+39 |     pub(crate) fn label(self) -> &'static str {
+   |                   ^^^^^
+...
+49 |     pub(crate) fn exists(self) -> bool {
+   |                   ^^^^^^
+
+warning: function `detect_local_file_state` is never used
+  --> src/bin/boru/downloaded_view_model.rs:57:15
+   |
+57 | pub(crate) fn detect_local_file_state(
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `DownloadedItem` is never constructed
+  --> src/bin/boru/downloaded_view_model.rs:79:19
+   |
+79 | pub(crate) struct DownloadedItem {
+   |                   ^^^^^^^^^^^^^^
+
+warning: function `project_downloaded_item` is never used
+   --> src/bin/boru/downloaded_view_model.rs:108:15
+    |
+108 | pub(crate) fn project_downloaded_item(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `sort_downloaded_items` is never used
+   --> src/bin/boru/downloaded_view_model.rs:128:15
+    |
+128 | pub(crate) fn sort_downloaded_items(items: &mut [DownloadedItem]) {
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `format_bytes` is never used
+   --> src/bin/boru/downloaded_view_model.rs:137:15
+    |
+137 | pub(crate) fn format_bytes(bytes: u64) -> String {
+    |               ^^^^^^^^^^^^
+
+warning: method `label` is never used
+  --> src/bin/boru/downloading_view_model.rs:53:19
+   |
+52 | impl IncomingState {
+   | ------------------ method in this implementation
+53 |     pub(crate) fn label(self) -> &'static str {
+   |                   ^^^^^
+
+warning: method `fraction` is never used
+   --> src/bin/boru/downloading_view_model.rs:109:19
+    |
+ 94 | impl IncomingProgress {
+    | --------------------- method in this implementation
+...
+109 |     pub(crate) fn fraction(&self) -> Option<f32> {
+    |                   ^^^^^^^^
+
+warning: method `label_key` is never used
+  --> src/bin/boru/emoji/catalog.rs:53:12
+   |
+38 | impl EmojiCategory {
+   | ------------------ method in this implementation
+...
+53 |     pub fn label_key(self) -> &'static str {
+   |            ^^^^^^^^^
+
+warning: associated constant `ALL` is never used
+  --> src/bin/boru/file_category.rs:77:15
+   |
+75 | impl FileCategory {
+   | ----------------- associated constant in this implementation
+76 |     /// All categories in declaration order.
+77 |     pub const ALL: &'static [FileCategory] = &[
+   |               ^^^
+
+warning: variants `Large` and `Hero` are never constructed
+   --> src/bin/boru/file_type_icon.rs:108:5
+    |
+ 99 | pub enum FileTypeIconSize {
+    |          ---------------- variants in this enum
+...
+108 |     Large,
+    |     ^^^^^
+109 |     /// 64 px — empty states, large selection summaries.
+110 |     Hero,
+    |     ^^^^
+    |
+    = note: `FileTypeIconSize` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: variants `Light` and `Dark` are never constructed
+   --> src/bin/boru/file_type_icon.rs:151:5
+    |
+146 | pub enum FileTypeIconTheme {
+    |          ----------------- variants in this enum
+...
+151 |     Light,
+    |     ^^^^^
+152 |     /// Use the dark variant set (not bundled yet; same paths today).
+153 |     Dark,
+    |     ^^^^
+    |
+    = note: `FileTypeIconTheme` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: multiple associated items are never used
+   --> src/bin/boru/file_type_icon.rs:226:12
+    |
+194 | impl<'a> FileTypeIcon<'a> {
+    | ------------------------- associated items in this implementation
+...
+226 |     pub fn directory(name: &'a str) -> Self {
+    |            ^^^^^^^^^
+...
+237 |     pub fn theme(mut self, theme: FileTypeIconTheme) -> Self {
+    |            ^^^^^
+...
+245 |     pub fn accessibility_label(mut self, label: &'a str) -> Self {
+    |            ^^^^^^^^^^^^^^^^^^^
+...
+274 |     pub fn show_container(mut self, show: bool) -> Self {
+    |            ^^^^^^^^^^^^^^
+...
+280 |     pub fn container_padding(mut self, padding: f32) -> Self {
+    |            ^^^^^^^^^^^^^^^^^
+...
+286 |     pub fn container_radius(mut self, radius: f32) -> Self {
+    |            ^^^^^^^^^^^^^^^^
+...
+292 |     pub fn resolved(&self) -> &ResolvedFileIcon {
+    |            ^^^^^^^^
+...
+297 |     pub fn category(&self) -> FileCategory {
+    |            ^^^^^^^^
+...
+323 |     pub fn accessible_description(&self) -> &'static str {
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+...
+329 |     pub fn is_decorative(&self) -> bool {
+    |            ^^^^^^^^^^^^^
+
+warning: field `required_fallbacks` is never read
+   --> src/bin/boru/file_type_resolver.rs:289:5
+    |
+287 | struct PapirusCatalog {
+    |        -------------- field in this struct
+288 |     icons: HashMap<String, HashMap<u16, String>>,
+289 |     required_fallbacks: Vec<String>,
+    |     ^^^^^^^^^^^^^^^^^^
+    |
+    = note: `PapirusCatalog` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: constant `ARIAL_NARROW` is never used
+  --> src/bin/boru/fonts.rs:96:11
+   |
+96 | pub const ARIAL_NARROW: &str = "Arial Narrow";
+   |           ^^^^^^^^^^^^
+
+warning: constant `FAMILY_NAMES` is never used
+   --> src/bin/boru/fonts.rs:100:11
+    |
+100 | pub const FAMILY_NAMES: [&str; 5] = [INTER_TIGHT, PUBLIC_SANS, FIGTREE, JETBRAINS_MONO, RALEWAY];
+    |           ^^^^^^^^^^^^
+
+warning: constant `WEIGHT_LABELS` is never used
+   --> src/bin/boru/fonts.rs:104:11
+    |
+104 | pub const WEIGHT_LABELS: [&str; 5] = ["Normal", "Medium", "Semibold", "Bold", "ExtraBold"];
+    |           ^^^^^^^^^^^^^
+
+warning: associated constant `ALL` is never used
+   --> src/bin/boru/fonts.rs:188:15
+    |
+186 | impl FontFamilyKey {
+    | ------------------ associated constant in this implementation
+187 |     /// All bundled families, in a stable order for pickers / previews.
+188 |     pub const ALL: [FontFamilyKey; 5] = [
+    |               ^^^
+
+warning: associated constant `ALL` is never used
+   --> src/bin/boru/fonts.rs:264:15
+    |
+262 | impl FontWeightKey {
+    | ------------------ associated constant in this implementation
+263 |     /// All registered weights, in ascending order for pickers.
+264 |     pub const ALL: [FontWeightKey; 5] = [
+    |               ^^^
+
+warning: associated items `fallback_family`, `fallback_weight`, `fallback_font`, `family_key`, and `ALL` are never used
+   --> src/bin/boru/fonts.rs:534:12
+    |
+452 | impl TypeRole {
+    | ------------- associated items in this implementation
+...
+534 |     pub fn fallback_family(self) -> Family {
+    |            ^^^^^^^^^^^^^^^
+...
+546 |     pub fn fallback_weight(self) -> Weight {
+    |            ^^^^^^^^^^^^^^^
+...
+556 |     pub fn fallback_font(self) -> Font {
+    |            ^^^^^^^^^^^^^
+...
+566 |     pub fn family_key(self) -> FontFamilyKey {
+    |            ^^^^^^^^^^
+...
+617 |     pub const ALL: [TypeRole; 15] = [
+    |               ^^^
+
+warning: function `type_role_text_lh_themed` is never used
+   --> src/bin/boru/fonts.rs:727:8
+    |
+727 | pub fn type_role_text_lh_themed<'a>(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `HOME_SUBTITLE` is never used
+   --> src/bin/boru/fonts.rs:368:15
+    |
+368 |     pub const HOME_SUBTITLE: f32 = 16.0;
+    |               ^^^^^^^^^^^^^
+
+warning: function `text_editor_style` is never used
+   --> src/bin/boru/form_components.rs:281:4
+    |
+281 | fn text_editor_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `text_editor_error_style` is never used
+   --> src/bin/boru/form_components.rs:303:4
+    |
+303 | fn text_editor_error_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
+    |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `TextArea` is never constructed
+   --> src/bin/boru/form_components.rs:316:12
+    |
+316 | pub struct TextArea<'a> {
+    |            ^^^^^^^^
+
+warning: associated items `new`, `placeholder`, `helper`, `error`, `min_height`, and `build` are never used
+   --> src/bin/boru/form_components.rs:329:12
+    |
+326 | impl<'a> TextArea<'a> {
+    | --------------------- associated items in this implementation
+...
+329 |     pub fn new(
+    |            ^^^
+...
+346 |     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+    |            ^^^^^^^^^^^
+...
+352 |     pub fn helper(mut self, helper: impl Into<String>) -> Self {
+    |            ^^^^^^
+...
+358 |     pub fn error(mut self, error: impl Into<String>) -> Self {
+    |            ^^^^^
+...
+364 |     pub fn min_height(mut self, px: f32) -> Self {
+    |            ^^^^^^^^^^
+...
+370 |     pub fn build(self) -> Element<'a, AppMessage> {
+    |            ^^^^^
+
+warning: function `pick_list_style` is never used
+   --> src/bin/boru/form_components.rs:409:4
+    |
+409 | fn pick_list_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    |    ^^^^^^^^^^^^^^^
+
+warning: struct `Select` is never constructed
+   --> src/bin/boru/form_components.rs:447:12
+    |
+447 | pub struct Select<'a, T> {
+    |            ^^^^^^
+
+warning: associated items `new`, `placeholder`, `helper`, `error`, and `build` are never used
+   --> src/bin/boru/form_components.rs:463:12
+    |
+457 | / impl<'a, T> Select<'a, T>
+458 | | where
+459 | |     T: ToString + PartialEq + Clone + 'a,
+    | |_________________________________________- associated items in this implementation
+...
+463 |       pub fn new(
+    |              ^^^
+...
+481 |       pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+    |              ^^^^^^^^^^^
+...
+487 |       pub fn helper(mut self, helper: impl Into<String>) -> Self {
+    |              ^^^^^^
+...
+493 |       pub fn error(mut self, error: impl Into<String>) -> Self {
+    |              ^^^^^
+...
+499 |       pub fn build(self) -> Element<'a, AppMessage> {
+    |              ^^^^^
+
+warning: function `toggler_style` is never used
+   --> src/bin/boru/form_components.rs:734:15
+    |
+734 | pub(crate) fn toggler_style(theme: &Theme, status: toggler::Status) -> toggler::Style {
+    |               ^^^^^^^^^^^^^
+
+warning: function `toggle_field` is never used
+   --> src/bin/boru/form_components.rs:759:8
+    |
+759 | pub fn toggle_field<'a>(
+    |        ^^^^^^^^^^^^
+
+warning: struct `DialogFooter` is never constructed
+    --> src/bin/boru/form_components.rs:1129:12
+     |
+1129 | pub struct DialogFooter<'a> {
+     |            ^^^^^^^^^^^^
+
+warning: associated items `new`, `cancel`, `confirm`, `confirm_disabled`, `push`, and `build` are never used
+    --> src/bin/boru/form_components.rs:1138:12
+     |
+1136 | impl<'a> DialogFooter<'a> {
+     | ------------------------- associated items in this implementation
+1137 |     /// Start an empty footer.
+1138 |     pub fn new() -> Self {
+     |            ^^^
+...
+1148 |     pub fn cancel(mut self, label: &'a str, msg: AppMessage) -> Self {
+     |            ^^^^^^
+...
+1154 |     pub fn confirm(mut self, label: &'a str, msg: AppMessage) -> Self {
+     |            ^^^^^^^
+...
+1160 |     pub fn confirm_disabled(mut self, disabled: bool) -> Self {
+     |            ^^^^^^^^^^^^^^^^
+...
+1166 |     pub fn push(mut self, element: Element<'a, AppMessage>) -> Self {
+     |            ^^^^
+...
+1172 |     pub fn build(self) -> Element<'a, AppMessage> {
+     |            ^^^^^
+
+warning: function `button_destructive_style` is never used
+    --> src/bin/boru/form_components.rs:1206:8
+     |
+1206 | pub fn button_destructive_style(theme: &Theme, status: button::Status) -> button::Style {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `destructive_button` is never used
+    --> src/bin/boru/form_components.rs:1241:8
+     |
+1241 | pub fn destructive_button<'a>(
+     |        ^^^^^^^^^^^^^^^^^^
+
+warning: struct `DestructiveButtonStyle` is never constructed
+    --> src/bin/boru/form_components.rs:1270:12
+     |
+1270 | pub struct DestructiveButtonStyle {
+     |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `destructive_button_icon` is never used
+    --> src/bin/boru/form_components.rs:1304:8
+     |
+1304 | pub fn destructive_button_icon(
+     |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `white_color` is never used
+    --> src/bin/boru/form_components.rs:1350:4
+     |
+1350 | fn white_color(_theme: &Theme) -> Color {
+     |    ^^^^^^^^^^^
+
+warning: fields `locale` and `available` are never read
+  --> src/bin/boru/i18n.rs:54:5
+   |
+52 | pub struct Translations {
+   |            ------------ fields in this struct
+53 |     /// Active locale code, e.g. `"en"`, `"fr"`.
+54 |     locale: String,
+   |     ^^^^^^
+...
+60 |     available: Vec<String>,
+   |     ^^^^^^^^^
+
+warning: methods `locale` and `available_locales` are never used
+   --> src/bin/boru/i18n.rs:120:12
+    |
+ 63 | impl Translations {
+    | ----------------- methods in this implementation
+...
+120 |     pub fn locale(&self) -> &str {
+    |            ^^^^^^
+...
+125 |     pub fn available_locales(&self) -> &[String] {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: function `locale` is never used
+   --> src/bin/boru/i18n.rs:226:8
+    |
+226 | pub fn locale() -> &'static str {
+    |        ^^^^^^
+
+warning: function `available_locales` is never used
+   --> src/bin/boru/i18n.rs:231:8
+    |
+231 | pub fn available_locales() -> Vec<String> {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: function `locales_dir` is never used
+   --> src/bin/boru/i18n.rs:237:8
+    |
+237 | pub fn locales_dir() -> Vec<PathBuf> {
+    |        ^^^^^^^^^^^
+
+warning: constant `SVG_ELLIPSIS` is never used
+  --> src/bin/boru/icon_system.rs:52:7
+   |
+52 | const SVG_ELLIPSIS: &[u8] = include_bytes!("../../../assets/icons/lucide/ellipsis.svg");
+   |       ^^^^^^^^^^^^
+
+warning: multiple variants are never constructed
+   --> src/bin/boru/icon_system.rs:100:5
+    |
+ 95 | pub enum Icon {
+    |          ---- variants in this enum
+...
+100 |     ChevronDown,
+    |     ^^^^^^^^^^^
+...
+107 |     ChatFilled,
+    |     ^^^^^^^^^^
+108 |     Message,
+    |     ^^^^^^^
+...
+117 |     UserPlus,
+    |     ^^^^^^^^
+...
+125 |     Paperclip,
+    |     ^^^^^^^^^
+126 |     Image,
+    |     ^^^^^
+127 |     /// A video file (film/clapperboard glyph) — used for video cards.
+128 |     Video,
+    |     ^^^^^
+...
+133 |     Monitor,
+    |     ^^^^^^^
+...
+136 |     Window,
+    |     ^^^^^^
+...
+139 |     Desktop,
+    |     ^^^^^^^
+...
+143 |     Panel,
+    |     ^^^^^
+...
+147 |     MousePointer,
+    |     ^^^^^^^^^^^^
+148 |     Play,
+149 |     Pause,
+    |     ^^^^^
+...
+152 |     Stop,
+    |     ^^^^
+153 |     Volume1,
+    |     ^^^^^^^
+154 |     Volume2,
+    |     ^^^^^^^
+155 |     VolumeX,
+    |     ^^^^^^^
+...
+163 |     Online,
+    |     ^^^^^^
+164 |     Offline,
+    |     ^^^^^^^
+...
+167 |     Retry,
+    |     ^^^^^
+...
+178 |     Lock,
+    |     ^^^^
+...
+182 |     Terminal,
+    |     ^^^^^^^^
+    |
+    = note: `Icon` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: associated function `from_px` is never used
+   --> src/bin/boru/icon_system.rs:294:12
+    |
+278 | impl IconSize {
+    | ------------- associated function in this implementation
+...
+294 |     pub fn from_px(px: f32) -> Self {
+    |            ^^^^^^^
+
+warning: function `button_icon_destructive` is never used
+   --> src/bin/boru/icon_system.rs:425:8
+    |
+425 | pub fn button_icon_destructive(
+    |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `icon_with_tooltip` is never used
+   --> src/bin/boru/icon_system.rs:465:8
+    |
+465 | pub fn icon_with_tooltip<'a>(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: function `tooltip_for` is never used
+   --> src/bin/boru/icon_system.rs:479:8
+    |
+479 | pub fn tooltip_for<'a>(
+    |        ^^^^^^^^^^^
+
+warning: function `more_icon` is never used
+   --> src/bin/boru/icon_system.rs:494:8
+    |
+494 | pub fn more_icon<'a>(size: IconSize) -> svg::Svg<'a, iced::Theme> {
+    |        ^^^^^^^^^
+
+warning: function `more_vertical_icon` is never used
+   --> src/bin/boru/icon_system.rs:499:8
+    |
+499 | pub fn more_vertical_icon<'a>(size: IconSize) -> svg::Svg<'a, iced::Theme> {
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: variant `NotFound` is never constructed
+  --> src/bin/boru/layout_config.rs:55:5
+   |
+50 | pub enum LayoutConfigError {
+   |          ----------------- variant in this enum
+...
+55 |     NotFound {
+   |     ^^^^^^^^
+   |
+   = note: `LayoutConfigError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: field `active_conversation_id` is never read
+  --> src/bin/boru/notification/focus.rs:38:9
+   |
+28 | pub struct WindowFocusTracker {
+   |            ------------------ field in this struct
+...
+38 |     pub active_conversation_id: Option<String>,
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `WindowFocusTracker` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: methods `on_minimised`, `on_restored`, `on_conversation_changed`, `set_running_in_background`, `focus_event_count`, and `time_since_last_change` are never used
+   --> src/bin/boru/notification/focus.rs:100:12
+    |
+ 51 | impl WindowFocusTracker {
+    | ----------------------- methods in this implementation
+...
+100 |     pub fn on_minimised(&mut self) -> Vec<(String, String)> {
+    |            ^^^^^^^^^^^^
+...
+117 |     pub fn on_restored(&mut self) -> Vec<(String, String)> {
+    |            ^^^^^^^^^^^
+...
+134 |     pub fn on_conversation_changed(&mut self, topic: Option<String>) {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+146 |     pub fn set_running_in_background(&mut self, bg: bool) {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+169 |     pub fn focus_event_count(&self) -> u64 {
+    |            ^^^^^^^^^^^^^^^^^
+...
+174 |     pub fn time_since_last_change(&self) -> Duration {
+    |            ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `PreviewMode` is never used
+  --> src/bin/boru/notification/render.rs:11:10
+   |
+11 | pub enum PreviewMode {
+   |          ^^^^^^^^^^^
+
+warning: associated items `from_str` and `as_str` are never used
+  --> src/bin/boru/notification/render.rs:22:12
+   |
+20 | impl PreviewMode {
+   | ---------------- associated items in this implementation
+21 |     /// Parse from a string (e.g. from settings).
+22 |     pub fn from_str(s: &str) -> Self {
+   |            ^^^^^^^^
+...
+31 |     pub fn as_str(&self) -> &'static str {
+   |            ^^^^^^
+
+warning: struct `RenderedNotification` is never constructed
+  --> src/bin/boru/notification/render.rs:42:12
+   |
+42 | pub struct RenderedNotification {
+   |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `render_event` is never used
+  --> src/bin/boru/notification/render.rs:57:8
+   |
+57 | pub fn render_event(event: &NotificationEvent, preview_mode: PreviewMode) -> RenderedNotification {
+   |        ^^^^^^^^^^^^
+
+warning: function `render_hidden_body` is never used
+  --> src/bin/boru/notification/render.rs:84:4
+   |
+84 | fn render_hidden_body(kind: NotificationEventKind) -> String {
+   |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `render_sender_only_body` is never used
+  --> src/bin/boru/notification/render.rs:98:4
+   |
+98 | fn render_sender_only_body(kind: NotificationEventKind) -> String {
+   |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `sanitize_preview` is never used
+   --> src/bin/boru/notification/render.rs:116:8
+    |
+116 | pub fn sanitize_preview(text: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `render_group_summary` is never used
+   --> src/bin/boru/notification/render.rs:149:8
+    |
+149 | pub fn render_group_summary(title: &str, count: usize, conversations: usize) -> (String, String) {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `MAX_OUTBOUND_HISTORY` is never used
+  --> src/bin/boru/peers_downloading_view_model.rs:28:18
+   |
+28 | pub(crate) const MAX_OUTBOUND_HISTORY: usize = 50;
+   |                  ^^^^^^^^^^^^^^^^^^^^
+
+warning: method `label` is never used
+  --> src/bin/boru/peers_downloading_view_model.rs:53:19
+   |
+52 | impl OutboundState {
+   | ------------------ method in this implementation
+53 |     pub(crate) fn label(self) -> &'static str {
+   |                   ^^^^^
+
+warning: method `fraction` is never used
+   --> src/bin/boru/peers_downloading_view_model.rs:108:19
+    |
+ 94 | impl OutboundProgress {
+    | --------------------- method in this implementation
+...
+108 |     pub(crate) fn fraction(&self) -> Option<f32> {
+    |                   ^^^^^^^^
+
+warning: function `apply_outbound_update` is never used
+   --> src/bin/boru/peers_downloading_view_model.rs:190:15
+    |
+190 | pub(crate) fn apply_outbound_update(
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `resync_outbound_panel` is never used
+   --> src/bin/boru/peers_downloading_view_model.rs:214:15
+    |
+214 | pub(crate) fn resync_outbound_panel(
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `continues_system_group` is never used
+  --> src/bin/boru/presentation.rs:59:15
+   |
+59 | pub(crate) fn continues_system_group(previous_is_chip: bool, current_is_chip: bool) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `delivery_label` is never used
+   --> src/bin/boru/presentation.rs:161:15
+    |
+161 | pub(crate) fn delivery_label(state: &boru_core::chat_history::DeliveryState) -> &'static str {
+    |               ^^^^^^^^^^^^^^
+
+warning: function `relative_age_secs` is never used
+   --> src/bin/boru/presentation.rs:393:15
+    |
+393 | pub(crate) fn relative_age_secs(age_secs: u64, just_now_seconds: u64) -> String {
+    |               ^^^^^^^^^^^^^^^^^
+
+warning: function `format_shared_on_with` is never used
+   --> src/bin/boru/shared_by_me_table.rs:239:15
+    |
+239 | pub(crate) fn format_shared_on_with(shared_on_ms: u64, offset_seconds: i32) -> String {
+    |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_PULSE_PHASES` is never used
+  --> src/bin/boru/status_card.rs:39:18
+   |
+39 | pub(crate) const STATUS_CARD_PULSE_PHASES: u32 = 6;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_TEXT_MIN_WIDTH_MEDIUM` is never used
+  --> src/bin/boru/status_card.rs:78:7
+   |
+78 | const STATUS_CARD_TEXT_MIN_WIDTH_MEDIUM: f32 = 260.0;
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_MESH_MAX_WIDTH` is never used
+  --> src/bin/boru/status_card.rs:84:18
+   |
+84 | pub(crate) const STATUS_CARD_MESH_MAX_WIDTH: f32 = 510.0;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_CARD_PADDING_X` is never used
+  --> src/bin/boru/status_card.rs:90:18
+   |
+90 | pub(crate) const STATUS_CARD_PADDING_X: f32 = design_tokens::SPACE_24;
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_ICON_TEXT_GAP_FULL` is never used
+  --> src/bin/boru/status_card.rs:94:7
+   |
+94 | const STATUS_ICON_TEXT_GAP_FULL: f32 = 24.0;
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_ICON_TEXT_GAP_MEDIUM` is never used
+  --> src/bin/boru/status_card.rs:95:7
+   |
+95 | const STATUS_ICON_TEXT_GAP_MEDIUM: f32 = 20.0;
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_TEXT_GRAPH_GAP_FULL` is never used
+  --> src/bin/boru/status_card.rs:98:7
+   |
+98 | const STATUS_TEXT_GRAPH_GAP_FULL: f32 = 24.0;
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `STATUS_TEXT_GRAPH_GAP_MEDIUM` is never used
+  --> src/bin/boru/status_card.rs:99:7
+   |
+99 | const STATUS_TEXT_GRAPH_GAP_MEDIUM: f32 = 24.0;
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `pulse_frame`, `animate_mesh`, `dimmed_mesh`, `network_nodes_online`, `network_countries`, and `network_networks` are never read
+   --> src/bin/boru/status_card.rs:128:16
+    |
+112 | pub(crate) struct StatusCardDependency {
+    |                   -------------------- fields in this struct
+...
+128 |     pub(crate) pulse_frame: u32,
+    |                ^^^^^^^^^^^
+129 |     /// Retained for compatibility with the home status snapshot.
+130 |     pub(crate) animate_mesh: bool,
+    |                ^^^^^^^^^^^^
+...
+133 |     pub(crate) dimmed_mesh: bool,
+    |                ^^^^^^^^^^^
+...
+149 |     pub(crate) network_nodes_online: usize,
+    |                ^^^^^^^^^^^^^^^^^^^^
+150 |     pub(crate) network_countries: usize,
+    |                ^^^^^^^^^^^^^^^^^
+151 |     pub(crate) network_networks: usize,
+    |                ^^^^^^^^^^^^^^^^
+
+warning: function `view_status_card` is never used
+   --> src/bin/boru/status_card.rs:162:15
+    |
+162 | pub(crate) fn view_status_card(dep: &StatusCardDependency) -> iced::Element<'static, AppMessage> {
+    |               ^^^^^^^^^^^^^^^^
+
+warning: function `status_secondary_text` is never used
+   --> src/bin/boru/status_card.rs:472:4
+    |
+472 | fn status_secondary_text(dark_mode: bool) -> Color {
+    |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `security_pill` is never used
+   --> src/bin/boru/status_card.rs:638:15
+    |
+638 | pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
+    |               ^^^^^^^^^^^^^
+
+warning: function `network_stat_text` is never used
+   --> src/bin/boru/status_card.rs:705:4
+    |
+705 | fn network_stat_text(count: usize, singular: &str, plural: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `network_stat_key` is never used
+   --> src/bin/boru/status_card.rs:711:4
+    |
+711 | fn network_stat_key<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `network_mesh_for_debug` is never used
+   --> src/bin/boru/status_card.rs:923:15
+    |
+923 | pub(crate) fn network_mesh_for_debug(
+    |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `background`, `border`, `accent`, and `accent_hover` are never used
+   --> src/bin/boru/theme.rs:597:12
+    |
+594 | impl ColorTokens {
+    | ---------------- methods in this implementation
+...
+597 |     pub fn background(&self) -> Color {
+    |            ^^^^^^^^^^
+...
+603 |     pub fn border(&self) -> Color {
+    |            ^^^^^^
+...
+609 |     pub fn accent(&self) -> Color {
+    |            ^^^^^^
+...
+615 |     pub fn accent_hover(&self) -> Color {
+    |            ^^^^^^^^^^^^
+
+warning: type alias `ActiveTheme` is never used
+    --> src/bin/boru/theme.rs:2074:10
+     |
+2074 | pub type ActiveTheme = BoruTheme;
+     |          ^^^^^^^^^^^
+
+warning: method `to_iced` is never used
+  --> src/bin/boru/theme_config.rs:55:12
+   |
+53 | impl ColorValue {
+   | --------------- method in this implementation
+54 |     /// Convert to the Iced colour used by the theme model.
+55 |     pub fn to_iced(&self) -> iced::Color {
+   |            ^^^^^^^
+
+warning: variant `NotFound` is never constructed
+   --> src/bin/boru/theme_config.rs:871:5
+    |
+864 | pub enum ThemeReloadErrorKind {
+    |          -------------------- variant in this enum
+...
+871 |     NotFound,
+    |     ^^^^^^^^
+    |
+    = note: `ThemeReloadErrorKind` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `last_applied` is never used
+   --> src/bin/boru/theme_watcher.rs:161:12
+    |
+145 | impl ReloadTracker {
+    | ------------------ method in this implementation
+...
+161 |     pub fn last_applied(&self) -> u64 {
+    |            ^^^^^^^^^^^^
+
+warning: function `connection_footer` is never used
+  --> src/bin/boru/ui_components.rs:53:8
+   |
+53 | pub fn connection_footer<'a>(
+   |        ^^^^^^^^^^^^^^^^^
+
+warning: struct `Card` is never constructed
+   --> src/bin/boru/ui_components.rs:205:12
+    |
+205 | pub struct Card<'a, Message> {
+    |            ^^^^
+
+warning: associated items `new`, `padding`, `spacing`, `width`, `on_press`, and `build` are never used
+   --> src/bin/boru/ui_components.rs:216:12
+    |
+214 | impl<'a, Message: Clone + 'a> Card<'a, Message> {
+    | ----------------------------------------------- associated items in this implementation
+215 |     /// Start a card with the given content.
+216 |     pub fn new(children: Vec<Element<'a, Message>>) -> Self {
+    |            ^^^
+...
+228 |     pub fn padding(mut self, vertical: f32, horizontal: f32) -> Self {
+    |            ^^^^^^^
+...
+235 |     pub fn spacing(mut self, s: f32) -> Self {
+    |            ^^^^^^^
+...
+241 |     pub fn width(mut self, w: Length) -> Self {
+    |            ^^^^^
+...
+247 |     pub fn on_press(mut self, msg: Message) -> Self {
+    |            ^^^^^^^^
+...
+253 |     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
+    |            ^^^^^
+
+warning: function `card_button_style` is never used
+   --> src/bin/boru/ui_components.rs:291:4
+    |
+291 | fn card_button_style(theme: &Theme, status: button::Status) -> button::Style {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `elevated_card` is never used
+   --> src/bin/boru/ui_components.rs:327:8
+    |
+327 | pub fn elevated_card<'a, Message: 'a>(children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    |        ^^^^^^^^^^^^^
+
+warning: function `icon_tile` is never used
+   --> src/bin/boru/ui_components.rs:342:8
+    |
+342 | pub fn icon_tile<'a, Message: 'a>(
+    |        ^^^^^^^^^
+
+warning: function `button_ghost_style` is never used
+   --> src/bin/boru/ui_components.rs:427:8
+    |
+427 | pub fn button_ghost_style(theme: &Theme, status: button::Status) -> button::Style {
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: function `primary_button_icon` is never used
+   --> src/bin/boru/ui_components.rs:482:8
+    |
+482 | pub fn primary_button_icon(
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Offline` and `Warning` are never constructed
+   --> src/bin/boru/ui_components.rs:703:5
+    |
+701 | pub enum StatusDotKind {
+    |          ------------- variants in this enum
+702 |     Online,
+703 |     Offline,
+    |     ^^^^^^^
+704 |     Warning,
+    |     ^^^^^^^
+    |
+    = note: `StatusDotKind` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: struct `SegmentedOption` is never constructed
+   --> src/bin/boru/ui_components.rs:815:12
+    |
+815 | pub struct SegmentedOption<Message> {
+    |            ^^^^^^^^^^^^^^^
+
+warning: struct `SegmentedControlStyle` is never constructed
+   --> src/bin/boru/ui_components.rs:837:12
+    |
+837 | pub struct SegmentedControlStyle {
+    |            ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `segmented_control` is never used
+   --> src/bin/boru/ui_components.rs:873:8
+    |
+873 | pub fn segmented_control<'a, Message: Clone + 'a>(
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: function `divider` is never used
+   --> src/bin/boru/ui_components.rs:997:8
+    |
+997 | pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
+    |        ^^^^^^^
+
+warning: struct `ListRow` is never constructed
+    --> src/bin/boru/ui_components.rs:1014:12
+     |
+1014 | pub struct ListRow<'a, Message> {
+     |            ^^^^^^^
+
+warning: multiple associated items are never used
+    --> src/bin/boru/ui_components.rs:1027:12
+     |
+1025 | impl<'a, Message: Clone + 'a> ListRow<'a, Message> {
+     | -------------------------------------------------- associated items in this implementation
+1026 |     /// Start a list row with primary text.
+1027 |     pub fn new(primary_text: impl Into<String>) -> Self {
+     |            ^^^
+...
+1041 |     pub fn leading(mut self, element: Element<'a, Message>) -> Self {
+     |            ^^^^^^^
+...
+1047 |     pub fn secondary(mut self, text: impl Into<String>) -> Self {
+     |            ^^^^^^^^^
+...
+1053 |     pub fn trailing(mut self, element: Element<'a, Message>) -> Self {
+     |            ^^^^^^^^
+...
+1059 |     pub fn selected(mut self, yes: bool) -> Self {
+     |            ^^^^^^^^
+...
+1065 |     pub fn on_press(mut self, msg: Message) -> Self {
+     |            ^^^^^^^^
+...
+1071 |     pub fn padding(mut self, vertical: f32, horizontal: f32) -> Self {
+     |            ^^^^^^^
+...
+1078 |     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
+     |            ^^^^^
+
+warning: function `list_row_button_style` is never used
+    --> src/bin/boru/ui_components.rs:1148:4
+     |
+1148 | fn list_row_button_style(theme: &Theme, status: button::Status, selected: bool) -> button::Style {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `unread_badge`, `profile_size`, `chat_list_size`, `chat_header_size`, and `message_size` are never used
+    --> src/bin/boru/ui_components.rs:1291:12
+     |
+1257 | impl<Message: 'static> Avatar<Message> {
+     | -------------------------------------- methods in this implementation
+...
+1291 |     pub fn unread_badge(mut self, count: u32) -> Self {
+     |            ^^^^^^^^^^^^
+...
+1309 |     pub fn profile_size(mut self) -> Self {
+     |            ^^^^^^^^^^^^
+...
+1314 |     pub fn chat_list_size(mut self) -> Self {
+     |            ^^^^^^^^^^^^^^
+...
+1319 |     pub fn chat_header_size(mut self) -> Self {
+     |            ^^^^^^^^^^^^^^^^
+...
+1324 |     pub fn message_size(mut self) -> Self {
+     |            ^^^^^^^^^^^^
+
+warning: function `section_header` is never used
+    --> src/bin/boru/ui_components.rs:1497:8
+     |
+1497 | pub fn section_header<'a>(
+     |        ^^^^^^^^^^^^^^
+
+warning: function `card_header` is never used
+    --> src/bin/boru/ui_components.rs:1531:8
+     |
+1531 | pub fn card_header<'a>(
+     |        ^^^^^^^^^^^
+
+warning: struct `SidebarSectionHeader` is never constructed
+    --> src/bin/boru/ui_components.rs:1590:12
+     |
+1590 | pub struct SidebarSectionHeader<'a> {
+     |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `count`, `collapsed`, `on_toggle`, `add_action`, and `build` are never used
+    --> src/bin/boru/ui_components.rs:1600:12
+     |
+1598 | impl<'a> SidebarSectionHeader<'a> {
+     | --------------------------------- associated items in this implementation
+1599 |     /// Start a header with an ALL-CAPS section label.
+1600 |     pub fn new(title: &'a str) -> Self {
+     |            ^^^
+...
+1611 |     pub fn count(mut self, count: usize) -> Self {
+     |            ^^^^^
+...
+1617 |     pub fn collapsed(mut self, collapsed: bool) -> Self {
+     |            ^^^^^^^^^
+...
+1623 |     pub fn on_toggle(mut self, msg: AppMessage) -> Self {
+     |            ^^^^^^^^^
+...
+1629 |     pub fn add_action(mut self, icon: Icon, msg: AppMessage) -> Self {
+     |            ^^^^^^^^^^
+...
+1635 |     pub fn build(self, theme: &Theme) -> Element<'a, AppMessage> {
+     |            ^^^^^
+
+warning: function `section_fade` is never used
+    --> src/bin/boru/ui_components.rs:2071:8
+     |
+2071 | pub fn section_fade<'a>(
+     |        ^^^^^^^^^^^^
+
+warning: function `system_event_chip` is never used
+    --> src/bin/boru/ui_components.rs:2196:8
+     |
+2196 | pub fn system_event_chip<'a, Message: 'a>(
+     |        ^^^^^^^^^^^^^^^^^
+
+warning: struct `TabStrip` is never constructed
+    --> src/bin/boru/ui_components.rs:2244:12
+     |
+2244 | pub struct TabStrip<Message> {
+     |            ^^^^^^^^
+
+warning: associated items `new`, `active`, and `build` are never used
+    --> src/bin/boru/ui_components.rs:2252:12
+     |
+2249 | impl<'a, Message: Clone + 'a> TabStrip<Message> {
+     | ----------------------------------------------- associated items in this implementation
+...
+2252 |     pub fn new(tabs: Vec<(String, Message)>) -> Self {
+     |            ^^^
+...
+2260 |     pub fn active(mut self, index: usize) -> Self {
+     |            ^^^^^^
+...
+2266 |     pub fn build(self, _theme: &Theme) -> Element<'a, Message> {
+     |            ^^^^^
+
+warning: function `tab_button_style` is never used
+    --> src/bin/boru/ui_components.rs:2321:4
+     |
+2321 | fn tab_button_style(theme: &Theme, status: button::Status, active: bool) -> button::Style {
+     |    ^^^^^^^^^^^^^^^^
+
+warning: variants `Paused`, `Error`, and `Complete` are never constructed
+    --> src/bin/boru/ui_components.rs:2367:5
+     |
+2363 | pub enum ProgressKind {
+     |          ------------ variants in this enum
+...
+2367 |     Paused,
+     |     ^^^^^^
+2368 |     /// Error — fill uses `color_danger`.
+2369 |     Error,
+     |     ^^^^^
+2370 |     /// Complete — fill uses `color_success`.
+2371 |     Complete,
+     |     ^^^^^^^^
+     |
+     = note: `ProgressKind` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `kind` is never used
+    --> src/bin/boru/ui_components.rs:2399:12
+     |
+2384 | impl<'a, Message: 'a> ProgressBar<'a, Message> {
+     | ---------------------------------------------- method in this implementation
+...
+2399 |     pub fn kind(mut self, kind: ProgressKind) -> Self {
+     |            ^^^^
+
+warning: struct `FileIdentityCell` is never constructed
+    --> src/bin/boru/ui_components.rs:2545:12
+     |
+2545 | pub struct FileIdentityCell<'a, Message> {
+     |            ^^^^^^^^^^^^^^^^
+
+warning: associated items `new` and `build` are never used
+    --> src/bin/boru/ui_components.rs:2557:12
+     |
+2552 | impl<'a, Message: 'a> FileIdentityCell<'a, Message> {
+     | --------------------------------------------------- associated items in this implementation
+...
+2557 |     pub fn new(icon: Element<'a, Message>, name: &'a str, metadata: &'a str) -> Self {
+     |            ^^^
+...
+2567 |     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
+     |            ^^^^^
+
+warning: struct `PeerChipStack` is never constructed
+    --> src/bin/boru/ui_components.rs:2608:12
+     |
+2608 | pub struct PeerChipStack<'a, Message> {
+     |            ^^^^^^^^^^^^^
+
+warning: associated items `new`, `max_visible`, and `build` are never used
+    --> src/bin/boru/ui_components.rs:2616:12
+     |
+2614 | impl<'a, Message: 'a> PeerChipStack<'a, Message> {
+     | ------------------------------------------------ associated items in this implementation
+2615 |     /// Start with a list of peer display names.
+2616 |     pub fn new(peers: Vec<&'a str>) -> Self {
+     |            ^^^
+...
+2625 |     pub fn max_visible(mut self, n: usize) -> Self {
+     |            ^^^^^^^^^^^
+...
+2631 |     pub fn build(self, _theme: &Theme) -> Element<'a, Message> {
+     |            ^^^^^
+
+warning: function `peer_chip` is never used
+    --> src/bin/boru/ui_components.rs:2662:4
+     |
+2662 | fn peer_chip<'a, Message: 'a>(name: &str) -> Element<'a, Message> {
+     |    ^^^^^^^^^
+
+warning: struct `MetricBlock` is never constructed
+    --> src/bin/boru/ui_components.rs:2690:12
+     |
+2690 | pub struct MetricBlock<'a, Message> {
+     |            ^^^^^^^^^^^
+
+warning: associated items `new`, `accent`, and `build` are never used
+    --> src/bin/boru/ui_components.rs:2699:12
+     |
+2697 | impl<'a, Message: 'a> MetricBlock<'a, Message> {
+     | ---------------------------------------------- associated items in this implementation
+2698 |     /// Start a metric block.
+2699 |     pub fn new(value: &'a str, label: &'a str) -> Self {
+     |            ^^^
+...
+2709 |     pub fn accent(mut self, color_fn: fn(&Theme) -> Color) -> Self {
+     |            ^^^^^^
+...
+2715 |     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
+     |            ^^^^^
+
+warning: variant `Warning` is never constructed
+    --> src/bin/boru/ui_components.rs:3075:5
+     |
+3069 | pub(crate) enum NoticeSeverity {
+     |                 -------------- variant in this enum
+...
+3075 |     Warning,
+     |     ^^^^^^^
+     |
+     = note: `NoticeSeverity` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: enum `ControlLayout` is never used
+   --> src/bin/boru/video_file_card.rs:168:6
+    |
+168 | enum ControlLayout {
+    |      ^^^^^^^^^^^^^
+
+warning: function `control_layout` is never used
+   --> src/bin/boru/video_file_card.rs:173:4
+    |
+173 | fn control_layout(dimensions: Option<(u32, u32)>, frame_width: f32) -> ControlLayout {
+    |    ^^^^^^^^^^^^^^
+
+warning: this lint expectation is unfulfilled
+    --> src/bin/boru/app.rs:2127:14
+     |
+2127 |     #[expect(dead_code)]
+     |              ^^^^^^^^^
+     |
+     = note: `#[warn(unfulfilled_lint_expectations)]` on by default
+
+warning: this lint expectation is unfulfilled
+    --> src/bin/boru/app.rs:2137:14
+     |
+2137 |     #[expect(dead_code)]
+     |              ^^^^^^^^^
+
+warning: this lint expectation is unfulfilled
+    --> src/bin/boru/app.rs:3404:14
+     |
+3404 |     #[expect(dead_code)]
+     |              ^^^^^^^^^
+
+warning: this lint expectation is unfulfilled
+   --> src/bin/boru/presentation.rs:370:10
+    |
+370 | #[expect(dead_code)]
+    |          ^^^^^^^^^
+
+warning: `boru-core` (bin "boru") generated 246 warnings (run `cargo fix --bin "boru" -p boru-core` to apply 6 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 27s
+     Running tests/test_reconnect_recovery.rs (target/debug/deps/test_reconnect_recovery-bdafe4a4d9855cf8)
+
+running 32 tests
+test deterministic_harness::test_deterministic_keys ... ok
+test deterministic_harness::test_event_log ... ok
+test deterministic_harness::test_contact_establishment ... ok
+test deterministic_harness::test_invariant_failure_identifies_earliest_event ... ok
+test deterministic_harness::test_invariant_registry_asserts_all_pdf_domains ... ok
+test deterministic_harness::test_identities_survive_restart ... ok
+test deterministic_harness::test_bounded_timeouts ... ok
+test deterministic_harness::test_converged_invariants_hold ... ok
+test deterministic_harness::test_deterministic_plan_trace_replayer ... ok
+test deterministic_harness::test_delivery_at_most_once_single_send ... ok
+test deterministic_harness::test_no_public_infrastructure ... ok
+test deterministic_harness::test_same_seed_reproduces_same_event_plan ... ok
+test deterministic_harness::test_observe_network_events ... ok
+test deterministic_harness::test_leave_removes_neighbor ... ok
+test deterministic_harness::test_address_change ... ok
+test deterministic_harness::test_mailbox_key_exchange ... ok
+test deterministic_harness::test_seeded_reconnect_after_restart ... ok
+test deterministic_harness::test_reconnect_backfill_is_at_most_once ... ok
+test deterministic_harness::test_persistent_temp_profiles ... ok
+test deterministic_harness::torture_01_delay_neighbor_up_after_advert ... ok
+test deterministic_harness::torture_03_disconnect_immediately_after_send ... ok
+test deterministic_harness::test_two_peers_connect_and_exchange_gossip ... ok
+test deterministic_harness::torture_02_duplicate_advert_and_presence ... ok
+test deterministic_harness::torture_04_restart_during_discovery_and_backfill ... ok
+test deterministic_harness::torture_06_reconnect_while_backfill_active ... ok
+test receiver_offline_reconnect_is_bounded_and_at_most_once ... ok
+test deterministic_harness::torture_05_ack_events_before_ui_refresh ... ok
+test deterministic_harness::torture_07_stale_presence_after_fresh ... ok
+test deterministic_harness::test_stop_start_restart_cycle ... ok
+test deterministic_harness::torture_08_alternate_direct_and_relay_path ... ok
+test sender_restart_reuses_profile_and_preserves_correlation ... ok
+test deterministic_harness::invariants_hold_under_bounded_event_sequences ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.34s
+
+
+__HERMES_PIPE_19ebb6d47c98__0__HERMES_PIPE_19ebb6d47c98__
+
+__HERMES_CWD_19ebb6d47c98__/home/dan/iroh-gossip-chat/.worktrees/t_0dbf4675__HERMES_CWD_19ebb6d47c98__
