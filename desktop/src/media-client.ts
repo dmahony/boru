@@ -46,6 +46,27 @@ export async function uploadMedia(file: File, onProgress: ProgressCallback, sign
   }
 }
 
+/** Compose an authorized handle into a Blob using bounded IPC reads. */
+export async function readMediaBlob(handle: string, contentType: string, onProgress: ProgressCallback, signal?: AbortSignal): Promise<Blob> {
+  const chunks: BlobPart[] = [];
+  let offset = 0;
+  while (true) {
+    if (signal?.aborted) throw new DOMException("Transfer cancelled", "AbortError");
+    const chunk = await call<MediaChunk>("media_read_chunk", { handle, offset, limit: 1024 * 1024 });
+    if (chunk.offset !== offset || chunk.bytes.length > 1024 * 1024 || (!chunk.complete && chunk.bytes.length === 0)) throw new MediaTransferError("invalid_chunk", "Invalid read response");
+    const data = new Uint8Array(chunk.bytes);
+    chunks.push(data.buffer);
+    offset += data.byteLength;
+    onProgress({ transferredBytes: offset, totalBytes: chunk.complete ? offset : 0 });
+    if (chunk.complete) return new Blob(chunks, { type: contentType });
+  }
+}
+
+// Keep this adapter as the sole signature boundary for the streaming-download client.
+export function saveMediaDownload(handle: string, fileName: string, contentType: string, onProgress: ProgressCallback, signal?: AbortSignal): Promise<void> {
+  return downloadMedia(handle, fileName, contentType, onProgress, signal);
+}
+
 /** Read into a bounded chunk list then Blob; chunk lifetime remains bounded to the resulting download. */
 export async function downloadMedia(handle: string, fileName: string, contentType: string, onProgress: ProgressCallback, signal?: AbortSignal): Promise<void> {
   if (!/^(image|video|audio)\/[a-z0-9.+-]+$/i.test(contentType)) throw new MediaTransferError("invalid_content_type");
