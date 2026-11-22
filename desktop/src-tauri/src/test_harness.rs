@@ -215,6 +215,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_conversations_equal_the_complete_seeded_room_list() {
+        let harness = Harness::new().await;
+        let rooms = harness.conversations().await;
+
+        let actual: Vec<(&str, Option<u64>)> = rooms
+            .iter()
+            .map(|room| (room.name.as_str(), room.last_activity_at_ms))
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                (SEED_ROOM_ALPHA.0, Some(SEED_ROOM_ALPHA.1)),
+                (SEED_ROOM_BETA.0, Some(SEED_ROOM_BETA.1)),
+            ]
+        );
+        assert_eq!(rooms.len(), 2);
+        assert!(rooms.iter().all(|room| !room.id.is_empty()));
+    }
+
+    #[tokio::test]
     async fn sentinels_are_unique_per_harness_instance() {
         let first = Harness::new().await;
         let second = Harness::new().await;
