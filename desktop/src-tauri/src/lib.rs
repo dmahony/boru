@@ -29,6 +29,9 @@ mod smoke_read_commands;
 mod test_harness;
 
 #[cfg(test)]
+mod handler_read_commands;
+
+#[cfg(test)]
 mod conversations_list_default;
 #[cfg(test)]
 mod conversations_list_pagination;
