@@ -9,6 +9,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tempfile = "3"
 
 [build-dependencies]
 tauri-build = { version = "2.5.1", features = [] }
@@ -23,10 +24,6 @@ anyhow = "1"
 iroh = { version = "1", default-features = false }
 # Tauri owns the single production Boru runtime for the selected profile.
 boru-core = { path = "../..", default-features = false, features = ["net"] }
-
-[dev-dependencies]
-tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 # This crate is its own workspace root, so Cargo ignores the patch set declared
 # in the boru-core manifest and would resolve the crates.io releases instead.
