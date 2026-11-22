@@ -100,6 +100,16 @@ async fn get_messages_page(
     limit: Option<u32>,
     request_id: String,
 ) -> Result<bridge::dto::MessageHistoryPage, bridge::AppError> {
+    get_messages_page_impl(&state, conversation_id, cursor, limit, request_id).await
+}
+
+async fn get_messages_page_impl(
+    state: &AppState,
+    conversation_id: String,
+    cursor: Option<String>,
+    limit: Option<u32>,
+    request_id: String,
+) -> Result<bridge::dto::MessageHistoryPage, bridge::AppError> {
     let params = bridge::PageParams::new(limit)?;
     let cursor = cursor
         .map(|value| bridge::decode_cursor(&value))
@@ -195,6 +205,9 @@ async fn get_messages_page(
     .await;
     result
 }
+
+#[cfg(test)]
+mod get_messages_page_tests;
 
 #[tauri::command]
 fn cancel_messages_page(
