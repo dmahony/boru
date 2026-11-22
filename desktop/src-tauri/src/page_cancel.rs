@@ -94,22 +94,31 @@ mod tests {
         let cancel = RequestCancel::new();
         let worker_token = cancel.clone();
         let observed_token = worker_token.clone();
-        let (started_tx, started_rx) = mpsc::channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let task = tokio::spawn(run_cancellable_blocking(cancel, move || {
             started_tx
                 .send(())
-                .map_err(|e| AppError::Internal(e.to_string()))?;
+                .map_err(|_| AppError::Internal("test receiver dropped".into()))?;
             let _ = release_rx.recv();
             if worker_token.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
             Ok(())
         }));
-        started_rx.recv().expect("worker started");
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .expect("blocking worker started before timeout")
+            .expect("start signal delivered");
         task.abort();
         // The future's guard is dropped when abort is observed by the runtime.
-        tokio::task::yield_now().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !observed_token.is_cancelled() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("caller guard drop propagated cancellation");
         release_tx.send(()).expect("worker waiting");
         let result = task.await;
         assert!(result.is_err());
