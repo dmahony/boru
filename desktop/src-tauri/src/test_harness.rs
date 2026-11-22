@@ -23,7 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::test_fixture::{test_app_state, TestApp};
 use super::{AppState, DesktopRuntime};
-use boru_core::snapshot::AppSnapshot;
+use boru_core::snapshot::{AppSnapshot, RoomSnapshot};
 
 /// Process-wide counter so two harnesses in one run never share a sentinel.
 static SENTINEL_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -91,6 +91,21 @@ impl Harness {
     /// The command path behind `get_bootstrap`.
     pub(crate) async fn snapshot(&self) -> AppSnapshot {
         call_handler_path(&self.app, |runtime| runtime.get_app_snapshot()).await
+    }
+
+    /// The command path behind `list_conversations`.
+    ///
+    /// `list_conversations` is exactly `get_bootstrap(state).await?.rooms`, i.e.
+    /// the [`AppSnapshot::rooms`] projection with no limit/offset of its own, so
+    /// this helper reproduces that projection without inventing a paging
+    /// argument the handler does not accept.
+    ///
+    /// The seeded set comes from [`super::test_fixture::SEED_ROOM_ALPHA`] and
+    /// [`super::test_fixture::SEED_ROOM_BETA`]: both are inserted in reverse of
+    /// their `last_seen_at_unix_ms` order, so a handler that echoed insertion
+    /// order (or a hardcoded list) would return them swapped.
+    pub(crate) async fn conversations(&self) -> Vec<RoomSnapshot> {
+        call_handler_path(&self.app, |runtime| runtime.get_app_snapshot().rooms).await
     }
 
     /// The command path behind `get_settings` for one `kv_store` key.
@@ -179,6 +194,24 @@ mod tests {
 
         // The harness is still the same AppState type the real handlers receive.
         let _state: &AppState = app_state(&harness);
+    }
+
+    #[tokio::test]
+    async fn conversations_accessor_returns_seeded_rooms_in_activity_order() {
+        let harness = Harness::new().await;
+        let rooms = harness.conversations().await;
+
+        // Display order is `last_seen_at_unix_ms` DESC, which is the REVERSE of
+        // the fixture's insertion order, so an insertion-ordered or hardcoded
+        // handler would return these swapped.
+        let names: Vec<&str> = rooms.iter().map(|room| room.name.as_str()).collect();
+        assert_eq!(names, vec![SEED_ROOM_ALPHA.0, SEED_ROOM_BETA.0]);
+
+        // Both seeded rows are present with distinct, non-empty ids, so a
+        // default-constructed list cannot satisfy the assertion.
+        assert_eq!(rooms.len(), 2);
+        assert!(!rooms[0].id.is_empty() && !rooms[1].id.is_empty());
+        assert_ne!(rooms[0].id, rooms[1].id);
     }
 
     #[tokio::test]
