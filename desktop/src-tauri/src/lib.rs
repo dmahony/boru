@@ -1,4 +1,7 @@
 pub mod bridge;
+// Cancellation helper for the paginated messages command. The root card wires it
+// into `get_messages_page`; it is exercised by unit tests here in isolation.
+#[allow(dead_code)]
 mod page_cancel;
 
 use std::{
