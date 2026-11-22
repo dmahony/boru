@@ -55,8 +55,7 @@ impl Harness {
             value: format!("sentinel-value-{nonce}"),
             // Far above the fixture's 2_000/1_000 ordering keys so the seeded
             // contact sorts first and is trivially identifiable.
-            contact_last_seen_ms: 9_000_000_000_000
-                + SENTINEL_COUNTER.load(Ordering::Relaxed),
+            contact_last_seen_ms: 9_000_000_000_000 + SENTINEL_COUNTER.load(Ordering::Relaxed),
         };
         {
             let storage_owner = &app;
@@ -72,14 +71,7 @@ impl Harness {
                     let user = iroh::SecretKey::generate().public();
                     let device = iroh::SecretKey::generate().public();
                     storage
-                        .upsert_contact(
-                            &user,
-                            &device,
-                            None,
-                            &[0x5Au8; 32],
-                            last_seen,
-                            9_999_999,
-                        )
+                        .upsert_contact(&user, &device, None, &[0x5Au8; 32], last_seen, 9_999_999)
                         .expect("seed harness sentinel contact");
                 }
             })
@@ -101,6 +93,31 @@ impl Harness {
                 .storage()
                 .kv_get_read_only(&key)
                 .expect("read setting through the handler path")
+        })
+        .await
+    }
+
+    /// The command path behind `get_contacts`, returning its complete DTO projection.
+    pub(crate) async fn contacts(&self) -> Vec<boru_core::snapshot::ContactDto> {
+        call_handler_path(&self.app, |runtime| {
+            runtime
+                .storage()
+                .list_contacts()
+                .expect("list contacts through the handler path")
+                .into_iter()
+                .map(|contact| {
+                    let id: String = contact
+                        .user_id
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect();
+                    boru_core::snapshot::ContactDto {
+                        display_name: id.clone(),
+                        id,
+                        status: boru_core::snapshot::ContactStatusDto::Accepted,
+                    }
+                })
+                .collect()
         })
         .await
     }
@@ -159,12 +176,86 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn get_contacts_returns_fixture_rows_and_unique_sentinel_exactly() {
+        let harness = Harness::new().await;
+        let sentinel_user = iroh::SecretKey::generate().public();
+        let sentinel_device = iroh::SecretKey::generate().public();
+        let extra_user = iroh::SecretKey::generate().public();
+        let extra_device = iroh::SecretKey::generate().public();
+        let sentinel_seen = harness.sentinel.contact_last_seen_ms + 1;
+        let hex = |key: &iroh::PublicKey| {
+            key.as_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        let fixture_ids = call_handler_path(&harness.app, move |runtime| {
+            let storage = runtime.storage();
+            let existing: Vec<String> = storage
+                .list_contacts()
+                .unwrap()
+                .into_iter()
+                .map(|contact| {
+                    contact
+                        .user_id
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect()
+                })
+                .collect();
+            storage
+                .upsert_contact(
+                    &sentinel_user,
+                    &sentinel_device,
+                    None,
+                    &[0xC7; 32],
+                    sentinel_seen,
+                    9_999_999,
+                )
+                .unwrap();
+            storage
+                .upsert_contact(
+                    &extra_user,
+                    &extra_device,
+                    None,
+                    &[0xD8; 32],
+                    8_888_888,
+                    9_999_999,
+                )
+                .unwrap();
+            existing
+        })
+        .await;
+
+        let mut expected_ids = fixture_ids;
+        expected_ids.extend([hex(&sentinel_user), hex(&extra_user)]);
+        expected_ids.sort();
+        let actual = harness.contacts().await;
+        assert!(actual
+            .iter()
+            .all(|contact| contact.display_name == contact.id));
+        assert!(actual
+            .iter()
+            .all(|contact| contact.status == boru_core::snapshot::ContactStatusDto::Accepted));
+        let mut actual_ids: Vec<_> = actual.into_iter().map(|contact| contact.id).collect();
+        actual_ids.sort();
+        assert_eq!(
+            actual_ids, expected_ids,
+            "must return the complete SQLite contact set including this run's exact sentinel"
+        );
+    }
+
+    #[tokio::test]
     async fn harness_returns_seeded_identifiers_and_its_own_sentinel() {
         let harness = Harness::new().await;
 
         // Deterministic fixture seed is reachable through the command path.
         let snapshot = harness.snapshot().await;
-        let rooms: Vec<&str> = snapshot.rooms.iter().map(|room| room.name.as_str()).collect();
+        let rooms: Vec<&str> = snapshot
+            .rooms
+            .iter()
+            .map(|room| room.name.as_str())
+            .collect();
         assert_eq!(rooms, vec![SEED_ROOM_ALPHA.0, SEED_ROOM_BETA.0]);
 
         // This run's sentinel rows are visible, so hardcoded DTOs cannot pass.
