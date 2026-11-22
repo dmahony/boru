@@ -90,6 +90,10 @@ fn read_commands_execute_through_mock_ipc() {
 
     let settings = invoke(&mock.app, "get_settings");
     assert_eq!(settings["theme"], super::test_fixture::SEED_THEME);
+    assert_eq!(
+        settings["schema_version"],
+        boru_core::snapshot::SNAPSHOT_SCHEMA_VERSION
+    );
 
     let contacts = invoke(&mock.app, "get_contacts");
     assert_eq!(contacts.as_array().map(Vec::len), Some(2));
@@ -102,5 +106,17 @@ fn read_commands_execute_through_mock_ipc() {
     assert_eq!(
         conversations[0]["name"],
         super::test_fixture::SEED_ROOM_ALPHA.0
+    );
+    assert_eq!(
+        conversations[0]["last_activity_at_ms"],
+        super::test_fixture::SEED_ROOM_ALPHA.1
+    );
+    assert_eq!(
+        conversations[1]["name"],
+        super::test_fixture::SEED_ROOM_BETA.0
+    );
+    assert_eq!(
+        conversations[1]["last_activity_at_ms"],
+        super::test_fixture::SEED_ROOM_BETA.1
     );
 }
