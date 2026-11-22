@@ -22,6 +22,9 @@ pub struct AppState {
 #[cfg(test)]
 mod test_fixture;
 
+#[cfg(test)]
+mod test_harness;
+
 fn db_error(error: impl std::fmt::Display) -> bridge::AppError {
     bridge::AppError::Db(error.to_string())
 }
