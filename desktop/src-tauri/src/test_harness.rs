@@ -193,10 +193,19 @@ mod tests {
     async fn harness_returns_seeded_identifiers_and_its_own_sentinel() {
         let harness = Harness::new().await;
 
-        // Deterministic fixture seed is reachable through the command path.
+        // Deterministic fixture seed is reachable through the command path. The
+        // harness also seeds its own sentinel room, which sorts first because it
+        // carries the highest activity timestamp.
         let snapshot = harness.snapshot().await;
         let rooms: Vec<&str> = snapshot.rooms.iter().map(|room| room.name.as_str()).collect();
-        assert_eq!(rooms, vec![SEED_ROOM_ALPHA.0, SEED_ROOM_BETA.0]);
+        assert_eq!(
+            rooms,
+            vec![
+                harness.sentinel.room_name.as_str(),
+                SEED_ROOM_ALPHA.0,
+                SEED_ROOM_BETA.0
+            ]
+        );
 
         // This run's sentinel rows are visible, so hardcoded DTOs cannot pass.
         assert_eq!(
@@ -219,15 +228,24 @@ mod tests {
 
         // Display order is `last_seen_at_unix_ms` DESC, which is the REVERSE of
         // the fixture's insertion order, so an insertion-ordered or hardcoded
-        // handler would return these swapped.
+        // handler would return these swapped. The harness sentinel room has the
+        // highest activity timestamp and therefore sorts ahead of both.
         let names: Vec<&str> = rooms.iter().map(|room| room.name.as_str()).collect();
-        assert_eq!(names, vec![SEED_ROOM_ALPHA.0, SEED_ROOM_BETA.0]);
+        assert_eq!(
+            names,
+            vec![
+                harness.sentinel.room_name.as_str(),
+                SEED_ROOM_ALPHA.0,
+                SEED_ROOM_BETA.0
+            ]
+        );
 
-        // Both seeded rows are present with distinct, non-empty ids, so a
+        // All rows are present with distinct, non-empty ids, so a
         // default-constructed list cannot satisfy the assertion.
-        assert_eq!(rooms.len(), 2);
-        assert!(!rooms[0].id.is_empty() && !rooms[1].id.is_empty());
+        assert_eq!(rooms.len(), 3);
+        assert!(rooms.iter().all(|room| !room.id.is_empty()));
         assert_ne!(rooms[0].id, rooms[1].id);
+        assert_ne!(rooms[1].id, rooms[2].id);
     }
 
     #[tokio::test]
