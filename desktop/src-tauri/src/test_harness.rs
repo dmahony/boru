@@ -111,19 +111,11 @@ impl Harness {
         call_handler_path(&self.app, |runtime| runtime.get_app_snapshot()).await
     }
 
-    /// The command path behind `list_conversations`.
-    ///
-    /// `list_conversations` is exactly `get_bootstrap(state).await?.rooms`, i.e.
-    /// the [`AppSnapshot::rooms`] projection with no limit/offset of its own, so
-    /// this helper reproduces that projection without inventing a paging
-    /// argument the handler does not accept.
-    ///
-    /// The seeded set comes from [`super::test_fixture::SEED_ROOM_ALPHA`] and
-    /// [`super::test_fixture::SEED_ROOM_BETA`]: both are inserted in reverse of
-    /// their `last_seen_at_unix_ms` order, so a handler that echoed insertion
-    /// order (or a hardcoded list) would return them swapped.
+    /// The exact implementation delegated to by the `list_conversations` command.
     pub(crate) async fn conversations(&self) -> Vec<RoomSnapshot> {
-        call_handler_path(&self.app, |runtime| runtime.get_app_snapshot().rooms).await
+        super::list_conversations_impl(&self.app.state)
+            .await
+            .expect("list conversations command implementation")
     }
 
     /// Remove deterministic fixture rooms, retaining only this harness's unique room.

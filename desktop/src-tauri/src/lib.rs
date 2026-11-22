@@ -51,8 +51,23 @@ async fn get_bootstrap(state: State<'_, AppState>) -> Result<AppSnapshot, bridge
 async fn list_conversations(
     state: State<'_, AppState>,
 ) -> Result<Vec<RoomSnapshot>, bridge::AppError> {
-    let snapshot = get_bootstrap(state).await?;
-    Ok(snapshot.rooms)
+    list_conversations_impl(&state).await
+}
+
+/// Shared implementation for the Tauri command and its hermetic tests.
+pub(crate) async fn list_conversations_impl(
+    state: &AppState,
+) -> Result<Vec<RoomSnapshot>, bridge::AppError> {
+    let runtime = state.runtime.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime.lock().map_err(db_error)?;
+        guard
+            .as_ref()
+            .map(|runtime| runtime.get_app_snapshot().rooms)
+            .ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))
+    })
+    .await
+    .map_err(db_error)?
 }
 
 #[tauri::command]
