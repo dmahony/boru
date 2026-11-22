@@ -30,6 +30,7 @@ mod test_harness;
 
 #[cfg(test)]
 mod conversations_list_default;
+#[cfg(test)]
 mod conversations_list_pagination;
 
 fn db_error(error: impl std::fmt::Display) -> bridge::AppError {
