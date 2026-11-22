@@ -72,6 +72,7 @@ pub(crate) async fn test_app_state() -> TestApp {
         _dir: dir,
         state: AppState {
             runtime: Arc::new(Mutex::new(Some(runtime))),
+            page_requests: Arc::new(Mutex::new(std::collections::HashMap::new())),
         },
     }
 }
