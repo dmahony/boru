@@ -49,6 +49,65 @@ use crate::mailbox::MailboxIdentity;
 use crate::reactions::ReactionEvent;
 
 #[test]
+fn chat_message_keyset_pages_over_1200_tied_timestamps_without_gaps_or_duplicates() {
+    let storage = Storage::memory().unwrap();
+    let topic = crate::TopicId::from_bytes([0xA5; 32]);
+    let sender = [0x5A; 32];
+    let mut inserted_ids = Vec::with_capacity(1_237);
+
+    // Reverse insertion order makes rowid (the message id) diverge from the
+    // natural fixture order. Large timestamp bands force id tie-breaks.
+    for n in (0..1_237_i64).rev() {
+        let timestamp = match n {
+            0..=499 => 10_000,
+            500..=999 => 10_001,
+            _ => 10_002 + n,
+        };
+        let hash = blake3::hash(&n.to_le_bytes());
+        assert!(storage
+            .insert_chat_message(hash.as_bytes(), &topic, &sender, timestamp as u64, &n.to_le_bytes())
+            .unwrap());
+        inserted_ids.push(n + 1); // SQLite rowids follow reverse insertion.
+    }
+
+    // The full result is the independent oracle: timestamp DESC, then id DESC.
+    let expected: Vec<i64> = {
+        let mut ids = inserted_ids;
+        ids.sort_by_key(|id| {
+            let inserted_n = 1_237 - *id;
+            let timestamp = match inserted_n {
+                0..=499 => 10_000,
+                500..=999 => 10_001,
+                _ => 10_002 + inserted_n,
+            };
+            (timestamp, *id)
+        });
+        ids.reverse();
+        ids
+    };
+    assert_eq!(expected.len(), 1_237);
+
+    for limit in [1, 7, 50, 200] {
+        let mut before = None;
+        let mut actual = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let (page, has_more) = storage.list_chat_messages_page(&topic, before, limit).unwrap();
+            assert_eq!(has_more, actual.len() + page.len() < expected.len(), "limit={limit}");
+            assert!(!page.is_empty());
+            for (timestamp, id, _) in &page {
+                assert!(seen.insert(*id), "duplicate id {id} at limit={limit}");
+                actual.push(*id);
+                before = Some((*timestamp, *id));
+            }
+            if !has_more { break; }
+        }
+        assert_eq!(actual, expected, "page order/gaps at limit={limit}");
+        assert_eq!(seen.len(), expected.len(), "missing ids at limit={limit}");
+    }
+}
+
+#[test]
 fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
     use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role};
     use crate::chat_core::protocol::{ManagedRoomInvitationV2, Ticket};
