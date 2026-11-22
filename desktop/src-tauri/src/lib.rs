@@ -25,6 +25,9 @@ mod test_fixture;
 #[cfg(test)]
 mod test_harness;
 
+#[cfg(test)]
+mod conversations_list_pagination;
+
 fn db_error(error: impl std::fmt::Display) -> bridge::AppError {
     bridge::AppError::Db(error.to_string())
 }

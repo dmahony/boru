@@ -36,6 +36,10 @@ pub(crate) struct Sentinel {
     pub(crate) value: String,
     /// `contacts.last_seen_ms` of the row seeded by this harness.
     pub(crate) contact_last_seen_ms: u64,
+    /// Unique group-room name seeded by this harness.
+    pub(crate) room_name: String,
+    /// Activity timestamp of the sentinel room.
+    pub(crate) room_last_seen_ms: u64,
 }
 
 /// A hermetic backend fixture plus this run's unique sentinel rows.
@@ -57,6 +61,9 @@ impl Harness {
             // contact sorts first and is trivially identifiable.
             contact_last_seen_ms: 9_000_000_000_000
                 + SENTINEL_COUNTER.load(Ordering::Relaxed),
+            room_name: format!("Harness sentinel room {nonce}"),
+            room_last_seen_ms: 8_000_000_000_000
+                + SENTINEL_COUNTER.load(Ordering::Relaxed),
         };
         {
             let storage_owner = &app;
@@ -64,11 +71,20 @@ impl Harness {
                 let key = sentinel.key.clone();
                 let value = sentinel.value.clone();
                 let last_seen = sentinel.contact_last_seen_ms;
+                let room_name = sentinel.room_name.clone();
+                let room_last_seen = sentinel.room_last_seen_ms;
                 move |runtime| {
                     let storage = runtime.storage();
                     storage
                         .kv_set(&key, &value)
                         .expect("seed harness sentinel setting");
+                    let mut conversations = runtime.conversations();
+                    let topic = boru_core::proto::TopicId::from_bytes([0xC3; 32]);
+                    let mut room = boru_core::conversations::ConversationEntry::new_group(topic, room_name);
+                    room.created_at_unix_ms = room_last_seen - 1;
+                    room.last_seen_at_unix_ms = room_last_seen;
+                    conversations.upsert(room);
+                    conversations.save_to_sqlite(storage).expect("seed harness sentinel room");
                     let user = iroh::SecretKey::generate().public();
                     let device = iroh::SecretKey::generate().public();
                     storage
