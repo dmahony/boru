@@ -1,6 +1,69 @@
 pub mod dto;
 
-use serde::Serialize;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use serde::{Deserialize, Serialize};
+
+/// Decoded keyset cursor used to page message history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageCursor {
+    /// Message timestamp in Unix milliseconds.
+    pub timestamp: i64,
+    /// Stable message identifier (opaque string).
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CursorPayload {
+    v: u8,
+    ts: i64,
+    id: String,
+}
+
+/// Encode a message cursor as opaque, versioned base64url JSON.
+pub fn encode_cursor(cursor: &MessageCursor) -> String {
+    let json = serde_json::to_vec(&CursorPayload {
+        v: 1,
+        ts: cursor.timestamp,
+        id: cursor.id.clone(),
+    })
+    .expect("cursor payload serialization cannot fail");
+    URL_SAFE_NO_PAD.encode(json)
+}
+
+/// Decode and validate a versioned message cursor; malformed input is rejected.
+pub fn decode_cursor(value: &str) -> Result<MessageCursor, AppError> {
+    let invalid = || AppError::InvalidParam {
+        field: "cursor".into(),
+        reason: "invalid cursor encoding or payload".into(),
+    };
+    validate_cursor(value).map_err(|_| invalid())?;
+    let bytes = URL_SAFE_NO_PAD.decode(value).map_err(|_| invalid())?;
+    let payload: CursorPayload = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    if payload.v != 1 || payload.id.is_empty() {
+        return Err(invalid());
+    }
+    Ok(MessageCursor {
+        timestamp: payload.ts,
+        id: payload.id,
+    })
+}
+
+/// Validated pagination parameters. Missing limits default to 50.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageParams {
+    /// Number of messages requested, in `1..=200`.
+    pub limit: u32,
+}
+
+impl PageParams {
+    /// Normalize and validate an optional page limit.
+    pub fn new(limit: Option<u32>) -> Result<Self, AppError> {
+        let limit = limit.unwrap_or(50);
+        validate_limit(i64::from(limit), 1, 200)?;
+        Ok(Self { limit })
+    }
+}
 
 /// Error returned by bridge operations in a stable, frontend-friendly shape.
 #[derive(Debug, thiserror::Error)]
@@ -157,6 +220,47 @@ mod tests {
             validate_cursor("bad\ncursor"),
             Err(AppError::InvalidParam { .. })
         ));
+    }
+
+    #[test]
+    fn cursor_codec_round_trips_boundary_values() {
+        for timestamp in [0, i64::MAX, i64::MIN, -1] {
+            let cursor = MessageCursor {
+                timestamp,
+                id: "message-α".into(),
+            };
+            assert_eq!(decode_cursor(&encode_cursor(&cursor)).unwrap(), cursor);
+        }
+    }
+
+    #[test]
+    fn malformed_cursors_are_invalid_params() {
+        let payloads = [
+            "not base64!",
+            "",
+            "e30",                                     // missing fields
+            "eyJ2IjoyLCJ0cyI6MCwiaWQiOiJ4In0",         // wrong version
+            "eyJ2IjoxLCJ0cyI6MCwiaWQiOiJ4IiwieCI6MX0", // extra field
+            "eyJ2IjoxLCJ0cyI6MCwiaWQiOjF9",            // wrong field type
+        ];
+        for value in payloads {
+            assert!(
+                matches!(decode_cursor(value), Err(AppError::InvalidParam { field, .. }) if field == "cursor"),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn page_params_normalize_and_validate_limit() {
+        assert_eq!(PageParams::new(None).unwrap().limit, 50);
+        assert_eq!(PageParams::new(Some(1)).unwrap().limit, 1);
+        assert_eq!(PageParams::new(Some(200)).unwrap().limit, 200);
+        for limit in [Some(0), Some(201)] {
+            assert!(
+                matches!(PageParams::new(limit), Err(AppError::InvalidParam { field, .. }) if field == "limit")
+            );
+        }
     }
 
     #[test]
