@@ -342,7 +342,9 @@ mod tests {
         let runtime = guard.as_ref().expect("runtime is available");
         let storage = runtime.storage();
         assert_eq!(
-            storage.count_chat_messages_for_topic(&SEED_LONG_TOPIC).unwrap(),
+            storage
+                .count_chat_messages_for_topic(&SEED_LONG_TOPIC)
+                .unwrap(),
             SEED_LONG_TOTAL
         );
         let (page, has_more) = storage
@@ -356,8 +358,12 @@ mod tests {
             boru_core::chat_core::SignedMessage::verify_and_decode(newest).unwrap();
         let (_, oldest_message, _) =
             boru_core::chat_core::SignedMessage::verify_and_decode(oldest).unwrap();
-        assert!(matches!(newest_message, boru_core::chat_core::Message::Message { text } if text == "msg-1200"));
-        assert!(matches!(oldest_message, boru_core::chat_core::Message::Message { text } if text == "msg-1151"));
+        assert!(
+            matches!(newest_message, boru_core::chat_core::Message::Message { text } if text == "msg-1200")
+        );
+        assert!(
+            matches!(oldest_message, boru_core::chat_core::Message::Message { text } if text == "msg-1151")
+        );
         assert!(page.windows(2).all(|pair| pair[0].0 > pair[1].0));
     }
 
