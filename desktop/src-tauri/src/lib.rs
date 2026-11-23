@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod rooms;
+mod commands;
 mod page_cancel;
 
 use std::{
@@ -107,7 +108,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         get_network_status,
         get_settings,
         get_app_snapshot,
-        replay_ui_events
+        replay_ui_events,
+        commands::open_room::open_room
     ]
 }
 
@@ -251,7 +253,7 @@ async fn get_messages_page(
     result
 }
 
-fn load_messages_page(
+pub(crate) fn load_messages_page(
     runtime: &DesktopRuntime,
     conversation_id: &str,
     cursor: Option<String>,
@@ -421,7 +423,7 @@ pub fn run() {
             page_requests: Arc::new(Mutex::new(HashMap::new())),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, get_app_snapshot, replay_ui_events, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel])
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, get_app_snapshot, replay_ui_events, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel])
         .setup(|app| {
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.
