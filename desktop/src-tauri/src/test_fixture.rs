@@ -364,7 +364,18 @@ mod tests {
     #[test]
     fn read_command_database_work_is_offloaded_from_ui_executor() {
         let source = include_str!("lib.rs");
-        assert!(source.contains("tauri::async_runtime::spawn_blocking"));
-        assert!(source.contains("run_cancellable_blocking"));
+        // Assert the implementation mechanism AND each blocking read command's
+        // delegation. A stray spawn_blocking elsewhere must not satisfy this.
+        assert!(source.contains("tauri::async_runtime::spawn_blocking(move ||"));
+        for delegation in [
+            "with_runtime(state, bootstrap_inner).await",
+            "with_runtime(state, conversations_inner).await",
+            "run_cancellable_blocking(request_cancel, move ||",
+            "with_runtime(state, contacts_inner).await",
+            "with_runtime(state, network_status_inner).await",
+            "with_runtime(state, settings_inner).await",
+        ] {
+            assert!(source.contains(delegation), "missing off-thread read delegation: {delegation}");
+        }
     }
 }
