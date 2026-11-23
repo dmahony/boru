@@ -5,6 +5,7 @@ use bytes::Bytes;
 use iroh::PublicKey;
 use n0_error::{Result, StdResultExt};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -211,6 +212,28 @@ impl MessageStore {
         };
         store.init_schema()?;
         Ok(store)
+    }
+
+    /// Look up delivery states for a page of message hashes in one query per SQLite-sized chunk.
+    pub fn delivery_states_for_hashes(&self, hashes: &[Vec<u8>]) -> Result<HashMap<Vec<u8>, String>> {
+        let mut states = HashMap::new();
+        for chunk in hashes.chunks(999) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+            let sql = format!("SELECT msg_hash, delivery_state FROM messages WHERE msg_hash IN ({placeholders})");
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(&sql).std_context("prepare delivery state lookup")?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
+            }).std_context("query delivery state lookup")?;
+            for row in rows {
+                let (hash, state) = row.std_context("read delivery state row")?;
+                states.insert(hash, state);
+            }
+        }
+        Ok(states)
     }
 
     fn init_schema(&self) -> Result<()> {

@@ -7,6 +7,21 @@
 use super::*;
 
 #[test]
+fn delivery_states_for_hashes_omit_missing_rows() {
+    let store = MessageStore::memory().unwrap();
+    let present = [7u8; 32];
+    let absent = [8u8; 32];
+    store.insert_chat_message(&present, &[1; 32], &[2; 32], 1, "text", "hello", None, None, &[3; 32]).unwrap();
+    {
+        let conn = store.conn.lock().unwrap();
+        conn.execute("UPDATE messages SET delivery_state='delivered' WHERE msg_hash=?1", [present.as_slice()]).unwrap();
+    }
+    let states = store.delivery_states_for_hashes(&[present.to_vec(), absent.to_vec()]).unwrap();
+    assert_eq!(states.get(present.as_slice()).map(String::as_str), Some("delivered"));
+    assert!(!states.contains_key(absent.as_slice()));
+}
+
+#[test]
 fn delivery_evidence_and_read_watermarks_are_monotonic() {
     let store = MessageStore::memory().unwrap();
     let conversation = [1u8; 32];
