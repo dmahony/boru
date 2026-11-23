@@ -22,7 +22,10 @@ impl Harness {
         let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .expect("build mock webview");
-        Self { _fixture: fixture, window }
+        Self {
+            _fixture: fixture,
+            window,
+        }
     }
 
     /// Invoke a registered command through Tauri's actual IPC dispatch.

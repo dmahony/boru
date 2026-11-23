@@ -152,11 +152,19 @@ async fn list_conversations(
 #[tauri::command]
 async fn get_messages_page(
     state: State<'_, AppState>,
-    conversation_id: String,
+    conversation_id: Option<String>,
     cursor: Option<String>,
     limit: Option<u32>,
-    request_id: String,
+    request_id: Option<String>,
 ) -> Result<bridge::dto::MessageHistoryPage, bridge::AppError> {
+    let conversation_id = conversation_id.ok_or_else(|| bridge::AppError::InvalidParam {
+        field: "conversation_id".into(),
+        reason: "is required".into(),
+    })?;
+    let request_id = request_id.ok_or_else(|| bridge::AppError::InvalidParam {
+        field: "request_id".into(),
+        reason: "is required".into(),
+    })?;
     let params = bridge::PageParams::new(limit)?;
     let cursor = cursor
         .map(|value| bridge::decode_cursor(&value))
