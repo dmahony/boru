@@ -1,4 +1,5 @@
 pub(crate) mod common;
+mod ipc_pagination;
 
 #[tokio::test]
 async fn get_bootstrap_smoke_test() {
