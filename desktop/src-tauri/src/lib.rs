@@ -153,10 +153,11 @@ where
     .map_err(db_error)?
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SendMessageRequest { idempotency_key: String, conversation_id: Vec<u8>, text: String, thread_target: Option<boru_core::threads::ThreadTarget> }
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SendMessageArgs { request: SendMessageRequest }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
