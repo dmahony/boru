@@ -50,10 +50,77 @@ async fn send_message_returns_receipt_and_replay_conflicts_without_second_send()
 }
 
 #[tokio::test]
-async fn mark_read_returns_prior_count_and_room_reads_remain_clear() {
+async fn mark_read_clears_one_remote_message_unread_count() {
     let harness = common::Harness::new().await;
+    let fixture = harness.fixture();
+    let runtime_guard = fixture.runtime();
+    let runtime = runtime_guard.as_ref().expect("runtime is available");
+    let persistence = crate::persistence::MessagePersistence::from_store(runtime.message_store());
+    let room = [0xA1; 32];
+    let remote_sender = [0x99; 32];
+    let local_user = [0x88; 32];
+    let message_hash = [0x77; 32];
+    persistence
+        .insert_message(crate::persistence::MessageRecord {
+            hash: &message_hash,
+            room: &room,
+            sender: &remote_sender,
+            timestamp_ms: 1_700_000_003_000,
+            kind: "text",
+            body: "remote unread fixture",
+            signed_bytes: None,
+            local_user: &local_user,
+        })
+        .unwrap();
+    drop(runtime_guard);
+
+    let rooms = harness.invoke("list_rooms", serde_json::json!({})).unwrap();
+    let alpha = rooms.as_array().unwrap().iter().find(|room| room["id"] == ROOM_ID).unwrap();
+    assert_eq!(alpha["unreadCount"], 1);
+
+    let previous = harness.invoke("mark_read", serde_json::json!({"request":{"conversationId":room}})).unwrap();
+    assert_eq!(previous, serde_json::json!(1));
+
+    let rooms = harness.invoke("list_rooms", serde_json::json!({})).unwrap();
+    let alpha = rooms.as_array().unwrap().iter().find(|room| room["id"] == ROOM_ID).unwrap();
+    assert_eq!(alpha["unreadCount"], 0);
+}
+
+#[tokio::test]
+async fn mark_read_returns_exact_zero_and_room_reads_remain_clear() {
+    let harness = common::Harness::new().await;
+    // The seeded Fixture Alpha history lives in the backfill `chat_messages`
+    // table, which creates no `conversation_meta` row, so `mark_read` would
+    // report `None` (JSON null) rather than a concrete count. Seed that row
+    // through the production persistence adapter with a LOCAL sender: the
+    // remote-sender branch is what increments unread, so this lands the room in
+    // the real "row present, unread == 0" state without touching production
+    // unread logic.
+    {
+        let fixture = harness.fixture();
+        let runtime_guard = fixture.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime is available");
+        let persistence =
+            crate::persistence::MessagePersistence::from_store(runtime.message_store());
+        let local_user = [0x88; 32];
+        persistence
+            .insert_message(crate::persistence::MessageRecord {
+                hash: &[0x66; 32],
+                room: &[0xA1; 32],
+                sender: &local_user,
+                timestamp_ms: 1_700_000_001_500,
+                kind: "text",
+                body: "local zero-unread fixture",
+                signed_bytes: None,
+                local_user: &local_user,
+            })
+            .unwrap();
+    }
+    let rooms = harness.invoke("list_rooms", serde_json::json!({})).unwrap();
+    let alpha = rooms.as_array().unwrap().iter().find(|room| room["id"] == ROOM_ID).unwrap();
+    assert_eq!(alpha["unreadCount"], 0, "zero unread before mark_read");
     let previous = harness.invoke("mark_read", serde_json::json!({"request":{"conversationId":vec![0xA1;32]}})).unwrap();
-    assert!(previous.is_null() || previous.as_u64().is_some());
+    assert_eq!(previous, serde_json::json!(0));
     let rooms = harness.invoke("list_rooms", serde_json::json!({})).unwrap();
     let alpha = rooms.as_array().unwrap().iter().find(|room| room["id"] == ROOM_ID).unwrap();
     assert_eq!(alpha["unreadCount"], 0);

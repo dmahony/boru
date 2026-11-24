@@ -26,6 +26,12 @@ impl Harness {
         Self { _fixture: fixture, window }
     }
 
+    /// Borrow the fixture behind the mock app so a test can seed state through
+    /// the production persistence adapter instead of the IPC surface.
+    pub(crate) fn fixture(&self) -> &test_fixture::TestApp {
+        &self._fixture
+    }
+
     /// Invoke a registered command through Tauri's actual IPC dispatch.
     pub(crate) fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
         self.invoke_raw(command, tauri::ipc::InvokeBody::Json(args))
