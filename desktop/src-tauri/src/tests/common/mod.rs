@@ -26,6 +26,15 @@ impl Harness {
         Self { _fixture: fixture, window }
     }
 
+    /// Borrow the runtime's shared SQLite message store for durable-side assertions.
+    pub(crate) fn message_store(&self) -> boru_core::store::MessageStore {
+        let guard = self._fixture.state.runtime.lock().expect("runtime lock");
+        guard
+            .as_ref()
+            .expect("runtime is active")
+            .message_store()
+    }
+
     /// Invoke a registered command through Tauri's actual IPC dispatch.
     pub(crate) fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
         self.invoke_raw(command, tauri::ipc::InvokeBody::Json(args))
