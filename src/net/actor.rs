@@ -393,9 +393,10 @@ impl Actor {
     }
 
     fn handle_connection(&mut self, peer_id: EndpointId, origin: ConnOrigin, conn: Connection) {
+        let conn_id = conn.stable_id();
+        info!(peer = %peer_id.fmt_short(), ?origin, conn_id, "ACTOR_HANDLE_CONNECTION");
         self.clear_dial_state(peer_id);
         let (send_tx, send_rx) = mpsc::channel(SEND_QUEUE_CAP);
-        let conn_id = conn.stable_id();
 
         let queue = match self.peers.entry(peer_id) {
             Entry::Occupied(mut entry) => entry.get_mut().accept_conn(send_tx, conn_id, origin),
@@ -847,6 +848,7 @@ impl Actor {
                     } = state;
                     match &event {
                         ProtoEvent::NeighborUp(neighbor) => {
+                            info!(topic = %topic_id.fmt_short(), peer = %neighbor.fmt_short(), "ACTOR_NEIGHBOR_UP");
                             neighbors.insert(*neighbor);
                         }
                         ProtoEvent::NeighborDown(neighbor) => {
