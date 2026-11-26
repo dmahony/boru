@@ -32,6 +32,15 @@ All command args/results use camelCase JSON. Secret key bytes/encoding, key file
 
 These names/payloads are a proposed contract for downstream React work, not existing registered commands. Existing Tauri errors elsewhere are Rust `Result<_, bridge::AppError>`; the table’s stable error codes need to be formalized before frontend integration. Startup enum: `loading | existing | none | error` in UI; backend result states `existing | none`. Routing: `existing -> workspace` (same endpoint ID); `none -> onboarding`; error -> explicit retry/error screen. Never generate or select an identity automatically. Creation occurs only after explicit confirmation. A ticket join requires the active identity and must not create one.
 
-## Readiness constraint
+## Implemented identity IPC commands
 
-Profile listing/selection/creation requires a defined profile-root/selection model; the current Tauri runtime has one fixed app-data directory and auto-generates a key there. Implementing the proposed commands as wrappers alone cannot preserve semantics while satisfying the no-auto-create rule. The startup lifecycle must first be explicitly redesigned to inspect existing identity state before runtime construction and to construct the runtime only after selection/creation; that is a state-machine change, not a thin wrapper. No Rust workflow change was made here.
+The following are registered Tauri commands. React invokes them with camelCase argument objects; errors are sanitized `{code, message}` values with stable messages only.
+
+| Command | Payload | Success | Error codes |
+|---|---|---|---|
+| `join_ticket` | `{ticket: string}` | `{kind: string, managedInvitation: boolean}` | `invalid_ticket`, `ticket_unreachable`, `already_joined`, `internal` |
+| `set_alias` | `{alias: string}` | normalized alias string | `alias_invalid_chars`, `alias_too_long`, `alias_too_short`, `alias_reserved`, `alias_taken`, `internal` |
+
+`set_alias` performs normalization and validation in Rust and persists the normalized value through the existing identity alias store. Ticket decoding uses the shared room-ticket decoder and joins through `DesktopRuntime::join_room`; detailed failures are logged in Rust and are not included in user-visible error messages. The runtime currently treats duplicate room joins as idempotent success, so `already_joined` is reserved in the IPC vocabulary but is not emitted by that path yet.
+
+The Iced frontend is deliberately unchanged by these Tauri IPC additions.

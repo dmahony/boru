@@ -7,6 +7,7 @@ pub mod commands;
 mod diagnostics_test;
 mod page_cancel;
 pub mod persistence;
+pub mod alias;
 pub mod identity;
 mod profiles_index;
 
@@ -63,6 +64,8 @@ use boru_core::{
 };
 
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct JoinTicketResponse {
     kind: String,
     managed_invitation: bool,
