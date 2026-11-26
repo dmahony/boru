@@ -9,6 +9,8 @@ import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
 import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
@@ -156,12 +158,18 @@ export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
+  const [uiPrefs, setUiPrefs] = useState<UiPreferences>(defaultUiPreferences);
+  const selectedRef = useRef<RoomDto | null>(null);
+  useEffect(() => { let live = true; selectedRef.current = null; setSelected(null); setDraft(""); void loadUiPreferences().then(p => { if (!live) return; setUiPrefs(p); const room = p.activeConversationId ? rooms.find(item => item.id === p.activeConversationId) : undefined; if (!selectedRef.current) { const restored = p.reopenLastConversation ? room ?? null : null; selectedRef.current = restored; setSelected(restored); setDraft(p.reopenLastConversation && p.activeConversationId ? p.drafts[p.activeConversationId] ?? "" : ""); } }); return () => { live = false; }; }, [snapshot.identity?.id]);
+  useEffect(() => { if (!selected) return; const id = selected.id; const next = { ...uiPrefs, drafts: { ...uiPrefs.drafts, [id]: draft }, activeConversationId: id }; setUiPrefs(next); void saveUiPreferences(next); }, [draft, selected?.id]);
   const [sending, setSending] = useState(false);
   async function loadRoom(room: RoomDto) {
     const opened = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
     setMessages(opened.messages.slice().reverse());
   }
   async function openRoom(room: RoomDto) {
+    selectedRef.current = room;
+    setDraft(uiPrefs.drafts[room.id] ?? "");
     setSelected(room); setLoading(true); setError("");
     try {
       await loadRoom(room);
@@ -207,6 +215,27 @@ function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
   const endpointId = state?.snapshot?.identity?.id ?? null;
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void)[] = [];
+    void (async () => {
+      const prefs = await loadUiPreferences();
+      const win = getCurrentWindow();
+      if (prefs.rememberWindowGeometry && prefs.window) {
+        await win.setSize(new PhysicalSize(prefs.window.width, prefs.window.height));
+        await win.setPosition(new PhysicalPosition(prefs.window.x, prefs.window.y));
+      }
+      const saveGeometry = async () => {
+        if (disposed) return;
+        const current = await loadUiPreferences();
+        if (!current.rememberWindowGeometry) return;
+        const [pos, size] = await Promise.all([win.outerPosition(), win.outerSize()]);
+        await saveUiPreferences({ ...current, window: { x: pos.x, y: pos.y, width: size.width, height: size.height } });
+      };
+      unlisten = await Promise.all([win.onMoved(saveGeometry), win.onResized(saveGeometry)]);
+    })().catch(() => {});
+    return () => { disposed = true; unlisten.forEach(fn => fn()); };
+  }, [endpointId]);
   useEffect(() => appSubscriptions.subscribe(setState), []);
   useEffect(() => {
     const resume = () => appSubscriptions.resync();
