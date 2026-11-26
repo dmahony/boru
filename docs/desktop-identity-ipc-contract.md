@@ -1,6 +1,6 @@
 # Desktop identity IPC contract
 
-The desktop React onboarding screens call the Tauri commands documented here. Requests use the command argument names shown; successful calls resolve with the response values below, while failures reject with a serialized error object containing a stable `code` and a user-safe `message`.
+The desktop React onboarding screens use Tauri IPC for profile setup. This contract documents `join_ticket` and `set_alias` for the React desktop surface. At this revision, the onboarding component invokes `get_startup_state`, `list_profiles`, `select_identity`, and `create_identity`; the React source does not yet invoke `join_ticket` or `set_alias`. Requests use the command argument names shown; successful calls resolve with the response values below, while failures reject with a serialized error object containing a stable `code` and a user-safe `message`.
 
 ## `join_ticket(ticket)`
 
@@ -16,7 +16,7 @@ The desktop React onboarding screens call the Tauri commands documented here. Re
 { "kind": "<ticket kind>", "managedInvitation": false }
 ```
 
-`kind` is the decoded room-ticket kind (for example, `Public` or `Invitation`); `managedInvitation` is `true` for ticket kinds other than an invitation. The command resolves only after joining the room.
+`kind` is the decoded room-ticket kind: `ManagedV2`, `ManagedV1`, or `Invitation`; `managedInvitation` is `true` for `ManagedV2` and `ManagedV1`. The command resolves only after joining the room. Repeating a join for a room already joined by this runtime is currently idempotent and succeeds; the `already_joined` error code is part of the IPC error vocabulary but is not emitted by this path today.
 
 **Error codes**
 
