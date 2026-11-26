@@ -8,6 +8,7 @@ import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
+import { TunnelManager } from "./tunnel-manager";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
@@ -184,7 +185,7 @@ function BenchmarkPanel() {
 }
 function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
-  const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
+  const [section, setSection] = useState<"chats" | "media" | "tunnels" | "settings">("chats");
   const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
   useEffect(() => {
@@ -200,11 +201,12 @@ function WorkspaceApp() {
         <span className="nav-label">WORKSPACE</span>
         <button className={section === "chats" ? "nav-item active" : "nav-item"} aria-current={section === "chats" ? "page" : undefined} onClick={() => setSection("chats")}><span aria-hidden="true">◉</span> Chats</button>
         <button className={section === "media" ? "nav-item active" : "nav-item"} aria-current={section === "media" ? "page" : undefined} onClick={() => setSection("media")}><span aria-hidden="true">▧</span> Shared media</button>
+        <button className={section === "tunnels" ? "nav-item active" : "nav-item"} aria-current={section === "tunnels" ? "page" : undefined} onClick={() => setSection("tunnels")}><span aria-hidden="true">⇄</span> Tunnels</button>
         <button className={section === "settings" ? "nav-item active" : "nav-item"} aria-current={section === "settings" ? "page" : undefined} onClick={() => setSection("settings")}><span aria-hidden="true">⚙</span> Settings</button>
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
-      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
-        {section === "chats" ? state ? <RoomView snapshot={state.snapshot} /> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
+      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : section === "tunnels" ? "Tunnels" : "Settings"}>
+        {section === "chats" ? state ? <RoomView snapshot={state.snapshot} /> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : section === "tunnels" ? <TunnelManager /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />
       </section>
