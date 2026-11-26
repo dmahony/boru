@@ -15,6 +15,10 @@ pub struct CommandError {
 }
 
 impl CommandError {
+    pub const fn ticket(code: &'static str, message: &'static str) -> Self {
+        Self { code, message }
+    }
+
     pub const fn internal() -> Self {
         Self {
             code: INTERNAL,
