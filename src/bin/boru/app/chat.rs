@@ -6631,13 +6631,19 @@ impl IcedChat {
                 // senders, matching the existing NewDiscoveredPeers path.
                 if let NetEvent::NeighborUp { peer } = &event {
                     let peer = *peer;
-                    for sender in lobby_neighbor_senders {
-                        tokio::spawn(async move {
-                            if let Err(error) = sender.join_peers(vec![peer]).await {
-                                warn!(%peer, %error,
-                                    "lobby NeighborUp background join_peers failed");
-                            }
-                        });
+                    if !lobby_neighbor_senders.is_empty() {
+                        // The returned update task does not complete until every join has resolved.
+                        return iced::Task::perform(
+                            async move {
+                                for sender in lobby_neighbor_senders {
+                                    if let Err(error) = sender.join_peers(vec![peer]).await {
+                                        warn!(%peer, %error,
+                                            "lobby NeighborUp background join_peers failed");
+                                    }
+                                }
+                            },
+                            |_| AppMessage::Noop,
+                        );
                     }
                 }
                 if is_inactive {
