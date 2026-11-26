@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { onboardingFlow } from "./onboardingFlow";
+import { exitOnboarding, onboardingFlow } from "./onboardingFlow";
 import { onboardingStore } from "./onboardingStore";
 import { t } from "./i18n";
 
@@ -22,10 +22,7 @@ export function PrivacyInformation({ onContinue, onExit = () => window.close() }
         <li>{t("onboarding.privacy.relay")}</li>
       </ul>
       <button onClick={() => { onboardingStore.acknowledgePrivacy(true); complete(); }}>{t("onboarding.privacy.continue")}</button>
-      <button onClick={() => void onboardingFlow.cancel(
-        () => window.confirm("Discard your onboarding progress and exit Boru?"),
-        onExit,
-      )}>Cancel</button>
+      <button onClick={() => void exitOnboarding(onExit)}>Cancel</button>
     </section>
   </main>;
 }
