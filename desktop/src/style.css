@@ -176,3 +176,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .settings-controls select { padding:.4rem; background:var(--canvas); color:var(--text); border:1px solid #526158; border-radius:.4rem; }
 .settings-controls input[type="range"] { width:6rem; accent-color:var(--accent); }
 .settings-controls input[type="color"] { width:2.5rem; height:2rem; border:0; background:transparent; }
+.alias-setup { margin-top:2rem; max-width:34rem; padding:1.25rem; border:1px solid #526158; border-radius:.75rem; }
+.alias-setup form { display:grid; gap:.65rem; }
+.alias-setup input { padding:.65rem; color:var(--text); background:var(--canvas); border:1px solid #526158; border-radius:.4rem; }
+.alias-setup button { justify-self:start; }
+.alias-setup [role="alert"] { color:#ffaaa6; }
