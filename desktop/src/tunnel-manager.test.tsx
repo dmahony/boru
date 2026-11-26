@@ -57,4 +57,30 @@ describe("TunnelManager", () => {
     expect(await screen.findByText(/No shared tunnels yet/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Share a tunnel" }).length).toBeGreaterThan(0);
   });
+
+  it("shows a safe untrusted-peer rejection when revocation is rejected", async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "tunnel_list") return tunnels;
+      if (command === "revoke_tunnel") throw "untrusted_peer";
+      return [];
+    });
+    render(<TunnelManager />);
+    const user = userEvent.setup();
+    const revoke = await screen.findByRole("button", { name: "Revoke tunnel to 127.0.0.1:8080" });
+    revoke.focus();
+    await user.keyboard("{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toContain("This contact is no longer trusted. Choose a trusted contact and try again.");
+  });
+
+  it("opens sharing from the keyboard and exposes labeled controls", async () => {
+    invoke.mockImplementation(async (command: string) => command === "tunnel_list" ? [] : []);
+    render(<TunnelManager />);
+    const user = userEvent.setup();
+    const share = await screen.findByRole("button", { name: "Share a tunnel" });
+    share.focus();
+    await user.keyboard(" ");
+    expect(await screen.findByRole("dialog", { name: "Create and share a tunnel" })).toBeTruthy();
+    expect(screen.getByText(/No local TCP services were found/)).toBeTruthy();
+    expect(screen.getByLabelText("Find trusted contact")).toBeTruthy();
+  });
 });

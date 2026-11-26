@@ -103,8 +103,8 @@ export function CreateShareTunnelDialog({ open, onOpenChange }: Pick<SharedDialo
       <DialogTitle>Create and share a tunnel</DialogTitle>
       <DialogDescription id="tunnel-dialog-description">Choose a local TCP service and a trusted contact to share it with.</DialogDescription>
       <form className="boru-dialog-body boru-tunnel-form" onSubmit={submit}>
-        <label htmlFor="tunnel-service">Local service</label>
         {scanState === "loading" ? <p role="status">Scanning for local TCP services…</p> : scanState === "error" ? <p role="alert">Could not scan local services. Close and reopen this dialog to try again.</p> : services.length === 0 ? <p role="status">No local TCP services were found. Start a service and reopen this dialog.</p> : <>
+          <label htmlFor="tunnel-service">Local service</label>
           <select id="tunnel-service" value={servicePort} onChange={event => setServicePort(event.target.value)} aria-invalid={invalidService} aria-describedby="tunnel-service-error" required>
             <option value="">Select a service</option>{services.map(service => <option key={service.port} value={service.port}>{service.label} — port {service.port}{service.isHttp ? " (HTTP)" : ""}</option>)}
           </select>
