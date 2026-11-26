@@ -358,6 +358,91 @@ async fn repro_background_subscribed_peer_delivery() -> Result<()> {
     Ok(())
 }
 
+/// A late-discovered peer is joined after both background subscriptions exist.
+/// This models `NewDiscoveredPeers` retroactively joining the retained sender.
+#[tokio::test]
+async fn late_discovery_join_after_background_subscribe_reaches_peer() -> Result<()> {
+    let _ = tracing_subscriber::fmt::try_init();
+    let mut rng = rand::rngs::ChaCha12Rng::seed_from_u64(1702);
+    let (relay_map, relay_url, _relay_guard) = iroh::test_utils::run_relay_server().await?;
+    let (router_a, ep_a, sk_a, gossip_a, pk_a) = spawn_peer(&mut rng, relay_map.clone()).await?;
+    let (router_b, ep_b, sk_b, gossip_b, pk_b) = spawn_peer(&mut rng, relay_map).await?;
+
+    // The shared lookup lets a's retroactive join resolve b after subscription.
+    let lookup = MemoryLookup::new();
+    ep_a.address_lookup()?.add(lookup.clone());
+    ep_b.address_lookup()?.add(lookup.clone());
+    lookup.set_endpoint_info(ep_a.addr().with_relay_url(relay_url.clone()));
+    lookup.set_endpoint_info(ep_b.addr().with_relay_url(relay_url));
+
+    let topic = TopicId::from_bytes(rng.random());
+    let (sender_a, receiver_a) = gossip_a.subscribe(topic, vec![]).await?.split();
+    let (sender_b, receiver_b) = gossip_b.subscribe(topic, vec![]).await?.split();
+    // Keep B background-subscribed: it has no active-room/UI role in this test.
+    let (net_tx_a, net_rx_a) = tokio::sync::mpsc::channel(64);
+    let net_rx_a = Arc::new(Mutex::new(net_rx_a));
+    let (net_tx_b, net_rx_b) = tokio::sync::mpsc::channel(64);
+    let net_rx_b = Arc::new(Mutex::new(net_rx_b));
+    task::spawn(forward_gossip_events(receiver_a, net_tx_a));
+    task::spawn(forward_gossip_events(receiver_b, net_tx_b));
+
+    let mut sim_a = TestPeer {
+        local_public: pk_a, entries: vec![], names: HashMap::new(),
+        neighbors: std::collections::HashSet::new(), received_messages: vec![],
+    };
+    let mut sim_b = TestPeer {
+        local_public: pk_b, entries: vec![], names: HashMap::new(),
+        neighbors: std::collections::HashSet::new(), received_messages: vec![],
+    };
+
+    // Both subscriptions were created with empty bootstrap lists; this is the
+    // retroactive membership mutation that must precede useful broadcasts.
+    sender_a.join_peers(vec![pk_b]).await?;
+    let mut connected = false;
+    for _ in 0..60 {
+        sleep(Duration::from_millis(200)).await;
+        drain_net(&net_rx_a, &mut sim_a);
+        drain_net(&net_rx_b, &mut sim_b);
+        if sim_a.neighbors.contains(&pk_b) && sim_b.neighbors.contains(&pk_a) {
+            connected = true;
+            break;
+        }
+    }
+    assert!(connected, "retroactive join must establish current membership");
+    println!("LATE_JOIN topic={topic} A_neighbors={:?} B_neighbors={:?}", sim_a.neighbors, sim_b.neighbors);
+    assert!(sim_a.neighbors.contains(&pk_b), "T3: current membership reflects the retroactive join");
+    println!("LATE_SEND topic={topic} A_neighbors={:?}", sim_a.neighbors);
+
+    let payload_a = "late-discovery-A-to-B";
+    sender_a.broadcast(SignedMessage::sign_and_encode(
+        &sk_a, &Message::Message { text: payload_a.into() },
+    ).unwrap()).await?;
+    for _ in 0..20 {
+        sleep(Duration::from_millis(100)).await;
+        drain_net(&net_rx_b, &mut sim_b);
+        if sim_b.received_messages.iter().any(|m| m.contains(payload_a)) { break; }
+    }
+    assert!(sim_b.received_messages.iter().any(|m| m.contains(payload_a)), "T1: B must receive A's payload");
+
+    let payload_b = "late-discovery-B-to-A-reply";
+    sender_b.broadcast(SignedMessage::sign_and_encode(
+        &sk_b, &Message::Message { text: payload_b.into() },
+    ).unwrap()).await?;
+    for _ in 0..20 {
+        sleep(Duration::from_millis(100)).await;
+        drain_net(&net_rx_a, &mut sim_a);
+        if sim_a.received_messages.iter().any(|m| m.contains(payload_b)) { break; }
+    }
+    assert!(sim_a.received_messages.iter().any(|m| m.contains(payload_b)), "T2: A must receive B's reply");
+    println!("LATE_REPLY delivered_to_A=true");
+
+    drop(sender_a);
+    drop(sender_b);
+    drop(router_a);
+    drop(router_b);
+    Ok(())
+}
+
 /// Test 2: Two peers with the SAME key (sharing data dir — the default).
 /// The gossip protocol SHOULD handle this gracefully (self-connection prevention).
 #[tokio::test]
