@@ -219,11 +219,11 @@ function IdentityGate() {
   const [startup, setStartup] = useState<Startup>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const displayName = useOnboardingStore(state => state.alias);
+  const privacyAcknowledged = useOnboardingStore(state => state.privacyAcknowledged);
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [privacyOpen, setPrivacyOpen] = useState(false);
   async function probe() {
     setError("");
     try {
@@ -263,8 +263,8 @@ function IdentityGate() {
       <button disabled={busy} onClick={() => setConfirmCreate(true)}>Create profile</button>
       {startup.state === "no_identity" && profiles.length > 0 && <button className="secondary" onClick={() => setStartup({ state: "existing" })}>Back to existing profiles</button>}
     </>}
-    <button className="privacy-link" onClick={() => setPrivacyOpen(value => !value)}>{privacyOpen ? "Hide privacy information" : "Privacy information"}</button>
-    {privacyOpen && <aside className="privacy-info"><h2>Privacy at a glance</h2><p>Boru is peer-to-peer. Messages are exchanged between participants; profile names and endpoint IDs are public identifiers. Your secret identity key remains stored locally. Profile setup does not require an account or network connection.</p></aside>}
+    <button className="privacy-link" onClick={() => onboardingStore.acknowledgePrivacy(!privacyAcknowledged)}>{privacyAcknowledged ? "Hide privacy information" : "Privacy information"}</button>
+    {privacyAcknowledged && <aside className="privacy-info"><h2>Privacy at a glance</h2><p>Boru is peer-to-peer. Messages are exchanged between participants; profile names and endpoint IDs are public identifiers. Your secret identity key remains stored locally. Profile setup does not require an account or network connection.</p></aside>}
     {error && <p className="error" role="alert">{error}</p>}
   </section>
   {confirmCreate && <div className="identity-confirm-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="confirm-title" className="identity-confirm"><h2 id="confirm-title">Create a new identity?</h2><p>This makes a new local identity and cannot be undone. Your profile name is {displayName.trim() ? `“${displayName.trim()}”` : "not set"}.</p><button disabled={busy} onClick={() => void create()}>Confirm and create</button><button className="secondary" disabled={busy} onClick={() => setConfirmCreate(false)}>Cancel</button></section></div>}
