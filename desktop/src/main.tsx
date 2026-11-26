@@ -8,6 +8,8 @@ import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
+import { PrivacyInformation } from "./privacy-onboarding";
+import { privacyCopy } from "./privacy-copy";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
@@ -212,7 +214,7 @@ function WorkspaceApp() {
   </main>;
 }
 
-function IdentityGate() {
+export function IdentityGate() {
   type Startup = { state: "no_identity" | "existing" | "selected"; endpointId?: string; displayName?: string };
   type Profile = { endpointId: string; displayName: string; hasExistingIdentity: boolean };
   const [startup, setStartup] = useState<Startup>();
@@ -254,15 +256,15 @@ function IdentityGate() {
   if (!startup) return <main className="identity-screen"><h1>Boru</h1>{error ? <><p role="alert">{error}</p><button onClick={() => void probe()}>Try again</button></> : <p role="status">Checking profiles…</p>}</main>;
   return <main className="identity-screen"><section className="identity-card" aria-labelledby="identity-title">
     <div className="mark" aria-hidden="true">B</div><h1 id="identity-title">{startup.state === "existing" ? "Choose a profile" : "Welcome to Boru"}</h1>
-    <p>Private, peer-to-peer messaging. Your identity stays on this device.</p>
+    <p>{privacyCopy.network()}</p>
     {startup.state === "existing" ? <><h2>Existing profiles</h2>{profiles.length ? <ul className="profile-list">{profiles.map(profile => <li key={profile.endpointId}><div><strong>{profile.displayName || "Boru profile"}</strong><code>{profile.endpointId}</code></div><button disabled={busy} onClick={() => void select(profile.endpointId)}>Open profile</button></li>)}</ul> : <p>No existing profiles found.</p>}</> : <>
       <label htmlFor="profile-name">Display name <span>(optional)</span></label><input id="profile-name" maxLength={80} value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="How others will see you" />
-      <p className="privacy-copy">A new profile creates a local cryptographic identity. Your secret key is stored locally and is never shown in the app.</p>
+      <p className="privacy-copy">{privacyCopy.identity()}</p>
       <button disabled={busy} onClick={() => setConfirmCreate(true)}>Create profile</button>
       {startup.state === "no_identity" && profiles.length > 0 && <button className="secondary" onClick={() => setStartup({ state: "existing" })}>Back to existing profiles</button>}
     </>}
-    <button className="privacy-link" onClick={() => setPrivacyOpen(value => !value)}>{privacyOpen ? "Hide privacy information" : "Privacy information"}</button>
-    {privacyOpen && <aside className="privacy-info"><h2>Privacy at a glance</h2><p>Boru is peer-to-peer. Messages are exchanged between participants; profile names and endpoint IDs are public identifiers. Your secret identity key remains stored locally. Profile setup does not require an account or network connection.</p></aside>}
+    <button className="privacy-link" onClick={() => setPrivacyOpen(value => !value)}>{privacyOpen ? privacyCopy.hide() : privacyCopy.link()}</button>
+    {privacyOpen && <PrivacyInformation />}
     {error && <p className="error" role="alert">{error}</p>}
   </section>
   {confirmCreate && <div className="identity-confirm-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="confirm-title" className="identity-confirm"><h2 id="confirm-title">Create a new identity?</h2><p>This makes a new local identity and cannot be undone. Your profile name is {displayName.trim() ? `“${displayName.trim()}”` : "not set"}.</p><button disabled={busy} onClick={() => void create()}>Confirm and create</button><button className="secondary" disabled={busy} onClick={() => setConfirmCreate(false)}>Cancel</button></section></div>}
@@ -270,6 +272,7 @@ function IdentityGate() {
 }
 export function App() { return <BoruErrorBoundary><IdentityGate /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary>; }
 
-createRoot(document.getElementById("root")!).render(
+const rootElement = document.getElementById("root");
+if (rootElement) createRoot(rootElement).render(
   <React.StrictMode><App /></React.StrictMode>,
 );

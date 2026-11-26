@@ -841,7 +841,6 @@
   "status.not_connected": "Not connected",
   "status.offline": "Offline",
   "status.offline_reason": "Offline — {reason}",
-
   "status.node_online": "{count} node online",
   "status.nodes_online": "{count} nodes online",
   "status.country": "{count} country",
@@ -849,7 +848,6 @@
   "status.network": "{count} network",
   "status.networks": "{count} networks",
   "status.quic_encrypted": "QUIC encrypted",
-
   "status.starting_up": "Starting up…",
   "status.unknown": "Unknown",
   "status.waiting_for_peers": "Waiting for peers to join the mesh",
@@ -908,5 +906,14 @@
   "tunnels.title": "Tunnels",
   "tunnels.tunnel": "Tunnel",
   "tunnels.vnc_experimental": "Experimental: run VNC on 127.0.0.1 only; Boru never carries VNC credentials.",
-  "discover.rooms_appear_hint": "Rooms appear here when they are discovered on the Boru network."
+  "discover.rooms_appear_hint": "Rooms appear here when they are discovered on the Boru network.",
+  "onboarding.privacy.title": "Privacy information",
+  "onboarding.privacy.intro": "PROVISIONAL — Review how Boru handles identity and network information.",
+  "onboarding.privacy.network": "Boru uses peer-to-peer connections; messages are exchanged between participants.",
+  "onboarding.privacy.storage": "Profile data and application data are stored locally.",
+  "onboarding.privacy.relay": "A relay may forward encrypted transport traffic between peers.",
+  "onboarding.privacy.continue": "Continue",
+  "onboarding.privacy.identity": "A new profile creates a local cryptographic identity. Its secret key is stored locally and is not displayed in the app.",
+  "onboarding.privacy.privacy_link": "Privacy information",
+  "onboarding.privacy.hide": "Hide privacy information"
 }

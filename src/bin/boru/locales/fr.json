@@ -707,7 +707,6 @@
   "status.not_connected": "Non connecté",
   "status.offline": "Hors ligne",
   "status.offline_reason": "Hors ligne — {reason}",
-
   "status.node_online": "{count} nœud en ligne",
   "status.nodes_online": "{count} nœuds en ligne",
   "status.country": "{count} pays",
@@ -715,7 +714,6 @@
   "status.network": "{count} réseau",
   "status.networks": "{count} réseaux",
   "status.quic_encrypted": "Chiffré QUIC",
-
   "status.starting_up": "Démarrage…",
   "status.unknown": "Inconnu",
   "status.waiting_for_peers": "En attente de pairs pour rejoindre le maillage",
@@ -781,5 +779,14 @@
   "tunnels.title": "Tunnels",
   "tunnels.tunnel": "Tunnel",
   "tunnels.vnc_experimental": "Expérimental : exécutez VNC sur 127.0.0.1 uniquement ; Boru ne transporte jamais d'identifiants VNC.",
-  "discover.rooms_appear_hint": "Les salons apparaissent ici lorsqu'ils sont découverts sur le réseau Boru."
+  "discover.rooms_appear_hint": "Les salons apparaissent ici lorsqu'ils sont découverts sur le réseau Boru.",
+  "onboarding.privacy.title": "Informations sur la confidentialité",
+  "onboarding.privacy.intro": "PROVISOIRE — Découvrez comment Boru traite les informations d’identité et de réseau.",
+  "onboarding.privacy.network": "Boru utilise des connexions pair-à-pair ; les messages sont échangés entre participants.",
+  "onboarding.privacy.storage": "Les données du profil et de l’application sont stockées localement.",
+  "onboarding.privacy.relay": "Un relais peut acheminer le trafic de transport chiffré entre pairs.",
+  "onboarding.privacy.continue": "Continuer",
+  "onboarding.privacy.identity": "Un nouveau profil crée une identité cryptographique locale. Sa clé secrète est stockée localement et n’est pas affichée dans l’application.",
+  "onboarding.privacy.privacy_link": "Informations sur la confidentialité",
+  "onboarding.privacy.hide": "Masquer les informations sur la confidentialité"
 }
