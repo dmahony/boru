@@ -43,4 +43,47 @@ describe("shared onboarding lifecycle", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["ticket", () => onboardingStore.setTicket("room-ticket")],
+    ["alias", () => onboardingStore.setAlias("draft alias")],
+    ["privacy acknowledgement", () => onboardingStore.acknowledgePrivacy(true)],
+    ["progress beyond the first step", () => {
+      onboardingStore.setValidation("join-ticket", "valid");
+      onboardingStore.navigate("alias");
+    }],
+  ])("keeps %s state until shared discard is confirmed", async (_label, enterData) => {
+    enterData();
+    const stateBeforeCancel = onboardingStore.getSnapshot();
+    const confirm = vi.fn().mockResolvedValue(false);
+    const exit = vi.fn();
+
+    expect(await cancelOnboarding(confirm, exit)).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(exit).not.toHaveBeenCalled();
+    expect(onboardingStore.getSnapshot()).toBe(stateBeforeCancel);
+
+    confirm.mockResolvedValue(true);
+    const reset = vi.spyOn(onboardingStore, "reset");
+    expect(await cancelOnboarding(confirm, exit)).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(exit).toHaveBeenCalledOnce();
+    expect(reset).toHaveBeenCalledOnce();
+    expect(onboardingStore.getSnapshot()).toMatchObject({
+      finished: false,
+      ticket: "",
+      alias: "",
+      privacyAcknowledged: false,
+      step: "join-ticket",
+    });
+  });
+
+  it("does not prompt when the join-ticket step has no entered data", async () => {
+    const confirm = vi.fn();
+    const exit = vi.fn();
+
+    expect(await cancelOnboarding(confirm, exit)).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledOnce();
+  });
 });
