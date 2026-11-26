@@ -39,12 +39,27 @@ pub fn set_alias(
 
 #[cfg(test)]
 mod tests {
-    use super::validated_alias;
+    use super::{validated_alias, AliasResponse};
+
+    #[test]
+    fn alias_response_serializes_in_camel_case() {
+        let response = AliasResponse { alias: "Boru".into() };
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            serde_json::json!({"alias": "Boru"})
+        );
+    }
 
     #[test]
     fn alias_limit_counts_unicode_scalar_values() {
-        assert_eq!(validated_alias(&"é".repeat(64)).unwrap(), "é".repeat(64));
-        assert_eq!(validated_alias(&"🙂".repeat(65)).unwrap_err().code, "alias_too_long");
+        let accepted = "é".repeat(64);
+        assert_eq!(accepted.len(), 128, "sample must be multibyte");
+        assert_eq!(validated_alias(&accepted).unwrap(), accepted);
+
+        let rejected = "🙂".repeat(65);
+        assert!(rejected.len() > 65, "sample must be multibyte");
+        let error = validated_alias(&rejected).unwrap_err();
+        assert_eq!(error.code, "alias_too_long");
     }
 
     #[test]
