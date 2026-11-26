@@ -8,6 +8,11 @@ import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
+import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
+import { HomeDashboard } from "./HomeDashboard";
+import { PrivacyInformation } from "./privacy-onboarding";
+import { TunnelManager } from "./tunnel-manager";
+import { t } from "./i18n";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
@@ -44,11 +49,24 @@ export function AppearanceSettings() {
       <label><input type="checkbox" checked={preferences.show_presence_indicator} onChange={event => void update({ ...preferences, show_presence_indicator: event.target.checked })} /> Show presence indicator</label>
       <label><input type="checkbox" checked={preferences.typing_indicators_enabled} onChange={event => void update({ ...preferences, typing_indicators_enabled: event.target.checked })} /> Send typing indicators</label>
       <label><input type="checkbox" checked={preferences.share_direct_addresses} onChange={event => void update({ ...preferences, share_direct_addresses: event.target.checked })} /> Share direct addresses in invitations</label>
+      <PreferenceTogglesMount />
       <h3>Network</h3>
       <label><input type="checkbox" checked={preferences.keep_running} onChange={event => void update({ ...preferences, keep_running: event.target.checked })} /> Keep network host running after closing the window <small>(restart required)</small></label>
       <p role="note">Restart-required options: {preferences.restart_required.join(", ")}. Command-line and environment overrides take precedence over saved preferences.</p>
     </div>}{error && <p className="error" role="alert">Settings save failed: {error}</p>}<p>Appearance changes apply immediately. Network and identity settings are managed by the existing Boru configuration; changes requiring restart are shown in their respective controls.</p>
   </section>;
+}
+
+export function PreferenceTogglesMount() {
+  const [preferences, setPreferences] = useState<UiPreferences>(defaultUiPreferences);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { let live = true; void loadUiPreferences().then(value => { if (live) { setPreferences(value); setReady(true); } }); return () => { live = false; }; }, []);
+  async function update(changes: Partial<UiPreferences>) { const next = { ...preferences, ...changes }; setPreferences(next); try { await saveUiPreferences(next); setError(""); } catch (cause) { setError(String(cause)); } }
+  return <section aria-label="Conversation and window preferences"><h3>Startup & window</h3>{!ready ? <p>Loading saved preferences…</p> : <>
+    <label><input type="checkbox" checked={preferences.rememberWindowGeometry} onChange={event => void update({ rememberWindowGeometry: event.target.checked })} /> Remember window size and position</label>
+    <label><input type="checkbox" checked={preferences.reopenLastConversation} onChange={event => void update({ reopenLastConversation: event.target.checked })} /> Reopen last conversation on launch</label>
+  </>}{error && <p className="error" role="alert">Preferences save failed: {error}</p>}</section>;
 }
 
 type MediaItem = { handle: string; contentType: string; size: number; name: string; progress?: { done: number; total: number }; error?: string; busy?: boolean; previewUrl?: string };
@@ -128,7 +146,7 @@ function MediaPanel() {
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
-export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
+export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void }) {
   const rooms = snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
@@ -136,20 +154,47 @@ export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const resumed = useRef(false);
+  const draftWrite = useRef<number | undefined>(undefined);
+  const latestDraft = useRef<{ id: string; text: string } | null>(null);
+  function persistDrafts(next: Record<string, string>) { onPersist?.({ drafts: next }); }
+  function rememberDraft(id: string, text: string) {
+    latestDraft.current = { id, text };
+    window.clearTimeout(draftWrite.current);
+    draftWrite.current = window.setTimeout(() => {
+      const entry = latestDraft.current; if (!entry) return;
+      const next = { ...drafts };
+      if (entry.text) next[entry.id] = entry.text; else delete next[entry.id];
+      persistDrafts(next);
+    }, 250);
+  }
+  useEffect(() => () => {
+    window.clearTimeout(draftWrite.current);
+    const entry = latestDraft.current;
+    if (entry) { const next = { ...drafts }; if (entry.text) next[entry.id] = entry.text; else delete next[entry.id]; persistDrafts(next); }
+  }, []);
   async function loadRoom(room: RoomDto) {
     const opened = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
     setMessages(opened.messages.slice().reverse());
   }
-  async function openRoom(room: RoomDto) {
-    setSelected(room); setLoading(true); setError("");
+  async function openRoom(room: RoomDto, markRead = true) {
+    setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
+    onPersist?.({ activeConversationId: room.id });
     try {
       await loadRoom(room);
-      const conversationId = Array.from(room.id.matchAll(/../g), match => Number.parseInt(match[0], 16));
-      await invoke("mark_read", { request: { conversationId } });
+      if (markRead) {
+        const conversationId = Array.from(room.id.matchAll(/../g), match => Number.parseInt(match[0], 16));
+        await invoke("mark_read", { request: { conversationId } });
+      }
       appSubscriptions.resync();
     } catch (cause) { setError(String(cause)); setMessages([]); }
     finally { setLoading(false); }
   }
+  useEffect(() => {
+    if (resumed.current || !initialConversationId) return;
+    const room = rooms.find(candidate => candidate.id === initialConversationId);
+    if (room) { resumed.current = true; void openRoom(room, false); }
+  }, [rooms, initialConversationId]);
   useEffect(() => {
     if (!selected) return;
     let current = true;
@@ -163,7 +208,8 @@ export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
     try {
       const conversationId = Array.from(selected.id.matchAll(/../g), match => Number.parseInt(match[0], 16));
       await invoke("send_message", { args: { request: { idempotencyKey: crypto.randomUUID(), conversationId, text, threadTarget: null } } });
-      setDraft("");
+      setDraft(""); latestDraft.current = null;
+      const next = { ...drafts }; delete next[selected.id]; persistDrafts(next);
       appSubscriptions.resync();
     } catch (cause) { setError(String(cause)); }
     finally { setSending(false); }
@@ -171,7 +217,7 @@ export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
@@ -182,10 +228,28 @@ function BenchmarkPanel() {
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result], { type: "application/json" })); a.download = "media-rendering-linux-webkitgtk.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   return <section aria-label="Benchmark"><h2>WebKitGTK media benchmark (test surface)</h2><button disabled={running} onClick={() => void run()}>{running ? "Benchmark running…" : "Run 5-trial benchmark"}</button>{result && <button onClick={exportJson}>Export raw JSON</button>}<p>One warm-up followed by five trials; media bytes use the real opaque-handle IPC.</p><canvas ref={canvas} width={640} height={360} /><div ref={gallery} className="gallery" /><div ref={video} /><pre id="benchmark-results">{result}</pre></section>;
 }
-function App() {
+function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
-  const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
+  const [section, setSection] = useState<"chats" | "media" | "tunnels" | "settings">("chats");
+  const [uiPreferences, setUiPreferences] = useState<UiPreferences | null>(null);
+  const resumedSession = useRef(false);
+  const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
+  useEffect(() => { let live = true; void loadUiPreferences().then(value => { if (live) setUiPreferences(value); }); return () => { live = false; }; }, []);
+  useEffect(() => {
+    if (!uiPreferences || resumedSession.current) return;
+    resumedSession.current = true;
+    const navigation = uiPreferences.activeNavigation;
+    if (uiPreferences.reopenLastConversation && (navigation === "chats" || navigation === "media" || navigation === "tunnels" || navigation === "settings")) setSection(navigation);
+  }, [uiPreferences]);
+  function persistPreferences(changes: Partial<UiPreferences>) {
+    setUiPreferences(current => {
+      const next = { ...(current ?? defaultUiPreferences), ...changes };
+      void saveUiPreferences(next).catch(() => {});
+      return next;
+    });
+  }
+  function navigate(next: "chats" | "media" | "tunnels" | "settings") { setSection(next); persistPreferences({ activeNavigation: next }); }
   useEffect(() => {
     const resume = () => appSubscriptions.resync();
     window.addEventListener("focus", resume);
@@ -193,17 +257,18 @@ function App() {
     return () => { window.removeEventListener("focus", resume); document.removeEventListener("visibilitychange", resume); };
   }, []);
   return <main className="app-shell">
-    <header className="titlebar"><div className="brand"><div className="mark" aria-hidden="true">B</div><span>Boru</span></div><span className="titlebar-caption">Peer-to-peer, by design</span><span className="status" role="status">{state ? "Connected" : "Connecting…"}</span></header>
+    <header className="titlebar"><div className="brand"><div className="mark" aria-hidden="true">B</div><span>Boru</span></div><span className="titlebar-caption">Peer-to-peer, by design</span>{endpointId && <code aria-label="Endpoint ID">{endpointId}</code>}<span className="status" role="status">{state ? "Connected" : "Connecting…"}</span></header>
     <div className="workspace">
       <nav className="navigation" aria-label="Main navigation">
         <span className="nav-label">WORKSPACE</span>
-        <button className={section === "chats" ? "nav-item active" : "nav-item"} aria-current={section === "chats" ? "page" : undefined} onClick={() => setSection("chats")}><span aria-hidden="true">◉</span> Chats</button>
-        <button className={section === "media" ? "nav-item active" : "nav-item"} aria-current={section === "media" ? "page" : undefined} onClick={() => setSection("media")}><span aria-hidden="true">▧</span> Shared media</button>
-        <button className={section === "settings" ? "nav-item active" : "nav-item"} aria-current={section === "settings" ? "page" : undefined} onClick={() => setSection("settings")}><span aria-hidden="true">⚙</span> Settings</button>
+        <button className={section === "chats" ? "nav-item active" : "nav-item"} aria-current={section === "chats" ? "page" : undefined} onClick={() => navigate("chats")}><span aria-hidden="true">◉</span> Chats</button>
+        <button className={section === "media" ? "nav-item active" : "nav-item"} aria-current={section === "media" ? "page" : undefined} onClick={() => navigate("media")}><span aria-hidden="true">▧</span> Shared media</button>
+        <button className={section === "tunnels" ? "nav-item active" : "nav-item"} aria-current={section === "tunnels" ? "page" : undefined} onClick={() => navigate("tunnels")}><span aria-hidden="true">⇄</span> Tunnels</button>
+        <button className={section === "settings" ? "nav-item active" : "nav-item"} aria-current={section === "settings" ? "page" : undefined} onClick={() => navigate("settings")}><span aria-hidden="true">⚙</span> Settings</button>
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
-      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
-        {section === "chats" ? state ? <RoomView snapshot={state.snapshot} /> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
+      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : section === "tunnels" ? "Tunnels" : "Settings"}>
+        {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : section === "tunnels" ? <TunnelManager /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />
       </section>
@@ -211,6 +276,64 @@ function App() {
   </main>;
 }
 
+function IdentityGate() {
+  type Startup = { state: "no_identity" | "existing" | "selected"; endpointId?: string; displayName?: string };
+  type Profile = { endpointId: string; displayName: string; hasExistingIdentity: boolean };
+  const [startup, setStartup] = useState<Startup>();
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [displayName, setDisplayName] = useState("");
+  const [confirmCreate, setConfirmCreate] = useState(false);
+  const [active, setActive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  async function probe() {
+    setError("");
+    try {
+      const result = await invoke<Startup>("get_startup_state");
+      setStartup(result);
+      if (result.state === "existing") setProfiles(await invoke<Profile[]>("list_profiles"));
+      else if (result.state === "selected") setActive(true);
+    } catch {
+      // Backend errors can contain key material or paths; surface a safe message only.
+      setError("Boru couldn't check your saved profiles.");
+    }
+  }
+  useEffect(() => { void probe(); }, []);
+  async function select(endpointId: string) {
+    setBusy(true); setError("");
+    try { await invoke<string>("select_identity", { endpointId }); setActive(true); }
+    catch { setError("Boru couldn't open that profile. Nothing was changed."); }
+    finally { setBusy(false); }
+  }
+  async function create() {
+    setBusy(true); setError("");
+    try {
+      await invoke<string>("create_identity", { displayName: displayName.trim() || null });
+      setConfirmCreate(false); setActive(true);
+    } catch { setError("Boru couldn't create a profile. Nothing was changed."); }
+    finally { setBusy(false); }
+  }
+  if (active) return <WorkspaceApp />;
+  if (!startup) return <main className="identity-screen"><h1>Boru</h1>{error ? <><p role="alert">{error}</p><button onClick={() => void probe()}>Try again</button></> : <p role="status">Checking profiles…</p>}</main>;
+  return <main className="identity-screen"><section className="identity-card" aria-labelledby="identity-title">
+    <div className="mark" aria-hidden="true">B</div><h1 id="identity-title">{startup.state === "existing" ? "Choose a profile" : "Welcome to Boru"}</h1>
+    <p>{t("onboarding.privacy.headline")}</p>
+    {startup.state === "existing" ? <><h2>Existing profiles</h2>{profiles.length ? <ul className="profile-list">{profiles.map(profile => <li key={profile.endpointId}><div><strong>{profile.displayName || "Boru profile"}</strong><code>{profile.endpointId}</code></div><button disabled={busy} onClick={() => void select(profile.endpointId)}>Open profile</button></li>)}</ul> : <p>No existing profiles found.</p>}</> : <>
+      <label htmlFor="profile-name">Display name <span>(optional)</span></label><input id="profile-name" maxLength={80} value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="How others will see you" />
+      <p className="privacy-copy">{t("onboarding.privacy.identity")}</p>
+      <button disabled={busy} onClick={() => setConfirmCreate(true)}>Create profile</button>
+      {startup.state === "no_identity" && profiles.length > 0 && <button className="secondary" onClick={() => setStartup({ state: "existing" })}>Back to existing profiles</button>}
+    </>}
+    <button className="privacy-link" onClick={() => setPrivacyOpen(value => !value)}>{privacyOpen ? "Hide privacy information" : "Privacy information"}</button>
+    {privacyOpen && <PrivacyInformation onContinue={() => setPrivacyOpen(false)} />}
+    {error && <p className="error" role="alert">{error}</p>}
+  </section>
+  {confirmCreate && <div className="identity-confirm-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="confirm-title" className="identity-confirm"><h2 id="confirm-title">Create a new identity?</h2><p>This makes a new local identity and cannot be undone. Your profile name is {displayName.trim() ? `“${displayName.trim()}”` : "not set"}.</p><button disabled={busy} onClick={() => void create()}>Confirm and create</button><button className="secondary" disabled={busy} onClick={() => setConfirmCreate(false)}>Cancel</button></section></div>}
+  </main>;
+}
+export function App() { return <BoruErrorBoundary><IdentityGate /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary>; }
+
 createRoot(document.getElementById("root")!).render(
-  <React.StrictMode><BoruErrorBoundary><App /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary></React.StrictMode>,
+  <React.StrictMode><App /></React.StrictMode>,
 );

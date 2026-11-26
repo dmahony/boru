@@ -1,10 +1,15 @@
 pub mod bridge;
+pub mod ui_preferences;
 pub mod settings;
 pub mod rooms;
 mod list_rooms;
 pub mod commands;
+#[cfg(feature = "diagnostics-test")]
+mod diagnostics_test;
 mod page_cancel;
 pub mod persistence;
+pub mod identity;
+mod tunnel_ipc;
 
 use std::{
     collections::HashMap,
@@ -14,6 +19,7 @@ use std::{
 };
 use boru_core::ui_events::{EventCursor, ReplayResult, SequencedUiEvent};
 use serde::Serialize;
+use crate::identity::{IdentityState, StartupState};
 use tauri::{Emitter, Manager, State};
 
 const UI_EVENT: &str = "boru://ui-event";
@@ -90,53 +96,16 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
     }).await.map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TunnelDto {
-    id: String,
-    target: String,
-    status: String,
-    allowed_peer: String,
-    expires_at_ms: u64,
-    active_connections: usize,
-}
-
-#[tauri::command]
-async fn list_tunnels(state: State<'_, AppState>) -> Result<Vec<TunnelDto>, String> {
-    let service = state.tunnel_service.lock().map_err(|_| "tunnel state lock poisoned".to_owned())?.clone().ok_or_else(|| "tunnel service unavailable".to_owned())?;
-    Ok(service.list_tunnels().into_iter().map(|item| {
-        let target = match item.target { boru_core::tunnel::service::TunnelTarget::Tcp { host, port } => format!("{host}:{port}") };
-        TunnelDto { id: hex::encode(item.id.0), target, status: item.status.label().into(), allowed_peer: item.allowed_peer.fmt_short().to_string(), expires_at_ms: item.expires_at_ms, active_connections: item.active_connections }
-    }).collect())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LocalServiceDto { port: u16, label: String, is_http: bool }
-
-#[tauri::command]
-async fn scan_local_services(state: State<'_, AppState>) -> Result<Vec<LocalServiceDto>, String> {
-    let excluded = state.tunnel_service.lock().map_err(|_| "tunnel state lock poisoned".to_owned())?.as_ref().map(|service| service.list_tunnels().iter().filter_map(|t| match t.target { boru_core::tunnel::service::TunnelTarget::Tcp { port, .. } => Some(port) }).collect()).unwrap_or_default();
-    let suggestions = boru_core::local_service_scan::scan_local_services(Some(std::process::id()), excluded).await;
-    Ok(suggestions.into_iter().map(|s| LocalServiceDto { port: s.port, label: s.label, is_http: s.is_http }).collect())
-}
-
-#[tauri::command]
-async fn revoke_tunnel(state: State<'_, AppState>, tunnel_id: String) -> Result<(), String> {
-    let bytes = hex::decode(&tunnel_id).map_err(|_| "invalid tunnel id".to_owned())?;
-    let id = boru_core::tunnel::TunnelId(bytes.try_into().map_err(|_| "tunnel id must be 32 bytes".to_owned())?);
-    let service = state.tunnel_service.lock().map_err(|_| "tunnel state lock poisoned".to_owned())?.clone().ok_or_else(|| "tunnel service unavailable".to_owned())?;
-    service.revoke_tunnel(id).map(|_| ()).map_err(|e| e.to_string())
-}
-
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
     runtime: Arc<Mutex<Option<DesktopRuntime>>>,
-    tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
-    whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
-    runtime_handles: Arc<Mutex<Option<boru_core::desktop_runtime::DesktopRuntimeHandles>>>,
+    pub(crate) tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
+    pub(crate) whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
+    pub(crate) whisper_events_rx: Arc<Mutex<Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<boru_core::whisper::WhisperEvent>>>>>>,
+    pub(crate) runtime_handles: Arc<Mutex<Option<boru_core::desktop_runtime::DesktopRuntimeHandles>>>,
     page_requests: Arc<Mutex<HashMap<String, page_cancel::RequestCancel>>>,
     sent_command_ids: Arc<Mutex<std::collections::HashSet<String>>>,
+    data_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[cfg(test)]
@@ -155,11 +124,11 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         get_network_status,
         get_settings,
         update_settings,
+        ui_preferences::load_ui_preferences,
+        ui_preferences::save_ui_preferences,
         get_app_snapshot,
         replay_ui_events,
-        list_tunnels,
-        scan_local_services,
-        revoke_tunnel,
+        tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
         mark_read,
@@ -606,12 +575,17 @@ pub fn run() {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
             whisper_handle: Arc::new(Mutex::new(None)),
+            whisper_events_rx: Arc::new(Mutex::new(None)),
             runtime_handles: Arc::new(Mutex::new(None)),
             page_requests: Arc::new(Mutex::new(HashMap::new())),
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, get_app_snapshot, replay_ui_events, list_tunnels, scan_local_services, revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel])
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+            #[cfg(feature = "diagnostics-test")]
+            diagnostics_test::test_diagnostics_ping
+        ])
         .setup(|app| {
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.
@@ -619,50 +593,86 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|error| anyhow::anyhow!("resolve Boru profile directory: {error}"))?;
-            let config = DesktopRuntimeConfig {
-                data_dir,
-                secret_key: None,
-                relay_mode: iroh::RelayMode::Default,
-                bind_port: 0,
-                enable_mdns: true,
-                enable_dht: true,
-                publish_direct_addresses: false,
-            };
-            let (runtime, handles) =
-                tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config))
-                    .map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
-            {
-                let state = app.state::<AppState>();
-                *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone());
-                *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone());
-                *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles);
-            }
-            let mut receiver = runtime.subscribe_sequenced_ui_events();
-            *app.state::<AppState>().runtime
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    match receiver.recv().await {
-                        Ok(event) => {
-                            let _ = handle.emit(UI_EVENT, envelope(&event));
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            let _ = handle.emit("boru://resnapshot-required", ());
-                        }
+            let runtime_state = app.state::<AppState>().runtime.clone();
+            *app.state::<AppState>().data_dir.lock().map_err(|_| anyhow::anyhow!("UI preferences path lock poisoned"))? = Some(data_dir.clone());
+            let state = app.state::<AppState>();
+            app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone(), tunnel_service: state.tunnel_service.clone(), whisper_handle: state.whisper_handle.clone(), whisper_events_rx: state.whisper_events_rx.clone(), runtime_handles: state.runtime_handles.clone() });
+            if identity::probe(&data_dir).map_err(|error| anyhow::anyhow!("identity startup probe failed: {error}"))? == StartupState::Existing {
+                let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
+                let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
+                let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
+                let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
+                { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
+                let mut receiver = runtime.subscribe_sequenced_ui_events();
+                *runtime_state.lock().map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop { match receiver.recv().await {
+                        Ok(event) => { let _ = handle.emit(UI_EVENT, envelope(&event)); }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = handle.emit("boru://resnapshot-required", ()); }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            });
-
+                    }}
+                });
+            }
+            restore_window_geometry(app)?;
             Ok(())
         })
         .build(tauri::generate_context!()).expect("failed to initialize Boru desktop");
-    app.run(|handle, event| {
-        if let tauri::RunEvent::Exit = event {
+    let mut pending_geometry: Option<ui_preferences::WindowGeometry> = None;
+    let mut last_flush: Option<std::time::Instant> = None;
+    app.run(move |handle, event| match event {
+        tauri::RunEvent::WindowEvent { label, event: window_event, .. } if label == "main" => {
+            if matches!(window_event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                if let Some(window) = handle.get_webview_window("main") {
+                    if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
+                        let geometry = ui_preferences::WindowGeometry { x: position.x, y: position.y, width: size.width, height: size.height };
+                        pending_geometry = Some(geometry);
+                        let due = last_flush.map_or(true, |at| at.elapsed() >= std::time::Duration::from_millis(500));
+                        if due { persist_window_geometry(handle, geometry); pending_geometry = None; last_flush = Some(std::time::Instant::now()); }
+                    }
+                }
+            }
+        }
+        tauri::RunEvent::Exit => {
+            if let Some(geometry) = pending_geometry.take() { persist_window_geometry(handle, geometry); }
             let runtime = { let state = handle.state::<AppState>(); state.runtime.lock().ok().and_then(|mut guard| guard.take()) };
             if let Some(mut runtime) = runtime { let _ = tauri::async_runtime::block_on(runtime.stop()); }
         }
+        _ => {}
     });
+}
+
+fn persist_window_geometry(handle: &tauri::AppHandle, geometry: ui_preferences::WindowGeometry) {
+    let state = handle.state::<AppState>();
+    if let Err(error) = ui_preferences::persist_window_geometry(&state, geometry) {
+        eprintln!("Boru: could not persist window geometry: {error}");
+    }
+}
+
+/// Place the main window at its saved geometry before it becomes visible, then
+/// always show it so a missing or stale file can never leave the app invisible.
+fn restore_window_geometry(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let preferences = ui_preferences::load_current(&app.state::<AppState>());
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| anyhow::anyhow!("main window is missing from the app configuration"))?;
+    if preferences.remember_window_geometry {
+        if let Some(saved) = preferences.window {
+            let displays: Vec<(i32, i32, u32, u32)> = window
+                .available_monitors()
+                .unwrap_or_default()
+                .iter()
+                .map(|monitor| {
+                    let position = monitor.position();
+                    let size = monitor.size();
+                    (position.x, position.y, size.width, size.height)
+                })
+                .collect();
+            let geometry = ui_preferences::restore_geometry(saved, &displays);
+            window.set_size(tauri::PhysicalSize::new(geometry.width, geometry.height))?;
+            window.set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y))?;
+        }
+    }
+    window.show()?;
+    Ok(())
 }
