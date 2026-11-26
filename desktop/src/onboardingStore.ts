@@ -25,13 +25,16 @@ export function firstIncompleteStep(value: OnboardingState): OnboardingStep | nu
   return ONBOARDING_STEPS.find(step => value.validation[step] !== "valid") ?? null;
 }
 
-/** Resolve any requested step to the earliest step that the user is allowed to visit. */
-export function guardOnboardingStep(value: OnboardingState, requested: OnboardingStep): OnboardingStep {
+/** Resolve a requested/deep-linked step without allowing prerequisite steps to be skipped. */
+export function resolveOnboardingStep(value: OnboardingState, requested: OnboardingStep): OnboardingStep {
   const requestedIndex = ONBOARDING_STEPS.indexOf(requested);
   const firstIncomplete = firstIncompleteStep(value);
   if (firstIncomplete === null) return requested;
   return ONBOARDING_STEPS.indexOf(firstIncomplete) < requestedIndex ? firstIncomplete : requested;
 }
+
+/** @deprecated Use resolveOnboardingStep for route/deep-link resolution. */
+export const guardOnboardingStep = resolveOnboardingStep;
 
 export const onboardingStore = {
   getSnapshot: () => state,
@@ -48,7 +51,7 @@ export const onboardingStore = {
   },
   /** Invalid forward/deep navigation is redirected to the first incomplete step. */
   navigate(requested: OnboardingStep) {
-    state = { ...state, step: guardOnboardingStep(state, requested) };
+    state = { ...state, step: resolveOnboardingStep(state, requested) };
     emit();
     return state.step;
   },

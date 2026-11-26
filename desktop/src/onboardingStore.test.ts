@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { firstIncompleteStep, guardOnboardingStep, onboardingStore, ONBOARDING_STEPS } from "./onboardingStore";
+import { firstIncompleteStep, onboardingStore, ONBOARDING_STEPS, resolveOnboardingStep } from "./onboardingStore";
 
 afterEach(() => onboardingStore.reset());
 
@@ -11,9 +11,16 @@ describe("onboardingStore routing", () => {
 
   it("redirects a deep link to the earliest incomplete step", () => {
     onboardingStore.setValidation("join-ticket", "valid");
-    expect(guardOnboardingStep(onboardingStore.getSnapshot(), "privacy")).toBe("alias");
+    expect(resolveOnboardingStep(onboardingStore.getSnapshot(), "privacy")).toBe("alias");
     onboardingStore.setValidation("alias", "valid");
-    expect(guardOnboardingStep(onboardingStore.getSnapshot(), "privacy")).toBe("privacy");
+    expect(resolveOnboardingStep(onboardingStore.getSnapshot(), "privacy")).toBe("privacy");
+  });
+
+  it("keeps requests within already-complete onboarding on the requested step", () => {
+    for (const step of ONBOARDING_STEPS) onboardingStore.setValidation(step, "valid");
+    expect(onboardingStore.getSnapshot().complete).toBe(true);
+    expect(onboardingStore.navigate("privacy")).toBe("privacy");
+    expect(resolveOnboardingStep(onboardingStore.getSnapshot(), "privacy")).toBe("privacy");
   });
 
   it("allows backward navigation and marks completion only when every step is valid", () => {
