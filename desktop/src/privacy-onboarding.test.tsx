@@ -1,17 +1,28 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { onboardingFlow } from "./onboardingFlow";
+import { onboardingStore } from "./onboardingStore";
 import { PrivacyInformation } from "./privacy-onboarding";
 
+const complete = vi.spyOn(onboardingFlow, "complete");
+
+afterEach(() => {
+  cleanup();
+  complete.mockReset();
+  onboardingStore.reset();
+});
+
 describe("PrivacyInformation", () => {
-  it("shows the privacy information and advances only on continue", () => {
-    const onContinue = vi.fn();
-    render(<PrivacyInformation onContinue={onContinue} />);
+  it("shows privacy information and completes only once on repeated continue triggers", () => {
+    render(<PrivacyInformation />);
     expect(screen.getByRole("heading", { name: "Your privacy in Boru" })).toBeTruthy();
     expect(screen.getByText(/does not use a central chat server/)).toBeTruthy();
     expect(screen.getByText(/stores application data locally in SQLite/)).toBeTruthy();
     expect(screen.getByText(/forwards encrypted transport traffic/)).toBeTruthy();
-    expect(onContinue).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(onContinue).toHaveBeenCalledOnce();
+    const button = screen.getByRole("button", { name: "Continue" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(complete).toHaveBeenCalledOnce();
   });
 });
