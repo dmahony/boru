@@ -90,7 +90,10 @@ pub async fn create_identity(display_name: Option<String>, state: State<'_, Iden
 #[tauri::command]
 pub fn update_alias(display_name: String, state: State<'_, IdentityState>) -> Result<String, String> {
     let name = display_name.trim();
-    if name.is_empty() || name.len() > 80 { return Err("invalid_param".to_owned()); }
+    // Surrounding whitespace is trimmed; an all-blank alias is rejected.
+    // Count Unicode scalar values, not UTF-8 bytes.
+    if name.is_empty() { return Err("invalid_param".to_owned()); }
+    if name.chars().count() > 64 { return Err("alias_too_long".to_owned()); }
     let guard = state.runtime.lock().map_err(|_| "runtime_error".to_owned())?;
     let runtime = guard.as_ref().ok_or_else(|| "runtime_error".to_owned())?;
     runtime.storage().kv_set("identity_alias_v1", &name).map_err(|_| "storage_error".to_owned())?;
