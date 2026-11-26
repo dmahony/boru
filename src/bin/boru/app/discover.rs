@@ -3182,19 +3182,26 @@ impl IcedChat {
                         .filter(|p| self.discovered_peers.contains(p))
                         .collect();
                     if !pending.is_empty() {
-                        for (_, conv) in &self.conversations {
-                            if let Some(ref sender) = conv.sender {
-                                let s = sender.clone();
-                                let peers = pending.clone();
-                                tokio::spawn(async move {
-                                    for peer in peers {
-                                        if let Err(e) = s.join_peers(vec![peer]).await {
-                                            warn!(peer = %peer, error = %e,
-                                                "new-discovered join_peers failed");
+                        let senders: Vec<_> = self
+                            .conversations
+                            .values()
+                            .filter_map(|conv| conv.sender.clone())
+                            .collect();
+                        if !senders.is_empty() {
+                            // Return the joins as the update task so Iced observes completion; unlike
+                            // a detached spawn, this task finishes only after all joins complete.
+                            return iced::Task::perform(
+                                async move {
+                                    for sender in senders {
+                                        for peer in pending.iter().copied() {
+                                            if let Err(error) = sender.join_peers(vec![peer]).await {
+                                                warn!(%peer, %error, "new-discovered join_peers failed");
+                                            }
                                         }
                                     }
-                                });
-                            }
+                                },
+                                |_| AppMessage::Noop,
+                            );
                         }
                     }
                 }
