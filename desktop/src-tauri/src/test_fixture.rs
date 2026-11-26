@@ -27,6 +27,7 @@ use tempfile::TempDir;
 use boru_core::conversations::ConversationEntry;
 use boru_core::conversations::ConversationStore;
 use boru_core::proto::TopicId;
+use boru_core::tunnel::service::TunnelService;
 
 /// Seeded group conversation name plus its activity ordering key.
 pub(crate) const SEED_ROOM_ALPHA: (&str, u64) = ("Fixture Alpha", 1_700_000_002_000);
@@ -103,7 +104,7 @@ pub(crate) async fn test_app_state() -> TestApp {
         _dir: dir,
         state: AppState {
             runtime: Arc::new(Mutex::new(Some(runtime))),
-            tunnel_service: Arc::new(Mutex::new(None)),
+            tunnel_service: Arc::new(Mutex::new(Some(Arc::new(TunnelService::new())))),
             whisper_handle: Arc::new(Mutex::new(None)),
             runtime_handles: Arc::new(Mutex::new(None)),
             page_requests: Arc::new(Mutex::new(HashMap::new())),
