@@ -7,9 +7,12 @@ export interface UiPreferences {
   activeNavigation: string | null;
   sidebarWidth: number | null;
   window: WindowGeometry | null;
+  sidebarCollapsed: boolean;
+  showDashboardOnLaunch: boolean;
 }
 export const defaultUiPreferences: UiPreferences = {
   drafts: {}, activeConversationId: null, activeNavigation: null, sidebarWidth: null, window: null,
+  sidebarCollapsed: false, showDashboardOnLaunch: true,
 };
 
 export async function loadUiPreferences(): Promise<UiPreferences> {

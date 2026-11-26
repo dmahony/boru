@@ -17,6 +17,8 @@ pub struct UiPreferences {
     pub active_navigation: Option<String>,
     pub sidebar_width: Option<u32>,
     pub window: Option<WindowGeometry>,
+    pub sidebar_collapsed: bool,
+    pub show_dashboard_on_launch: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
