@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 type Apply = (value: unknown) => void;
 const { invoke, subscribe } = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn((_apply?: (value: unknown) => void) => () => {}) }));
@@ -20,6 +21,15 @@ describe("startup identity routing", () => {
     invoke.mockResolvedValue({ state: "no_identity", endpointId: null, displayName: null });
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Welcome to Boru" })).toBeTruthy();
+    const user = userEvent.setup();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByLabelText(/Display name/));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Create profile" }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Privacy information" }));
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("heading", { name: "Privacy at a glance" })).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith("get_startup_state");
     expect(invoke).not.toHaveBeenCalledWith("create_identity", expect.anything());
     expect(subscribe).not.toHaveBeenCalled();
