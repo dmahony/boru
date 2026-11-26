@@ -220,6 +220,7 @@ function BenchmarkPanel() {
 function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
+  const onboardingStep = useOnboardingStore(value => value.step);
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
   const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
@@ -230,7 +231,8 @@ function WorkspaceApp() {
     return () => { window.removeEventListener("focus", resume); document.removeEventListener("visibilitychange", resume); };
   }, []);
   if (state && !state.snapshot.identity && !privacyAcknowledged) {
-    return <PrivacyInformation onContinue={() => setPrivacyAcknowledged(true)} />;
+    if (onboardingStep === "alias") return <AliasSetup onContinue={() => { onboardingStore.setValidation("join-ticket", "valid"); onboardingStore.setValidation("alias", "valid"); onboardingStore.navigate("privacy"); }} />;
+    return <PrivacyInformation onBack={() => { onboardingStore.navigate("alias"); }} onContinue={() => setPrivacyAcknowledged(true)} />;
   }
   return <main className="app-shell">
     <header className="titlebar"><div className="brand"><div className="mark" aria-hidden="true">B</div><span>Boru</span></div><span className="titlebar-caption">Peer-to-peer, by design</span>{endpointId && <code aria-label="Endpoint ID">{endpointId}</code>}<span className="status" role="status">{state ? "Connected" : "Connecting…"}</span></header>

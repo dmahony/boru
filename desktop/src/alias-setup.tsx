@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { onboardingStore, useOnboardingStore } from "./onboardingStore";
 
 export type AliasErrorCode = "alias_invalid_chars" | "alias_too_long" | "alias_too_short" | "alias_reserved" | "alias_taken" | "internal";
 
@@ -33,8 +34,8 @@ function knownError(cause: unknown): AliasErrorCode {
   return "internal";
 }
 
-export function AliasSetup() {
-  const [input, setInput] = useState("");
+export function AliasSetup({ onContinue }: { onContinue?: () => void } = {}) {
+  const input = useOnboardingStore(state => state.alias);
   const [error, setError] = useState<AliasErrorCode | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,7 +48,7 @@ export function AliasSetup() {
     setBusy(true); setError(null);
     try {
       await invoke<string>("set_alias", { alias });
-      setInput(alias); setSaved(true);
+      onboardingStore.setAlias(alias); onboardingStore.setValidation("alias", "valid"); setSaved(true);
     } catch (cause) {
       // Only stable, allow-listed backend codes are rendered; raw IPC errors may contain sensitive details.
       setError(knownError(cause));
@@ -59,9 +60,10 @@ export function AliasSetup() {
     <p>Your alias is the name other people see in Boru. You can change it later.</p>
     <form onSubmit={submit} noValidate>
       <label htmlFor="identity-alias">Alias</label>
-      <input id="identity-alias" name="alias" autoComplete="nickname" maxLength={128} value={input} onChange={event => { setInput(event.target.value); setError(null); setSaved(false); }} aria-invalid={Boolean(error || validation)} aria-describedby="alias-guidance alias-feedback" />
+      <input id="identity-alias" name="alias" autoComplete="nickname" maxLength={128} value={input} onChange={event => { onboardingStore.setAlias(event.target.value); setError(null); setSaved(false); }} aria-invalid={Boolean(error || validation)} aria-describedby="alias-guidance alias-feedback" />
       <small id="alias-guidance">1–32 characters. Letters and numbers may be combined with spaces, hyphens, underscores, and periods.</small>
       <button type="submit" disabled={busy || Boolean(validation)}>{busy ? "Saving…" : "Save alias"}</button>
+      {onContinue && <button type="button" disabled={busy || Boolean(validation)} onClick={onContinue}>Continue</button>}
       <p id="alias-feedback" role={error || validation ? "alert" : "status"} aria-live="polite">{error ? errorCopy[error] : saved ? "Alias saved." : validation ? errorCopy[validation] : ""}</p>
     </form>
   </section>;
