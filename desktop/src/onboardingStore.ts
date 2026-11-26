@@ -10,11 +10,12 @@ export interface OnboardingState {
   privacyAcknowledged: boolean;
   validation: Record<OnboardingStep, OnboardingValidation>;
   complete: boolean;
+  finished: boolean;
 }
 
 const initialState: OnboardingState = {
   step: "join-ticket", ticket: "", alias: "", privacyAcknowledged: false,
-  validation: { "join-ticket": "unknown", alias: "unknown", privacy: "unknown" }, complete: false,
+  validation: { "join-ticket": "unknown", alias: "unknown", privacy: "unknown" }, complete: false, finished: false,
 };
 let state = initialState;
 const listeners = new Set<() => void>();
@@ -51,6 +52,11 @@ export const onboardingStore = {
     state = { ...state, step: guardOnboardingStep(state, requested) };
     emit();
     return state.step;
+  },
+  finish() {
+    if (state.finished) return;
+    state = { ...initialState, finished: true };
+    emit();
   },
   reset() { state = initialState; emit(); },
 };
