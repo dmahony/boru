@@ -43,6 +43,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #79d6bd; outline-
 .main-content { min-width: 0; min-height: 0; overflow: auto; padding: clamp(1rem, 2vw, 2rem); }
 .loading-state { height: 100%; min-height: 300px; display: grid; place-items: center; color: #a1afbd; }
 .chat-shell { width: 100%; height: 100%; min-height: 420px; display: grid; grid-template-columns: clamp(190px, 22vw, 300px) minmax(0, 1fr); text-align: left; border: 1px solid #2d3a46; border-radius: 1rem; overflow: hidden; background: #17212b; }
+.join-ticket { flex: 0 0 auto; margin: 0 0 .8rem; padding: .75rem; border: 1px solid #354653; border-radius: .65rem; background: #131c24; }
+.join-ticket h2 { margin: 0 0 .5rem; font-size: .95rem; }
+.join-ticket form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; }
+.join-ticket label { grid-column: 1 / -1; color: #c1cdd5; font-size: .82rem; }
+.join-ticket textarea { min-width: 0; resize: vertical; padding: .55rem; border: 1px solid #526473; border-radius: .4rem; background: #101820; color: #eaf0f6; }
+.join-ticket button { align-self: end; padding: .55rem .7rem; border: 0; border-radius: .4rem; background: #79d6bd; color: #10201e; font-weight: 700; cursor: pointer; }
+.join-ticket button:disabled { opacity: .65; cursor: wait; }
+.join-ticket-note { margin: .45rem 0 0; color: #9eacb7; font-size: .76rem; }
+.join-ticket .error { margin: .5rem 0 0; }
 .room-list { min-width: 0; min-height: 0; padding: 1rem; overflow: auto; border-right: 1px solid #2d3a46; }
 .room-list h2, .room-chat h2 { margin: .2rem 0 .8rem; font-size: 1rem; }
 .room-list .room { width: 100%; min-height: 42px; display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin: .3rem 0; padding: .65rem .7rem; color: #eaf0f6; background: transparent; border: 0; border-radius: .5rem; text-align: left; cursor: pointer; }
