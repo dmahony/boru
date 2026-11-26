@@ -6,6 +6,7 @@ import { appSubscriptions, type SnapshotState } from "./subscriptions";
 import { DialogGallery } from "./dialogs";
 import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
+import { onboardingStore, useOnboardingStore } from "./onboardingStore";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
 import "./style.css";
@@ -217,7 +218,7 @@ function IdentityGate() {
   type Profile = { endpointId: string; displayName: string; hasExistingIdentity: boolean };
   const [startup, setStartup] = useState<Startup>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [displayName, setDisplayName] = useState("");
+  const displayName = useOnboardingStore(state => state.alias);
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -246,8 +247,9 @@ function IdentityGate() {
     setBusy(true); setError("");
     try {
       await invoke<string>("create_identity", { displayName: displayName.trim() || null });
+      onboardingStore.setValidation("alias", "valid");
       setConfirmCreate(false); setActive(true);
-    } catch { setError("Boru couldn't create a profile. Nothing was changed."); }
+    } catch { onboardingStore.setValidation("alias", "invalid"); setError("Boru couldn't create a profile. Nothing was changed."); }
     finally { setBusy(false); }
   }
   if (active) return <WorkspaceApp />;
@@ -256,7 +258,7 @@ function IdentityGate() {
     <div className="mark" aria-hidden="true">B</div><h1 id="identity-title">{startup.state === "existing" ? "Choose a profile" : "Welcome to Boru"}</h1>
     <p>Private, peer-to-peer messaging. Your identity stays on this device.</p>
     {startup.state === "existing" ? <><h2>Existing profiles</h2>{profiles.length ? <ul className="profile-list">{profiles.map(profile => <li key={profile.endpointId}><div><strong>{profile.displayName || "Boru profile"}</strong><code>{profile.endpointId}</code></div><button disabled={busy} onClick={() => void select(profile.endpointId)}>Open profile</button></li>)}</ul> : <p>No existing profiles found.</p>}</> : <>
-      <label htmlFor="profile-name">Display name <span>(optional)</span></label><input id="profile-name" maxLength={80} value={displayName} onChange={event => setDisplayName(event.target.value)} placeholder="How others will see you" />
+      <label htmlFor="profile-name">Display name <span>(optional)</span></label><input id="profile-name" maxLength={80} value={displayName} onChange={event => onboardingStore.setAlias(event.target.value)} placeholder="How others will see you" />
       <p className="privacy-copy">A new profile creates a local cryptographic identity. Your secret key is stored locally and is never shown in the app.</p>
       <button disabled={busy} onClick={() => setConfirmCreate(true)}>Create profile</button>
       {startup.state === "no_identity" && profiles.length > 0 && <button className="secondary" onClick={() => setStartup({ state: "existing" })}>Back to existing profiles</button>}
