@@ -64,6 +64,9 @@ pub struct DesktopRuntime {
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    /// Raised whenever `room_members` changes; paired with the projection so
+    /// waiters observe a real pump update rather than a stale snapshot.
+    room_members_changed: std::sync::Arc<tokio::sync::Notify>,
     storage: std::sync::Arc<Storage>,
     data_dir: PathBuf,
     transfer_store: std::sync::Arc<crate::transfer_state_projection::TransferStateStore>,
@@ -184,6 +187,9 @@ pub struct RoomSenderSession {
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    /// Raised whenever a topic's neighbour set changes, so callers can await a
+    /// real pump update instead of polling the projection.
+    members_changed: std::sync::Arc<tokio::sync::Notify>,
     message_store: crate::store::MessageStore,
     local_user_id: [u8; 32],
     cancellation: CancellationToken,
@@ -251,11 +257,41 @@ impl RoomSenderSession {
                 self.publisher.clone(),
                 topic,
                 self.members.clone(),
+                self.members_changed.clone(),
                 self.cancellation.child_token(),
             ));
             pumps.insert(topic, handle);
         }
         Ok(())
+    }
+
+    /// Wait until `peer` appears in `topic`'s neighbour set.
+    ///
+    /// Registers for the pump's change notification *before* reading the
+    /// projection, so a `NeighborUp` that lands between the check and the await
+    /// is never missed — no polling or sleeping is involved.
+    pub async fn wait_for_member(&self, topic: crate::TopicId, peer: iroh::EndpointId) -> bool {
+        loop {
+            let notified = self.members_changed.notified();
+            if self
+                .members
+                .lock()
+                .unwrap()
+                .get(&topic)
+                .is_some_and(|members| members.contains(&peer))
+            {
+                return true;
+            }
+            notified.await;
+        }
+    }
+
+    /// Snapshot a topic's current neighbour set.
+    pub fn neighbours(
+        &self,
+        topic: crate::TopicId,
+    ) -> std::collections::HashSet<iroh::EndpointId> {
+        self.members.lock().unwrap().get(&topic).cloned().unwrap_or_default()
     }
 
     /// Broadcast encoded protocol bytes to a room, joining it when needed.
@@ -370,6 +406,7 @@ async fn pump_room_events(
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    members_changed: std::sync::Arc<tokio::sync::Notify>,
     cancel: CancellationToken,
 ) {
     use n0_future::StreamExt as _;
@@ -381,6 +418,9 @@ async fn pump_room_events(
         let Some(Ok(event)) = next else { break };
         if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
             update_room_members(&members, topic, &event);
+            // Wake waiters only after the projection is updated, so an awaiting
+            // caller never re-reads a stale neighbour set.
+            members_changed.notify_waiters();
             continue;
         }
         let message = match event {
@@ -762,6 +802,7 @@ impl DesktopRuntime {
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
+            room_members_changed: Default::default(),
             storage,
             data_dir: runtime_data_dir,
             transfer_store: transfer_store.clone(),
@@ -905,6 +946,7 @@ impl DesktopRuntime {
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
+            room_members_changed: Default::default(),
             storage,
             data_dir: runtime_data_dir,
             transfer_store: std::sync::Arc::new(
@@ -1008,6 +1050,7 @@ impl DesktopRuntime {
             broadcast_recorder: self.broadcast_recorder.clone(),
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
+            members_changed: self.room_members_changed.clone(),
             message_store: self.message_store.clone(),
             local_user_id: *self.secret_key.public().as_bytes(),
             cancellation: self.cancellation.child_token(),

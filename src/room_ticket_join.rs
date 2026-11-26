@@ -100,6 +100,61 @@ pub async fn execute_ticket_join(session: &RoomSenderSession, plan: &TicketJoinP
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn execute_ticket_join_seeds_peers_into_subscribed_room() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let mut runtime_a = crate::desktop_runtime::DesktopRuntime::start(dir_a.path())
+            .await
+            .expect("runtime A starts");
+        let mut runtime_b = crate::desktop_runtime::DesktopRuntime::start(dir_b.path())
+            .await
+            .expect("runtime B starts");
+        let topic_bytes = [0x73; 32];
+        let topic = TopicId::from_bytes(topic_bytes);
+        let session_a = runtime_a.room_sender_session();
+        let session_b = runtime_b.room_sender_session();
+
+        // B is already subscribed before A executes the ticket plan. Joining
+        // A via the plan must seed B as a bootstrap peer for this subscription.
+        session_b.join(topic_bytes).await.expect("B joins room");
+        let peer = EndpointAddr::new(runtime_b.endpoint().id());
+        let plan = TicketJoinPlan {
+            topic,
+            peers: vec![peer],
+            invitation: InvitationKind::Open,
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            execute_ticket_join(&session_a, &plan),
+        )
+        .await
+        .expect("ticket join does not deadlock")
+        .expect("ticket join succeeds");
+
+        // The room pump records the real NeighborUp in the runtime's neighbour
+        // projection. Await the pump's own change notification instead of
+        // asserting on an immediately-read snapshot.
+        let peer_id = runtime_b.endpoint().id();
+        let joined = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            session_a.wait_for_member(topic, peer_id),
+        )
+        .await
+        .expect("waiting for the ticket peer to become a neighbour must not deadlock");
+        assert!(
+            joined,
+            "ticket peer should become a neighbour of the subscribed room"
+        );
+        assert!(
+            session_a.neighbours(topic).contains(&peer_id),
+            "neighbour projection should retain the ticket peer after the update"
+        );
+
+        runtime_a.stop().await.expect("runtime A stops");
+        runtime_b.stop().await.expect("runtime B stops");
+    }
+
     #[test]
     fn empty_ticket_is_rejected() {
         assert_eq!(plan_ticket_join(" \n", None), Err(TicketJoinError::Empty));
