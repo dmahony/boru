@@ -57,6 +57,16 @@ describe("AppearanceSettings", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
   });
 
+  it("renders and persists draft/window behavior from the active profile preferences", async () => {
+    render(<AppearanceSettings />);
+    const remember = await screen.findByLabelText(/Remember window size and position/) as HTMLInputElement;
+    const reopen = screen.getByLabelText(/Reopen last conversation on launch/) as HTMLInputElement;
+    expect(remember.checked).toBe(true);
+    expect(reopen.checked).toBe(true);
+    fireEvent.click(remember);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("save_ui_preferences", { request: { preferences: expect.objectContaining({ rememberWindowGeometry: false, reopenLastConversation: true }) } }));
+  });
+
   it("falls back to defaults when the first launch has no saved preferences", async () => {
     invoke.mockImplementation(async () => summary({ theme: "dark", font_size: 16, scale: 100, accent: null }));
     render(<AppearanceSettings />);
