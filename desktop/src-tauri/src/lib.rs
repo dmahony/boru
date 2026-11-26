@@ -44,6 +44,36 @@ struct CursorDto {
     revision: u64,
 }
 
+fn tunnel_offer_payload(event: &boru_core::desktop_runtime::TunnelOfferEvent) -> serde_json::Value {
+    serde_json::json!({ "from": event.from.to_string(), "offer": event.offer })
+}
+
+#[cfg(test)]
+mod tunnel_offer_payload_tests {
+    use super::*;
+
+    #[test]
+    fn payload_contains_only_sender_and_offer() {
+        let owner = iroh::SecretKey::from_bytes(&[9; 32]);
+        let recipient = iroh::SecretKey::from_bytes(&[8; 32]);
+        let tunnel_id = boru_core::tunnel::TunnelId([7; 32]);
+        let event = boru_core::desktop_runtime::TunnelOfferEvent {
+            from: owner.public(),
+            offer: boru_core::tunnel::TunnelOffer {
+                tunnel_id,
+                capability: boru_core::tunnel::TunnelCapability::sign(&owner, recipient.public(), tunnel_id, 1, u64::MAX),
+                service_name: "fixture".into(), is_http: false,
+                owner_endpoint_addr: iroh::EndpointAddr::new(owner.public()),
+                expires_at_ms: u64::MAX, preferred_local_port: None,
+            },
+        };
+        let payload = tunnel_offer_payload(&event);
+        assert_eq!(payload["from"], owner.public().to_string());
+        assert_eq!(payload["offer"]["service_name"], "fixture");
+        assert_eq!(payload.as_object().unwrap().len(), 2);
+    }
+}
+
 fn envelope(event: &SequencedUiEvent) -> UiEventEnvelope {
     let (epoch, _) = event.event_id.rsplit_once(':').unwrap_or_default();
     UiEventEnvelope {
@@ -707,10 +737,7 @@ pub fn run() {
                     loop {
                         match tunnel_offers.recv().await {
                             Ok(event) => {
-                                let payload = serde_json::json!({
-                                    "from": event.from.to_string(),
-                                    "offer": event.offer,
-                                });
+                                let payload = tunnel_offer_payload(&event);
                                 let _ = offer_handle.emit("boru://tunnel-offer", payload);
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = offer_handle.emit("boru://resnapshot-required", ()); }

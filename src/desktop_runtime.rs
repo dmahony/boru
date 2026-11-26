@@ -481,6 +481,72 @@ pub struct TunnelOfferEvent {
     pub offer: crate::tunnel::TunnelOffer,
 }
 
+fn verified_trusted_tunnel_offer(
+    content: &[u8],
+    transport_sender: iroh::PublicKey,
+    trusted_peers: &std::collections::HashSet<iroh::PublicKey>,
+) -> Option<TunnelOfferEvent> {
+    let (signer, action) = match crate::contact::SignedContactMessage::verify(content, Some(transport_sender)) {
+        Ok(verified) => verified,
+        Err(error) => {
+            tracing::warn!(%transport_sender, %error, "rejected invalid tunnel offer signature");
+            return None;
+        }
+    };
+    if !trusted_peers.contains(&signer) {
+        tracing::warn!(%signer, "rejected tunnel offer from non-friend");
+        return None;
+    }
+    match action {
+        crate::contact::ContactAction::TunnelOffer { offer } => Some(TunnelOfferEvent { from: signer, offer }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn inject_tunnel_offer_for_test(
+    content: &[u8],
+    transport_sender: iroh::PublicKey,
+    trusted_peers: &std::collections::HashSet<iroh::PublicKey>,
+) -> Option<TunnelOfferEvent> {
+    verified_trusted_tunnel_offer(content, transport_sender, trusted_peers)
+}
+
+#[cfg(test)]
+mod tunnel_offer_delivery_tests {
+    use super::*;
+
+    fn offer() -> crate::tunnel::TunnelOffer {
+        let owner = iroh::SecretKey::from_bytes(&[9; 32]);
+        let recipient = iroh::SecretKey::from_bytes(&[8; 32]);
+        let tunnel_id = crate::tunnel::TunnelId([7; 32]);
+        crate::tunnel::TunnelOffer {
+            tunnel_id,
+            capability: crate::tunnel::TunnelCapability::sign(&owner, recipient.public(), tunnel_id, 1, u64::MAX),
+            service_name: "fixture".into(), is_http: false,
+            owner_endpoint_addr: iroh::EndpointAddr::new(owner.public()),
+            expires_at_ms: u64::MAX, preferred_local_port: None,
+        }
+    }
+
+    #[test]
+    fn accepted_friend_offer_passes_but_stranger_and_tampered_signature_fail() {
+        let friend = iroh::SecretKey::from_bytes(&[1; 32]);
+        let stranger = iroh::SecretKey::from_bytes(&[2; 32]);
+        let trusted = std::collections::HashSet::from([friend.public()]);
+        let signed = crate::contact::SignedContactMessage::sign(&friend,
+            &crate::contact::ContactAction::TunnelOffer { offer: offer() }).unwrap();
+        let forwarded = inject_tunnel_offer_for_test(&signed, friend.public(), &trusted).unwrap();
+        assert_eq!(forwarded.from, friend.public());
+        assert_eq!(forwarded.offer.service_name, "fixture");
+        assert!(inject_tunnel_offer_for_test(&signed, stranger.public(), &trusted).is_none());
+        let mut tampered = signed;
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        assert!(inject_tunnel_offer_for_test(&tampered, friend.public(), &trusted).is_none());
+    }
+}
+
 impl DesktopRuntime {
     /// Build production-owned identity, endpoint, and stores, then start the runtime.
     pub async fn start_from_config(
@@ -841,12 +907,8 @@ impl DesktopRuntime {
                     event = receiver.recv() => match event {
                         Some(event) => {
                             if let crate::whisper::WhisperEvent::Control { from, content } = &event {
-                                if let Ok((signer, action)) = crate::contact::SignedContactMessage::verify(content, Some(*from)) {
-                                    if trusted_peers.contains(&signer) {
-                                        if let crate::contact::ContactAction::TunnelOffer { offer } = action {
-                                            let _ = offer_tx.send(TunnelOfferEvent { from: signer, offer });
-                                        }
-                                    }
+                                if let Some(offer) = verified_trusted_tunnel_offer(content, *from, &trusted_peers) {
+                                    let _ = offer_tx.send(offer);
                                 }
                             }
                             let event = UiEvent::ProtocolEvent {
