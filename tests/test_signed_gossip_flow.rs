@@ -275,3 +275,72 @@ async fn test_compressed_signed_message_gossip_flow() -> Result<()> {
     println!("✓✓ COMPRESSED GOSSIP TEST PASSED ✓✓");
     Ok(())
 }
+
+#[tokio::test]
+async fn background_subscribed_sender_joins_late_discovered_peer() -> Result<()> {
+    let mut rng = rand::rngs::ChaCha12Rng::seed_from_u64(44);
+    let (router_a, ep_a, _sk_a, gossip_a) = spawn_peer(&mut rng).await?;
+    let (router_b, ep_b, _sk_b, gossip_b) = spawn_peer(&mut rng).await?;
+    let topic = TopicId::from_bytes(rng.random());
+
+    // Start with a room sender that knows no peers.
+    let sub_a = gossip_a.subscribe(topic, vec![]).await?;
+    let (sender_a, mut receiver_a) = sub_a.split();
+    assert!(receiver_a.neighbors().next().is_none());
+
+    // The other endpoint is subscribed while the sender remains in the background.
+    let mut sub_b = gossip_b.subscribe(topic, vec![]).await?;
+    let b_id = ep_b.id();
+    let lookup = MemoryLookup::new();
+    if let Ok(addr_lookup) = ep_a.address_lookup() {
+        addr_lookup.add(lookup.clone());
+    }
+    lookup.set_endpoint_info(ep_b.addr());
+
+    // Use the application's real late-discovery join hook, then await NeighborUp.
+    sender_a.join_peers(vec![b_id]).await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match receiver_a.try_next().await? {
+                Some(GossipEvent::NeighborUp(id)) if id == b_id => break Ok(()),
+                Some(_) => continue,
+                None => {
+                    break Err(n0_error::AnyError::from_string(
+                        "sender receiver closed".to_string(),
+                    ))
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| {
+        n0_error::AnyError::from_string("timed out waiting for discovered peer".to_string())
+    })??;
+    assert!(receiver_a.neighbors().any(|id| id == b_id));
+
+    let frame = b"late-discovered-peer-frame".to_vec();
+    sender_a.broadcast(frame.clone().into()).await?;
+    let received_frame = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match sub_b.try_next().await? {
+                Some(GossipEvent::Received(message)) if message.content.as_ref() == frame => {
+                    break Ok(message.content)
+                }
+                Some(_) => continue,
+                None => {
+                    break Err(n0_error::AnyError::from_string(
+                        "peer receiver closed".to_string(),
+                    ))
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| {
+        n0_error::AnyError::from_string("timed out waiting for received frame".to_string())
+    })??;
+    assert_eq!(received_frame.as_ref(), frame);
+
+    drop((router_a, ep_a, router_b, ep_b));
+    Ok(())
+}
