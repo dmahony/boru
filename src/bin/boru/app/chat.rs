@@ -93,7 +93,39 @@ impl SenderControlRowLayout {
     }
 }
 
+fn lobby_neighbor_targets(
+    active_topic: TopicId,
+    event_topic: TopicId,
+    is_neighbor_up: bool,
+    candidates: &[(TopicId, bool)],
+) -> Vec<TopicId> {
+    if event_topic != active_topic || !is_neighbor_up {
+        return Vec::new();
+    }
+    let mut targets = Vec::new();
+    for (topic, has_sender) in candidates {
+        if *topic != event_topic && *has_sender && !targets.contains(topic) {
+            targets.push(*topic);
+        }
+    }
+    targets
+}
+
 impl IcedChat {
+    /// Select live background senders to bootstrap when the active lobby gains a peer.
+    fn lobby_neighbor_bootstrap_senders(
+        active_topic: TopicId,
+        topic: TopicId,
+        event: &NetEvent,
+        conversations: &HashMap<TopicId, ConversationLive>,
+    ) -> Vec<TopicId> {
+        let candidates: Vec<_> = conversations
+            .iter()
+            .map(|(candidate_topic, conversation)| (*candidate_topic, conversation.sender.is_some()))
+            .collect();
+        lobby_neighbor_targets(active_topic, topic, matches!(event, NetEvent::NeighborUp { .. }), &candidates)
+    }
+
     pub(crate) fn reload_pins_for_topic(&mut self, topic: TopicId) {
         let Some(storage) = &self.storage else { return };
         let Ok(rows) = storage.pinned_messages_for_topic(topic) else { return };
@@ -6540,6 +6572,18 @@ impl IcedChat {
                         }
                     }
                 }
+                let lobby_neighbor_targets = Self::lobby_neighbor_bootstrap_senders(
+                    self.topic,
+                    topic,
+                    &event,
+                    &self.conversations,
+                );
+                let lobby_neighbor_senders: Vec<_> = lobby_neighbor_targets
+                    .into_iter()
+                    .filter_map(|target| {
+                        self.conversations.get(&target).and_then(|c| c.sender.clone())
+                    })
+                    .collect();
                 let conversation = self
                     .conversations
                     .entry(topic)
@@ -6608,6 +6652,17 @@ impl IcedChat {
                         }
                     }
                     _ => {}
+                }
+                if let NetEvent::NeighborUp { peer } = &event {
+                    let peer = *peer;
+                    for sender in lobby_neighbor_senders {
+                        tokio::spawn(async move {
+                            if let Err(error) = sender.join_peers(vec![peer]).await {
+                                warn!(%peer, %error,
+                                    "lobby NeighborUp background join_peers failed");
+                            }
+                        });
+                    }
                 }
                 if is_inactive {
                     // Queue new content and attachment updates for replay.
@@ -9183,6 +9238,43 @@ impl IcedChat {
             // variants can never reach this method (defensive catch-all).
             _ => iced::Task::none(),
         }
+    }
+}
+
+#[cfg(test)]
+mod lobby_neighbor_target_tests {
+    use super::*;
+
+    fn topic(byte: u8) -> TopicId {
+        TopicId::from_bytes([byte; 32])
+    }
+
+    #[test]
+    fn lobby_neighbor_up_targets_excludes_active_topic_and_senderless_conversations() {
+        let active = topic(1);
+        let stored = topic(2);
+        let senderless = topic(3);
+        let candidates = [(active, true), (stored, true), (senderless, false)];
+        assert_eq!(lobby_neighbor_targets(active, active, true, &candidates), vec![stored]);
+    }
+
+    #[test]
+    fn non_neighbor_up_events_yield_no_targets() {
+        let active = topic(1);
+        let stored = topic(2);
+        let candidates = [(stored, true)];
+        for is_neighbor_up in [false] {
+            assert!(lobby_neighbor_targets(active, active, is_neighbor_up, &candidates).is_empty());
+        }
+    }
+
+    #[test]
+    fn neighbor_up_on_non_active_topic_yields_no_targets() {
+        let active = topic(1);
+        let background = topic(2);
+        let stored = topic(3);
+        let candidates = [(stored, true)];
+        assert!(lobby_neighbor_targets(active, background, true, &candidates).is_empty());
     }
 }
 
