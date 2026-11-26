@@ -8,9 +8,29 @@ import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
+import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
+export function PreferenceTogglesMount() {
+  const [preferences, setPreferences] = useState<UiPreferences>(defaultUiPreferences);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { let active = true; void loadUiPreferences().then(value => { if (active) { setPreferences(value); setReady(true); } }); return () => { active = false; }; }, []);
+  const writeQueue = useRef<Promise<unknown>>(Promise.resolve());
+  function update(changes: Partial<UiPreferences>) {
+    const next = { ...preferences, ...changes };
+    setPreferences(next);
+    const write = writeQueue.current.then(() => saveUiPreferences(next));
+    writeQueue.current = write.catch(() => {});
+    void write.then(() => setError(""), cause => setError(String(cause)));
+  }
+  return <section aria-label="Draft and window behavior"><h3>Drafts & window</h3>{!ready ? <p>Loading saved preferences…</p> : <>
+    <label><input type="checkbox" checked={preferences.rememberWindowGeometry} onChange={event => update({ rememberWindowGeometry: event.target.checked })} /> Remember window size and position</label>
+    <label><input type="checkbox" checked={preferences.reopenLastConversation} onChange={event => update({ reopenLastConversation: event.target.checked })} /> Reopen last conversation on launch</label>
+    {error && <p role="alert">Could not save draft and window preferences: {error}</p>}
+  </>}</section>;
+}
 const defaultPreferences: DesktopPreferences = { theme: "dark", font_size: 16, scale: 100, accent: null, sound_enabled: true, show_presence_indicator: true, typing_indicators_enabled: true, share_direct_addresses: false, keep_running: false, notification_policy: "all", restart_required: ["Keep network host running after window close"] };
 export function AppearanceSettings() {
   const [preferences, setPreferences] = useState(defaultPreferences);
@@ -44,6 +64,7 @@ export function AppearanceSettings() {
       <label><input type="checkbox" checked={preferences.show_presence_indicator} onChange={event => void update({ ...preferences, show_presence_indicator: event.target.checked })} /> Show presence indicator</label>
       <label><input type="checkbox" checked={preferences.typing_indicators_enabled} onChange={event => void update({ ...preferences, typing_indicators_enabled: event.target.checked })} /> Send typing indicators</label>
       <label><input type="checkbox" checked={preferences.share_direct_addresses} onChange={event => void update({ ...preferences, share_direct_addresses: event.target.checked })} /> Share direct addresses in invitations</label>
+      <PreferenceTogglesMount />
       <h3>Network</h3>
       <label><input type="checkbox" checked={preferences.keep_running} onChange={event => void update({ ...preferences, keep_running: event.target.checked })} /> Keep network host running after closing the window <small>(restart required)</small></label>
       <p role="note">Restart-required options: {preferences.restart_required.join(", ")}. Command-line and environment overrides take precedence over saved preferences.</p>
