@@ -123,7 +123,9 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         list_rooms,
         send_message,
         mark_read,
-        commands::open_room::open_room
+        commands::open_room::open_room,
+        commands::onboarding::set_alias::set_alias,
+        commands::onboarding::get_onboarding_privacy_info::get_onboarding_privacy_info
     ]
 }
 
