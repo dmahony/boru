@@ -167,3 +167,21 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .settings-controls select { padding:.4rem; background:var(--canvas); color:var(--text); border:1px solid #526158; border-radius:.4rem; }
 .settings-controls input[type="range"] { width:6rem; accent-color:var(--accent); }
 .settings-controls input[type="color"] { width:2.5rem; height:2rem; border:0; background:transparent; }
+
+/* Snapshot-backed Chats landing dashboard */
+.home-dashboard { margin: 0 0 1.25rem; display: grid; gap: 1rem; }
+.home-hero { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1.5rem; border:1px solid #2d3a46; border-radius:1rem; background:linear-gradient(120deg,#1b302f,#17212b 68%); }
+.home-hero h2 { margin:.2rem 0; font-size:1.65rem; }
+.home-hero p { margin:.35rem 0 0; }
+.eyebrow { color:#79d6bd!important; font-size:.72rem; letter-spacing:.12em; font-weight:700; }
+.health-pill { flex:none; border:1px solid #354553; border-radius:999px; padding:.45rem .7rem; font-size:.8rem; }
+.health-pill.online { color:#79d6bd; }.health-pill.offline { color:#ffc078; }
+.home-actions { display:flex; gap:.7rem; }
+.home-actions button { flex:1; display:flex; justify-content:space-between; border:1px solid #354553; border-radius:.7rem; padding:.85rem 1rem; color:#eaf0f6; background:#1c2a35; font:inherit; cursor:pointer; }
+.home-actions button:hover { border-color:#79d6bd; }
+.home-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.home-card { min-width:0; padding:1rem 1.2rem; border:1px solid #2d3a46; border-radius:.9rem; background:var(--surface, #17212b); text-align:left; }
+.home-card h3 { margin:0 0 .8rem; font-size:.95rem; }
+.home-card strong { font-size:1.8rem; }.home-card p { margin:.2rem 0 .6rem; }.home-card > span { color:var(--muted, #a1afbd); font-size:.78rem; overflow-wrap:anywhere; }
+.home-activity ul { margin:0; padding:0; list-style:none; }.home-activity li { display:flex; justify-content:space-between; gap:.8rem; padding:.5rem 0; border-top:1px solid #2d3a46; }.home-activity time { flex:none; color:var(--muted, #a1afbd); font-size:.75rem; }
+@media (max-width: 620px) { .home-grid { grid-template-columns:1fr; }.home-hero { align-items:flex-start; flex-direction:column; }.home-actions { flex-direction:column; }.home-activity li { flex-direction:column; gap:.2rem; } }
