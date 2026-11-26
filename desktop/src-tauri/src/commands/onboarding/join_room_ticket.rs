@@ -10,6 +10,16 @@ fn ticket_error(code: &'static str, message: &'static str) -> crate::ipc::error:
     crate::ipc::error::CommandError::ticket(code, message)
 }
 
+fn map_ticket_join_error(error: boru_core::room_ticket_join::TicketJoinError) -> crate::ipc::error::CommandError {
+    use boru_core::room_ticket_join::TicketJoinError;
+    match error {
+        TicketJoinError::Empty => ticket_error("empty_ticket", "Paste a ticket before joining a room."),
+        TicketJoinError::Invalid => ticket_error("invalid_ticket", "This room ticket is invalid."),
+        TicketJoinError::NotAuthorized => ticket_error("ticket_not_authorized", "This invitation is not authorized for this identity."),
+        TicketJoinError::Internal => crate::ipc::error::CommandError::internal(),
+    }
+}
+
 fn validate_ticket_input(ticket: &str) -> Result<&str, crate::ipc::error::CommandError> {
     let ticket = ticket.trim();
     if ticket.is_empty() {
@@ -25,60 +35,20 @@ pub async fn join_room_ticket(
 ) -> Result<JoinRoomTicketResponse, crate::ipc::error::CommandError> {
     let ticket = validate_ticket_input(&ticket)?.to_owned();
 
-    let (topic, peers) = {
+    let topic = {
         let runtime_cell = state.runtime.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let guard = runtime_cell.lock().map_err(|_| crate::ipc::error::CommandError::internal())?;
             let runtime = guard.as_ref().ok_or_else(crate::ipc::error::CommandError::internal)?;
-            let storage = runtime.storage();
-
-            use boru_core::chat_core::protocol::{ManagedRoomInvitation, ManagedRoomInvitationV2, RoomInvitation, Ticket};
-            let managed_v2 = if ticket.starts_with(ManagedRoomInvitationV2::PREFIX) {
-                Some(ManagedRoomInvitationV2::parse(&ticket).map_err(|_| ticket_error("invalid_ticket", "This room ticket is invalid."))?)
-            } else { None };
-            let managed_v1 = if ticket.starts_with(ManagedRoomInvitation::PREFIX) {
-                Some(ManagedRoomInvitation::parse(&ticket).map_err(|_| ticket_error("invalid_ticket", "This room ticket is invalid."))?)
-            } else { None };
-            let decoded = if let Some(inv) = managed_v2.as_ref() {
-                inv.ticket.clone()
-            } else if let Some(inv) = managed_v1.as_ref() {
-                inv.ticket.clone()
-            } else {
-                match RoomInvitation::parse(&ticket).map_err(|_| ticket_error("invalid_ticket", "This room ticket is invalid."))? {
-                    RoomInvitation::Stable(invite) => Ticket::with_discovery(invite.topic, Vec::new(), invite.discovery_secret),
-                    RoomInvitation::Legacy(ticket) => ticket,
-                }
-            };
-
-            if let Some(invitation) = managed_v2.as_ref() {
-                storage.accept_room_authorization_invitation_v2(invitation)
-                    .map_err(|_| ticket_error("ticket_not_authorized", "This invitation is not authorized for this identity."))?;
-                match storage.load_room_authorization(&decoded.topic) {
-                    Ok(Some(_)) => {},
-                    _ => return Err(ticket_error("ticket_not_authorized", "This invitation is not authorized for this identity.")),
-                }
-            } else if let Some(invitation) = managed_v1.as_ref() {
-                storage.accept_room_authorization_bootstrap(&decoded.topic, &invitation.bootstrap, invitation.bootstrap.owner)
-                    .map_err(|_| ticket_error("ticket_not_authorized", "This invitation is not authorized for this identity."))?;
-                match storage.load_room_authorization(&decoded.topic) {
-                    Ok(Some(_)) => {},
-                    _ => return Err(ticket_error("ticket_not_authorized", "This invitation is not authorized for this identity.")),
-                }
-            }
-            if boru_core::discovery_topic::topic_kind(decoded.topic) == boru_core::discovery_topic::TopicKind::Discovery {
-                return Err(ticket_error("invalid_ticket", "This room ticket is invalid."));
-            }
-            Ok((decoded.topic, decoded.peers.into_iter().map(|addr| addr.id).collect::<Vec<_>>()))
+            let plan = boru_core::room_ticket_join::plan_ticket_join(&ticket, Some(runtime.storage()))
+                .map_err(map_ticket_join_error)?;
+            let topic = plan.topic;
+            let session = runtime.room_sender_session();
+            tauri::async_runtime::block_on(boru_core::room_ticket_join::execute_ticket_join(&session, &plan))
+                .map_err(map_ticket_join_error)?;
+            Ok::<_, crate::ipc::error::CommandError>(topic)
         }).await.map_err(|_| crate::ipc::error::CommandError::internal())??
     };
-
-    let runtime_cell = state.runtime.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let guard = runtime_cell.lock().map_err(|_| crate::ipc::error::CommandError::internal())?;
-        let runtime = guard.as_ref().ok_or_else(crate::ipc::error::CommandError::internal)?;
-        tauri::async_runtime::block_on(runtime.join_room_with_peers(*topic.as_bytes(), peers))
-            .map_err(|_| crate::ipc::error::CommandError::internal())
-    }).await.map_err(|_| crate::ipc::error::CommandError::internal())??;
 
     Ok(JoinRoomTicketResponse { topic_id: topic.to_string() })
 }
@@ -94,6 +64,26 @@ mod tests {
             assert_eq!(error.code, "empty_ticket");
             assert_eq!(error.message, "Paste a ticket before joining a room.");
         }
+    }
+
+    #[test]
+    fn maps_empty_ticket_join_error() {
+        assert_eq!(map_ticket_join_error(boru_core::room_ticket_join::TicketJoinError::Empty).code, "empty_ticket");
+    }
+
+    #[test]
+    fn maps_invalid_ticket_join_error() {
+        assert_eq!(map_ticket_join_error(boru_core::room_ticket_join::TicketJoinError::Invalid).code, "invalid_ticket");
+    }
+
+    #[test]
+    fn maps_unauthorized_ticket_join_error() {
+        assert_eq!(map_ticket_join_error(boru_core::room_ticket_join::TicketJoinError::NotAuthorized).code, "ticket_not_authorized");
+    }
+
+    #[test]
+    fn maps_internal_ticket_join_error() {
+        assert_eq!(map_ticket_join_error(boru_core::room_ticket_join::TicketJoinError::Internal).code, "internal");
     }
 
     #[test]
