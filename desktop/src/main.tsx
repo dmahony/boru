@@ -10,6 +10,7 @@ import { t } from "./i18n";
 import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { onboardingStore, useOnboardingStore } from "./onboardingStore";
+import { exitOnboarding } from "./onboardingFlow";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
 import { joinTicketErrorMessage, JOIN_TICKET_COPY, validateJoinTicket } from "./join-ticket";
@@ -133,8 +134,9 @@ function MediaPanel() {
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
-export function JoinTicketForm() {
-  const [input, setInput] = useState("");
+export function JoinTicketForm({ onExit = () => window.close() }: { onExit?: () => void } = {}) {
+  const ticketDraft = useOnboardingStore(state => state.ticket);
+  const [input, setInput] = useState(ticketDraft);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: React.FormEvent) {
@@ -155,15 +157,16 @@ export function JoinTicketForm() {
     <h2 id="join-ticket-heading">Join a room</h2>
     <form onSubmit={submit} noValidate>
       <label htmlFor="join-room-ticket">Room ticket</label>
-      <textarea id="join-room-ticket" value={input} onChange={event => { setInput(event.target.value); setError(""); }} rows={3} autoComplete="off" spellCheck={false} aria-invalid={Boolean(error)} aria-describedby={error ? "join-ticket-error" : undefined} placeholder="Paste a room ticket" />
+      <textarea id="join-room-ticket" value={input} onChange={event => { setInput(event.target.value); onboardingStore.setTicket(event.target.value); setError(""); }} rows={3} autoComplete="off" spellCheck={false} aria-invalid={Boolean(error)} aria-describedby={error ? "join-ticket-error" : undefined} placeholder="Paste a room ticket" />
       <button type="submit" disabled={busy}>{busy ? JOIN_TICKET_COPY.pending : "Join room"}</button>
+      <button type="button" onClick={() => void exitOnboarding(onExit)}>Cancel</button>
     </form>
     {error && <p id="join-ticket-error" className="error" role="alert">{error}</p>}
     <p className="join-ticket-note">Joining a room requires a connection. Ticket entry and validation work offline.</p>
   </section>;
 }
 
-export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
+export function RoomView({ snapshot, onExit = () => window.close() }: { snapshot: AppSnapshotDto; onExit?: () => void }) {
   const rooms = snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
@@ -206,7 +209,7 @@ export function RoomView({ snapshot }: { snapshot: AppSnapshotDto }) {
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation"><JoinTicketForm />{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation"><JoinTicketForm onExit={onExit} />{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
@@ -217,7 +220,7 @@ function BenchmarkPanel() {
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result], { type: "application/json" })); a.download = "media-rendering-linux-webkitgtk.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   return <section aria-label="Benchmark"><h2>WebKitGTK media benchmark (test surface)</h2><button disabled={running} onClick={() => void run()}>{running ? "Benchmark running…" : "Run 5-trial benchmark"}</button>{result && <button onClick={exportJson}>Export raw JSON</button>}<p>One warm-up followed by five trials; media bytes use the real opaque-handle IPC.</p><canvas ref={canvas} width={640} height={360} /><div ref={gallery} className="gallery" /><div ref={video} /><pre id="benchmark-results">{result}</pre></section>;
 }
-function WorkspaceApp() {
+function WorkspaceApp({ onExit = () => window.close() }: { onExit?: () => void } = {}) {
   const [state, setState] = useState<SnapshotState>();
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
@@ -230,7 +233,7 @@ function WorkspaceApp() {
     return () => { window.removeEventListener("focus", resume); document.removeEventListener("visibilitychange", resume); };
   }, []);
   if (state && !state.snapshot.identity && !privacyAcknowledged) {
-    return <PrivacyInformation onContinue={() => setPrivacyAcknowledged(true)} />;
+    return <PrivacyInformation onContinue={() => setPrivacyAcknowledged(true)} onExit={onExit} />;
   }
   return <main className="app-shell">
     <header className="titlebar"><div className="brand"><div className="mark" aria-hidden="true">B</div><span>Boru</span></div><span className="titlebar-caption">Peer-to-peer, by design</span>{endpointId && <code aria-label="Endpoint ID">{endpointId}</code>}<span className="status" role="status">{state ? "Connected" : "Connecting…"}</span></header>
@@ -243,7 +246,7 @@ function WorkspaceApp() {
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
       <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
-        {section === "chats" ? state ? <RoomView snapshot={state.snapshot} /> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <><AppearanceSettings /><AliasSetup /></>}
+        {section === "chats" ? state ? <RoomView snapshot={state.snapshot} onExit={onExit} /> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <><AppearanceSettings /><AliasSetup onExit={onExit} /></>}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />
       </section>
@@ -257,6 +260,8 @@ function IdentityGate() {
   const [startup, setStartup] = useState<Startup>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const displayName = useOnboardingStore(state => state.alias);
+  const onboardingFinished = useOnboardingStore(state => state.finished);
+  useEffect(() => { if (onboardingFinished) setActive(true); }, [onboardingFinished]);
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -290,7 +295,7 @@ function IdentityGate() {
     } catch { onboardingStore.setValidation("alias", "invalid"); setError("Boru couldn't create a profile. Nothing was changed."); }
     finally { setBusy(false); }
   }
-  if (active) return <WorkspaceApp />;
+  if (active) return <WorkspaceApp onExit={() => setActive(false)} />;
   if (!startup) return <main className="identity-screen"><h1>Boru</h1>{error ? <><p role="alert">{error}</p><button onClick={() => void probe()}>Try again</button></> : <p role="status">Checking profiles…</p>}</main>;
   return <main className="identity-screen"><section className="identity-card" aria-labelledby="identity-title">
     <div className="mark" aria-hidden="true">B</div><h1 id="identity-title">{startup.state === "existing" ? "Choose a profile" : "Welcome to Boru"}</h1>
