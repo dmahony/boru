@@ -134,7 +134,7 @@ function MediaPanel() {
   </section>;
 }
 export function JoinTicketForm() {
-  const [input, setInput] = useState("");
+  const input = useOnboardingStore(state => state.ticket);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: React.FormEvent) {
@@ -146,7 +146,7 @@ export function JoinTicketForm() {
     setBusy(true);
     try {
       await invoke("join_ticket", { ticket: validation.ticket });
-      setInput("");
+      onboardingStore.setTicket("");
       appSubscriptions.resync();
     } catch (cause) { setError(joinTicketErrorMessage(cause)); }
     finally { setBusy(false); }
@@ -155,7 +155,7 @@ export function JoinTicketForm() {
     <h2 id="join-ticket-heading">Join a room</h2>
     <form onSubmit={submit} noValidate>
       <label htmlFor="join-room-ticket">Room ticket</label>
-      <textarea id="join-room-ticket" value={input} onChange={event => { setInput(event.target.value); setError(""); }} rows={3} autoComplete="off" spellCheck={false} aria-invalid={Boolean(error)} aria-describedby={error ? "join-ticket-error" : undefined} placeholder="Paste a room ticket" />
+      <textarea id="join-room-ticket" value={input} onChange={event => { onboardingStore.setTicket(event.target.value); setError(""); }} rows={3} autoComplete="off" spellCheck={false} aria-invalid={Boolean(error)} aria-describedby={error ? "join-ticket-error" : undefined} placeholder="Paste a room ticket" />
       <button type="submit" disabled={busy}>{busy ? JOIN_TICKET_COPY.pending : "Join room"}</button>
     </form>
     {error && <p id="join-ticket-error" className="error" role="alert">{error}</p>}
