@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AliasSetup, normalizeAlias, validateAlias } from "./alias-setup";
+import { onboardingStore } from "./onboardingStore";
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -19,7 +20,7 @@ describe("alias validation", () => {
 });
 
 describe("AliasSetup", () => {
-  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.clearAllMocks(); onboardingStore.reset(); });
   beforeEach(() => vi.clearAllMocks());
   it("does not invoke IPC for client-invalid values and shows inline feedback", async () => {
     render(<AliasSetup />);
@@ -35,6 +36,29 @@ describe("AliasSetup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save alias" }));
     await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith("set_alias", { alias: "Ada Lovelace" }));
     expect(await screen.findByText("Alias saved.")).toBeTruthy();
+  });
+  it("confirms before discarding a non-empty draft and resets only after acceptance", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const onExit = vi.fn();
+    render(<AliasSetup onExit={onExit} />);
+    fireEvent.change(screen.getByLabelText("Alias"), { target: { value: "Ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(onboardingStore.getSnapshot().alias).toBe("Ada");
+    expect(onExit).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(onExit).toHaveBeenCalledOnce());
+    expect(onboardingStore.getSnapshot().alias).toBe("");
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+  it("exits an empty alias step without asking for confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    const onExit = vi.fn();
+    render(<AliasSetup onExit={onExit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(onExit).toHaveBeenCalledOnce());
+    expect(confirm).not.toHaveBeenCalled();
   });
   it("renders only allow-listed backend error copy", async () => {
     mockedInvoke.mockRejectedValue({ code: "alias_taken", message: "sensitive backend detail" });

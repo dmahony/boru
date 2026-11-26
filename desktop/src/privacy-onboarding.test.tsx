@@ -1,14 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { onboardingFlow } from "./onboardingFlow";
 import { onboardingStore } from "./onboardingStore";
 import { PrivacyInformation } from "./privacy-onboarding";
 
-const complete = vi.spyOn(onboardingFlow, "complete");
-
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
-  complete.mockReset();
   onboardingStore.reset();
 });
 
@@ -25,6 +22,15 @@ describe("PrivacyInformation", () => {
     expect(confirm).toHaveBeenCalledOnce();
     expect(onboardingStore.getSnapshot().privacyAcknowledged).toBe(false);
     confirm.mockRestore();
+  });
+
+  it("exits an empty privacy step immediately without confirmation", async () => {
+    const onExit = vi.fn();
+    const confirm = vi.spyOn(window, "confirm");
+    render(<PrivacyInformation onExit={onExit} />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(onExit).toHaveBeenCalledOnce());
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("shows the privacy information and advances only on continue", () => {
@@ -49,6 +55,6 @@ describe("PrivacyInformation", () => {
     fireEvent.click(button);
     fireEvent.click(button);
     fireEvent.click(button);
-    expect(complete).toHaveBeenCalledOnce();
+    expect(onboardingStore.getSnapshot().finished).toBe(true);
   });
 });

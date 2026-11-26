@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { onboardingFlow } from "./onboardingFlow";
+import { exitOnboarding, onboardingFlow } from "./onboardingFlow";
 import { onboardingStore, useOnboardingStore } from "./onboardingStore";
 
 export type AliasErrorCode = "alias_invalid_chars" | "alias_too_long" | "alias_too_short" | "alias_reserved" | "alias_taken" | "internal";
@@ -48,7 +48,7 @@ export function AliasSetup({ onExit = () => {} }: { onExit?: () => void } = {}) 
     setSaved(false);
   }
   function cancel() {
-    void onboardingFlow.cancel(() => window.confirm("Discard your onboarding progress and exit?"), onExit);
+    void exitOnboarding(onExit);
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();

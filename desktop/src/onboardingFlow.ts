@@ -29,3 +29,12 @@ export async function cancelOnboarding(
 
 /** Call from all three step components; they share this same lifecycle API. */
 export const onboardingFlow = { complete: completeOnboarding, cancel: cancelOnboarding };
+
+/** The sole confirmation callback shared by every onboarding exit affordance. */
+export function confirmOnboardingDiscard(): boolean {
+  return window.confirm("Discard your onboarding changes and exit?");
+}
+
+export async function exitOnboarding(onExit: () => void): Promise<boolean> {
+  return onboardingFlow.cancel(confirmOnboardingDiscard, onExit);
+}
