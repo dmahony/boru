@@ -89,6 +89,38 @@ pub async fn create_identity(display_name: Option<String>, state: State<'_, Iden
 }
 
 #[tauri::command]
+pub fn set_alias(alias: String, state: State<'_, IdentityState>) -> Result<String, AliasCommandError> {
+    let alias = crate::alias::validate_alias(&alias).map_err(AliasCommandError::from)?;
+    let guard = state.runtime.lock().map_err(|_| AliasCommandError::internal())?;
+    let runtime = guard.as_ref().ok_or_else(AliasCommandError::internal)?;
+    let endpoint = runtime.endpoint().id().to_string();
+    crate::profiles_index::set_alias(&state.data_dir, &endpoint, &alias, || {
+        runtime.storage().kv_set("identity_alias_v1", &alias).map_err(|_| "storage_error".to_owned())
+    }).map_err(|error| if error == "alias_taken" { AliasCommandError { code: "alias_taken", message: "That alias is already in use." } } else { AliasCommandError::internal() })?;
+    Ok(alias)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AliasCommandError { pub code: &'static str, pub message: &'static str }
+impl AliasCommandError {
+    fn internal() -> Self { Self { code: "internal", message: "Unable to save alias." } }
+}
+impl From<crate::alias::AliasError> for AliasCommandError {
+    fn from(error: crate::alias::AliasError) -> Self {
+        let message = match error {
+            crate::alias::AliasError::InvalidChars => "Alias contains unsupported characters.",
+            crate::alias::AliasError::TooLong => "Alias is too long.",
+            crate::alias::AliasError::TooShort => "Alias is too short.",
+            crate::alias::AliasError::Reserved => "That alias is reserved.",
+            crate::alias::AliasError::Taken => "That alias is already in use.",
+            crate::alias::AliasError::Internal => "Unable to save alias.",
+        };
+        Self { code: error.code(), message }
+    }
+}
+
+#[tauri::command]
 pub fn update_alias(display_name: String, state: State<'_, IdentityState>) -> Result<String, String> {
     let name = display_name.trim();
     if name.is_empty() || name.len() > 80 { return Err("invalid_param".to_owned()); }
