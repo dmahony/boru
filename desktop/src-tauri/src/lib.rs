@@ -97,6 +97,7 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
     runtime: Arc<Mutex<Option<DesktopRuntime>>>,
+    runtime_handles: Arc<Mutex<Option<boru_core::desktop_runtime::DesktopRuntimeHandles>>>,
     page_requests: Arc<Mutex<HashMap<String, page_cancel::RequestCancel>>>,
     sent_command_ids: Arc<Mutex<std::collections::HashSet<String>>>,
 }
@@ -205,17 +206,47 @@ async fn send_message(state: State<'_, AppState>, args: SendMessageArgs) -> Resu
                 boru_core::application_commands::CommandErrorCode::Unavailable => bridge::AppError::Internal(error.message.into()),
             }),
         };
-        Ok((prepared, runtime.room_sender_session()))
+        Ok((prepared, runtime.room_sender_session(), runtime.storage().clone()))
     }).await;
-    let (prepared, session) = match admitted {
+    let (prepared, session, storage) = match admitted {
         Ok(Ok(value)) => value,
         Ok(Err(error)) => { release_key(); return Err(error); }
         Err(error) => { release_key(); return Err(db_error(error)); }
     };
     let hash = prepared.message_hash;
-    if session.broadcast(conversation_id, prepared.encoded.to_vec()).await.is_err() {
+    let envelope_hash = prepared.envelope_hash;
+    let event_id = prepared.event_id;
+    if let Err(error) = session.broadcast(conversation_id, prepared.encoded.to_vec()).await {
+        let error_text = error.to_string();
+        let storage_for_error = storage.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || storage_for_error.record_outgoing_delivery_error(event_id, &error_text)).await;
         release_key();
         return Err(bridge::AppError::Internal("room broadcast failed".into()));
+    }
+    let storage_for_sent = storage.clone();
+    tauri::async_runtime::spawn_blocking(move || storage_for_sent.mark_outgoing_sent(event_id))
+        .await.map_err(db_error)?.map_err(db_error)?;
+    {
+        let runtime = state.runtime.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = runtime.lock().map_err(db_error)?;
+            let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+            let message_store = runtime.message_store();
+            let updated = message_store
+                .update_message_delivery_state_monotonic(&envelope_hash, "sent")
+                .map_err(db_error)?;
+            let row = message_store
+                .find_message_by_hash(&envelope_hash)
+                .map_err(db_error)?
+                .ok_or_else(|| bridge::AppError::Internal("sent message projection missing".into()))?;
+            if updated {
+                runtime.publish_ui_event(boru_core::ui_events::UiEvent::DeliveryStateChanged {
+                    message_id: row.id,
+                    state: boru_core::chat_history::DeliveryState::Sent,
+                }).map_err(db_error)?;
+            }
+            Ok::<_, bridge::AppError>(())
+        }).await.map_err(db_error)??;
     }
     Ok(SendMessageResponse { event_id: prepared.event_id, message_hash: hash.iter().map(|byte| format!("{byte:02x}")).collect() })
 }
@@ -395,10 +426,13 @@ fn load_messages_page(
             body,
             delivery_status: match delivery_state.to_ascii_lowercase().as_str() {
                 "queued" => Some(bridge::dto::DeliveryStatusDto::Queued),
-                "sent" => Some(bridge::dto::DeliveryStatusDto::Sent),
-                "delivered" => Some(bridge::dto::DeliveryStatusDto::Delivered),
+                "host_accepted" | "sent" | "awaiting_recipient" | "retryable_failure"
+                | "ambiguous_timeout" => Some(bridge::dto::DeliveryStatusDto::Sent),
+                "room_published" | "recipient_acknowledged" | "delivered" | "acked" => {
+                    Some(bridge::dto::DeliveryStatusDto::Delivered)
+                }
                 "seen" => Some(bridge::dto::DeliveryStatusDto::Seen),
-                "failed" => Some(bridge::dto::DeliveryStatusDto::Failed),
+                "failed" | "rejected" => Some(bridge::dto::DeliveryStatusDto::Failed),
                 _ => None,
             },
         });
@@ -559,10 +593,14 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 }
 
 pub fn run() {
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
+            runtime_handles: Arc::new(Mutex::new(None)),
             page_requests: Arc::new(Mutex::new(HashMap::new())),
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
         })
@@ -572,6 +610,22 @@ pub fn run() {
             diagnostics_test::test_diagnostics_ping
         ])
         .setup(|app| {
+            if let Some(log_path) = std::env::var_os("BORU_DESKTOP_LOG") {
+                let mut options = std::fs::OpenOptions::new();
+                options.create(true).append(true);
+                #[cfg(unix)]
+                options.mode(0o600);
+                let file = options.open(&log_path).map_err(|error| {
+                    anyhow::anyhow!("open desktop log {}: {error}", PathBuf::from(&log_path).display())
+                })?;
+                let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+                tracing_subscriber::fmt()
+                    .with_env_filter(filter)
+                    .with_writer(file)
+                    .try_init()
+                    .map_err(|error| anyhow::anyhow!("initialize desktop tracing subscriber: {error}"))?;
+            }
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.
             let data_dir: PathBuf = app
@@ -579,12 +633,14 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| anyhow::anyhow!("resolve Boru profile directory: {error}"))?;
             let runtime_state = app.state::<AppState>().runtime.clone();
-            app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone() });
+            let runtime_handles = app.state::<AppState>().runtime_handles.clone();
+            app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone(), runtime_handles: runtime_handles.clone() });
             if identity::probe(&data_dir).map_err(|error| anyhow::anyhow!("identity startup probe failed: {error}"))? == StartupState::Existing {
                 let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
                 let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
-                let (runtime, _handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
+                let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
+                *runtime_handles.lock().map_err(|_| anyhow::anyhow!("Boru runtime handles lock poisoned"))? = Some(handles);
                 let mut receiver = runtime.subscribe_sequenced_ui_events();
                 *runtime_state.lock().map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
                 let handle = app.handle().clone();
