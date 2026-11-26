@@ -377,6 +377,7 @@ pub mod conversations;
 /// instead of generating a new one each time.
 #[cfg(feature = "net")]
 pub mod room;
+pub mod room_ticket_join;
 
 /// Transient multi-room state for the chat frontends.
 ///
