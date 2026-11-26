@@ -11194,97 +11194,52 @@ impl IcedChat {
                 // asynchronous task.  Previously an empty/malformed field
                 // was parsed inside the task, so clicking the button gave no
                 // immediate feedback and looked like a no-op.
-                let ticket_input = self.join_ticket_input.trim();
-                if ticket_input.is_empty() {
-                    self.ticket_join_validation_error(crate::i18n::t("discover.ticket_empty"));
-                    return iced::Task::none();
-                }
-                let managed_invitation_v2 = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitationV2::PREFIX) {
-                    match boru_core::chat_core::protocol::ManagedRoomInvitationV2::parse(ticket_input) {
-                        Ok(invitation) => Some(invitation),
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Invalid recipient-bound invitation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
-                } else { None };
-                let managed_invitation = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitation::PREFIX) {
-                    match boru_core::chat_core::protocol::ManagedRoomInvitation::parse(ticket_input) {
-                        Ok(invitation) => Some(invitation),
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Invalid owner-bound invitation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
-                } else { None };
-                let ticket = if let Some(invitation) = managed_invitation_v2.as_ref() {
-                    invitation.ticket.clone()
-                } else if let Some(invitation) = managed_invitation.as_ref() {
-                    invitation.ticket.clone()
-                } else {
-                    match RoomInvitation::parse(ticket_input) {
-                        Ok(RoomInvitation::Stable(invite)) => Ticket {
-                            topic: invite.topic,
-                            peers: Vec::new(),
-                            discovery_secret: Some(invite.discovery_secret),
-                        },
-                        Ok(RoomInvitation::Legacy(ticket)) => ticket,
-                        Err(e) => {
-                            self.ticket_join_validation_error(crate::i18n::t_args("discover.ticket_invalid", &[("error", &e.to_string())]));
-                            return iced::Task::none();
-                        }
+                let ticket_input = self.join_ticket_input.trim().to_string();
+                // Single source of truth for ticket parsing, managed-room
+                // authorisation and the topic/peers/discovery-secret plan is
+                // boru_core::room_ticket_join; the Iced layer must not keep a
+                // second copy of that logic.
+                let plan = match boru_core::room_ticket_join::plan_ticket_join(
+                    &ticket_input,
+                    self.storage.as_ref(),
+                ) {
+                    Ok(plan) => plan,
+                    Err(error) => {
+                        let message = match error {
+                            boru_core::room_ticket_join::TicketJoinError::Empty => {
+                                crate::i18n::t("discover.ticket_empty")
+                            }
+                            boru_core::room_ticket_join::TicketJoinError::Invalid => {
+                                crate::i18n::t("discover.ticket_invalid_malformed")
+                            }
+                            boru_core::room_ticket_join::TicketJoinError::NotAuthorized => {
+                                crate::i18n::t("discover.ticket_not_authorized")
+                            }
+                            boru_core::room_ticket_join::TicketJoinError::Internal => {
+                                crate::i18n::t("discover.ticket_internal")
+                            }
+                        };
+                        self.ticket_join_validation_error(message);
+                        return iced::Task::none();
                     }
                 };
-                if let Some(invitation) = managed_invitation_v2.as_ref() {
-                    let Some(storage) = self.storage.as_ref() else {
-                        self.ticket_join_validation_error("SQLite storage unavailable; managed room cannot be joined".into());
-                        return iced::Task::none();
-                    };
-                    if let Err(error) = storage.accept_room_authorization_invitation_v2(invitation) {
-                        self.ticket_join_validation_error(format!("Could not accept recipient-bound invitation: {error}"));
-                        return iced::Task::none();
-                    }
-                    match storage.load_room_authorization(&ticket.topic) {
-                        Ok(Some((state, _))) => { self.room_authorization.insert(ticket.topic, state); }
-                        Ok(None) => {
-                            self.ticket_join_validation_error("Managed-room policy is missing; access remains denied".into());
-                            return iced::Task::none();
-                        }
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Managed-room policy failed validation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
-                } else if let Some(invitation) = managed_invitation.as_ref() {
-                    let Some(storage) = self.storage.as_ref() else {
-                        self.ticket_join_validation_error("SQLite storage unavailable; managed room cannot be joined".into());
-                        return iced::Task::none();
-                    };
-                    if let Err(error) = storage.accept_room_authorization_bootstrap(
-                        &ticket.topic, &invitation.bootstrap, invitation.bootstrap.owner,
-                    ) {
-                        self.ticket_join_validation_error(format!("Could not pin managed-room owner root: {error}"));
-                        return iced::Task::none();
-                    }
-                    match storage.load_room_authorization(&ticket.topic) {
-                        Ok(Some((state, _))) => { self.room_authorization.insert(ticket.topic, state); }
-                        Ok(None) => {
-                            self.ticket_join_validation_error("Managed-room policy is missing; access remains denied".into());
-                            return iced::Task::none();
-                        }
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Managed-room policy failed validation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
+                let plan_authorization = plan.authorization.clone();
+                let ticket = Ticket {
+                    topic: plan.topic,
+                    peers: plan.peers.clone(),
+                    discovery_secret: plan.discovery_secret.clone(),
+                };
+                if let Some(state) = plan_authorization {
+                    // Managed rooms fail closed: the planner already accepted
+                    // and persisted the authorisation state, so only the cache
+                    // insert remains here — exactly where the inline flow put
+                    // it before.
+                    self.room_authorization.insert(ticket.topic, state);
                 }
 
-                if boru_core::discovery_topic::topic_kind(ticket.topic)
-                    == boru_core::discovery_topic::TopicKind::Discovery
-                {
-                    self.ticket_join_validation_error(crate::i18n::t("discover.ticket_discovery"));
-                    return iced::Task::none();
-                }
+                // `plan_ticket_join` already rejects discovery-service topics
+                // with `TicketJoinError::Invalid`, so no second topic-kind
+                // check is needed here.
 
                 // Show progress while subscribe_and_join waits for the
                 // bootstrap peer.  Any connection error is converted to
