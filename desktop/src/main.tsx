@@ -257,6 +257,8 @@ function IdentityGate() {
   const [startup, setStartup] = useState<Startup>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const displayName = useOnboardingStore(state => state.alias);
+  const onboardingFinished = useOnboardingStore(state => state.finished);
+  useEffect(() => { if (onboardingFinished) setActive(true); }, [onboardingFinished]);
   const [confirmCreate, setConfirmCreate] = useState(false);
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
