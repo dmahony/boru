@@ -86,6 +86,14 @@ describe("CreateShareTunnelDialog", () => {
     invoke.mockImplementation(async (command: string) => { if (command === "scan_local_services") return services; if (command === "list_trusted_peers") return peers; if (command === "submit_tunnel_offer") throw "untrusted_peer"; });
     await userEvent.setup().click(screen.getByRole("button", { name: "Share tunnel" }));
     expect(await screen.findByText("This contact is no longer trusted. Choose a trusted contact and try again.")).toBeTruthy();
+
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "scan_local_services") return services;
+      if (command === "list_trusted_peers") return peers;
+      if (command === "submit_tunnel_offer") throw "network_unavailable";
+    });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Share tunnel" }));
+    expect(await screen.findByText("The tunnel offer could not be sent. Check your connection and try again.")).toBeTruthy();
   });
 
   it("prevents a duplicate submission while the first offer is pending", async () => {
