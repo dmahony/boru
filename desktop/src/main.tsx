@@ -10,6 +10,7 @@ import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } fro
 import { runRealMediaBenchmark } from "./media-benchmark";
 import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
 import { HomeDashboard } from "./HomeDashboard";
+import { PublicLobby } from "./PublicLobby";
 import { PrivacyInformation } from "./privacy-onboarding";
 import { t } from "./i18n";
 import "./style.css";
@@ -229,8 +230,9 @@ function BenchmarkPanel() {
 }
 function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
-  const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
+  const [section, setSection] = useState<"chats" | "lobby" | "media" | "settings">("chats");
   const [uiPreferences, setUiPreferences] = useState<UiPreferences | null>(null);
+  const [activeRoomToOpen, setActiveRoomToOpen] = useState<string | null>(null);
   const resumedSession = useRef(false);
   const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
@@ -248,7 +250,7 @@ function WorkspaceApp() {
       return next;
     });
   }
-  function navigate(next: "chats" | "media" | "settings") { setSection(next); persistPreferences({ activeNavigation: next }); }
+  function navigate(next: "chats" | "lobby" | "media" | "settings") { setSection(next); if (next !== "lobby") persistPreferences({ activeNavigation: next }); }
   useEffect(() => {
     const resume = () => appSubscriptions.resync();
     window.addEventListener("focus", resume);
@@ -261,12 +263,13 @@ function WorkspaceApp() {
       <nav className="navigation" aria-label="Main navigation">
         <span className="nav-label">WORKSPACE</span>
         <button className={section === "chats" ? "nav-item active" : "nav-item"} aria-current={section === "chats" ? "page" : undefined} onClick={() => navigate("chats")}><span aria-hidden="true">◉</span> Chats</button>
+        <button className={section === "lobby" ? "nav-item active" : "nav-item"} aria-current={section === "lobby" ? "page" : undefined} onClick={() => navigate("lobby")}><span aria-hidden="true">⌕</span> Discover rooms</button>
         <button className={section === "media" ? "nav-item active" : "nav-item"} aria-current={section === "media" ? "page" : undefined} onClick={() => navigate("media")}><span aria-hidden="true">▧</span> Shared media</button>
         <button className={section === "settings" ? "nav-item active" : "nav-item"} aria-current={section === "settings" ? "page" : undefined} onClick={() => navigate("settings")}><span aria-hidden="true">⚙</span> Settings</button>
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
-      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
-        {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
+      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "lobby" ? "Room discovery" : section === "media" ? "Shared media" : "Settings"}>
+        {section === "lobby" ? <PublicLobby onOpen={room => { setActiveRoomToOpen(room.id); setSection("chats"); }} /> : section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={activeRoomToOpen ?? (uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null)} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />
       </section>
