@@ -28,6 +28,21 @@ pub struct UiPreferences {
     pub remember_window_geometry: bool,
     #[serde(default = "default_true")]
     pub reopen_last_conversation: bool,
+    /// Per-conversation notification policy. Missing entries follow by default.
+    pub notifications: HashMap<String, ConversationNotificationPreference>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConversationNotificationPreference {
+    pub muted: bool,
+    pub following: bool,
+    pub show_preview: bool,
+}
+impl Default for ConversationNotificationPreference {
+    fn default() -> Self {
+        Self { muted: false, following: true, show_preview: false }
+    }
 }
 fn default_true() -> bool { true }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -188,6 +203,19 @@ pub fn restore_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notification_mute_preference_roundtrips_after_toggle() {
+        let d = tempfile::tempdir().unwrap();
+        let mut prefs = UiPreferences::default();
+        prefs.notifications.insert("room-a".into(), ConversationNotificationPreference::default());
+        save(d.path(), &prefs).unwrap();
+        let mut loaded = load(d.path()).unwrap();
+        assert!(!loaded.notifications["room-a"].muted);
+        loaded.notifications.get_mut("room-a").unwrap().muted = true;
+        save(d.path(), &loaded).unwrap();
+        assert!(load(d.path()).unwrap().notifications["room-a"].muted);
+    }
+
     #[test]
     fn per_profile_directories_are_independent_and_roundtrip() {
         let d = tempfile::tempdir().unwrap();
