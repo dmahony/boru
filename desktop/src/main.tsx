@@ -13,6 +13,8 @@ import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPref
 import { HomeDashboard } from "./HomeDashboard";
 import { PrivacyInformation } from "./privacy-onboarding";
 import { t } from "./i18n";
+import { VirtualTimeline } from "./virtual-timeline";
+import { loadOlderPage, prependOlder } from "./timeline-state";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
@@ -151,6 +153,10 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const conversations = selectConversations(snapshot);
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
+  const [pageCursor, setPageCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [followLatest, setFollowLatest] = useState(true);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
@@ -175,8 +181,23 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     if (entry) { const next = { ...drafts }; if (entry.text) next[entry.id] = entry.text; else delete next[entry.id]; persistDrafts(next); }
   }, []);
   async function loadRoom(room: RoomDto) {
-    const opened = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
+    const opened = await invoke<{ messages: MessageDto[]; nextCursor?: string | null }>("open_room", { conversationId: room.id });
     setMessages(opened.messages.slice().reverse());
+    setPageCursor(opened.nextCursor ?? null);
+  }
+  async function loadOlder() {
+    if (!selected || !pageCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    const el = messagesRef.current;
+    const oldHeight = el?.scrollHeight ?? 0;
+    const oldTop = el?.scrollTop ?? 0;
+    try {
+      const page = await loadOlderPage(selected.id, pageCursor, crypto.randomUUID());
+      setMessages(current => prependOlder(current, page.items));
+      setPageCursor(page.next_cursor);
+      requestAnimationFrame(() => { if (el) el.scrollTop = oldTop + el.scrollHeight - oldHeight; });
+    } catch (cause) { setError(String(cause)); }
+    finally { setLoadingOlder(false); }
   }
   async function openRoom(room: RoomDto, markRead = true) {
     setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
@@ -223,7 +244,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   }
   return <section className="chat-shell" aria-label="Conversations" aria-roledescription="chat">
     <nav className="room-list" aria-label="Conversation navigation"><h2>Conversations</h2>{conversations.length === 0 ? <p className="empty">No conversations yet.</p> : conversations.map(row => <button key={`${row.kind}:${row.id}`} data-conversation-id={row.id} className={selected?.id === row.id ? "room active" : "room"} aria-current={selected?.id === row.id ? "page" : undefined} onClick={() => openConversation(row)}><span className="conversation-label"><strong>{row.title}</strong><small>{row.kind === "direct" ? "Direct message" : "Room"}{row.subtitle ? ` · ${row.subtitle}` : ""}</small></span>{row.unreadCount > 0 && <b aria-label={`${row.unreadCount} unread`}>{row.unreadCount}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div ref={messagesRef} className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : <><button disabled={!pageCursor || loadingOlder} onClick={() => void loadOlder()}>{loadingOlder ? "Loading older messages…" : pageCursor ? "Load older messages" : "Beginning of history"}</button><VirtualTimeline messages={messages} onLoadOlder={() => {}} hasOlder={false} loadingOlder={loadingOlder} onNearBottomChange={setFollowLatest} /></>}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
