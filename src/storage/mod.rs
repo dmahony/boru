@@ -689,6 +689,33 @@ impl Storage {
         })
     }
 
+    /// Every persisted room membership, oldest join first.
+    ///
+    /// This is the read half of the membership table: a restarted runtime (or
+    /// a lifecycle proof) can assert which rooms this profile has joined
+    /// without going through the in-memory sender map, which does not survive
+    /// a restart.
+    pub fn room_memberships(&self) -> Result<Vec<TopicId>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT topic FROM room_memberships ORDER BY joined_at_ms ASC")
+                .map_err(|error| anyhow::anyhow!(error))?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, Vec<u8>>(0))
+                .map_err(|error| anyhow::anyhow!(error))?;
+            let mut topics = Vec::new();
+            for row in rows {
+                let raw = row.map_err(|error| anyhow::anyhow!(error))?;
+                let bytes: [u8; 32] = raw
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("room_memberships topic is not 32 bytes"))?;
+                topics.push(TopicId::from_bytes(bytes));
+            }
+            Ok(topics)
+        })
+    }
+
     /// Return the raw [`rusqlite::Connection`] (locked) for advanced use.
     /// Prefer the typed repository methods when possible.
     pub fn with_conn<F, T>(&self, f: F) -> Result<T>

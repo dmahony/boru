@@ -373,6 +373,11 @@ path = "tests/room_e2e.rs"
 required-features = ["net", "test-utils"]
 
 [[test]]
+name = "room_lifecycle"
+path = "tests/room_lifecycle.rs"
+required-features = ["net", "test-utils"]
+
+[[test]]
 name = "call_audio_integration"
 path = "tests/call_audio_integration.rs"
 required-features = ["voice-calls"]

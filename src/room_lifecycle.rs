@@ -45,9 +45,21 @@ pub async fn leave_room(runtime: &DesktopRuntime, topic: TopicId) -> Result<()> 
     Ok(())
 }
 
-/// Query the current public-room directory snapshot.
-pub fn directory_query(directory: &crate::room_directory::RoomDirectory) -> Vec<crate::room_directory::DirectoryEntry> {
-    directory.snapshot()
+/// Query the runtime's live public-room directory.
+///
+/// Reads the cache the discovery layer populates through
+/// [`DesktopRuntime::apply_room_advertisement`] rather than snapshotting a
+/// caller-supplied [`RoomDirectory`](crate::room_directory::RoomDirectory):
+/// a static snapshot handed in by the caller cannot be exercised against live
+/// state, so it proves nothing about what the UI would render.
+pub fn directory_query(
+    runtime: &DesktopRuntime,
+) -> Result<Vec<crate::room_directory::DirectoryEntry>> {
+    let room_directory = runtime.room_directory();
+    let directory = room_directory
+        .lock()
+        .map_err(|_| anyhow!("room directory lock poisoned"))?;
+    Ok(directory.snapshot())
 }
 
 #[cfg(test)]
