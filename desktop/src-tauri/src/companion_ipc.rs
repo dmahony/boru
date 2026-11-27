@@ -166,12 +166,8 @@ pub fn companion_list(state: State<'_, AppState>) -> Result<Vec<DeviceDto>, AppE
         .map_err(map_error)?
         .into_iter()
         .map(|d| DeviceDto {
-            registration_id: d
-                .registration_id
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect(),
-            device_id: d.device_id.iter().map(|b| format!("{b:02x}")).collect(),
+            registration_id: d.registration_id,
+            device_id: d.device_id,
             grant_revision: d.grant_revision,
             revoked: d.revoked,
         })
@@ -184,6 +180,6 @@ pub fn companion_revoke(
 ) -> Result<ActionResponse, AppError> {
     let id = decode_id(&request.registration_id, "registrationId")?;
     Ok(ActionResponse {
-        changed: manager(&state)?.revoke_device(&id).map_err(map_error)?,
+        changed: manager(&state)?.revoke(&id).map_err(map_error)?,
     })
 }
