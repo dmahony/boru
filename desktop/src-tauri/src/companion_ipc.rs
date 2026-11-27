@@ -101,7 +101,7 @@ fn map_error(error: boru_core::companion_protocol::CompanionLinkError) -> AppErr
 }
 
 #[tauri::command]
-pub fn companion_invite(
+pub fn create_companion_invitation(
     state: State<'_, AppState>,
     request: InviteRequest,
 ) -> Result<InviteResponse, AppError> {
@@ -140,7 +140,7 @@ pub fn companion_claim_status(
     })
 }
 #[tauri::command]
-pub fn companion_approve(
+pub async fn approve_companion_claim(
     state: State<'_, AppState>,
     request: ClaimRequest,
 ) -> Result<ActionResponse, AppError> {
@@ -150,7 +150,7 @@ pub fn companion_approve(
     })
 }
 #[tauri::command]
-pub fn companion_deny(
+pub fn deny_companion_claim(
     state: State<'_, AppState>,
     request: ClaimRequest,
 ) -> Result<ActionResponse, AppError> {

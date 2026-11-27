@@ -151,22 +151,22 @@ impl MessageStore {
         Ok(changed != 0)
     }
 
-    pub fn list_companion_devices(&self) -> Result<Vec<DeviceRegistration>> {
+    /// List durable companion registrations, including revoked devices.
+    pub fn device_registrations(&self) -> Result<Vec<DeviceRegistration>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT registration_id, device_id, grant_revision, revoked FROM device_registrations ORDER BY created_at_ms")
-            .std_context("prepare companion device listing")?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(DeviceRegistration {
-                    registration_id: row.get(0)?,
-                    device_id: row.get(1)?,
-                    grant_revision: row.get(2)?,
-                    revoked: row.get::<_, i64>(3)? != 0,
-                })
+        let mut statement = conn.prepare(
+            "SELECT registration_id, device_id, grant_revision, revoked FROM device_registrations ORDER BY created_at_ms, registration_id",
+        ).std_context("prepare companion registration list")?;
+        let rows = statement.query_map([], |row| {
+            Ok(DeviceRegistration {
+                registration_id: row.get(0)?,
+                device_id: row.get(1)?,
+                grant_revision: row.get(2)?,
+                revoked: row.get::<_, i64>(3)? != 0,
             })
-            .std_context("query companion device listing")?;
+        }).std_context("query companion registrations")?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
-            .std_context("read companion device listing")
+            .std_context("read companion registrations")
     }
     pub fn device_registration(
         &self,
@@ -611,6 +611,38 @@ mod tests {
                 .unwrap()
                 .revoked
         );
+    }
+
+    #[test]
+    fn device_registrations_lists_revoked_devices_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.db");
+        {
+            let store = MessageStore::open(&path).unwrap();
+            store.register_device(b"reg-keep", b"device-keep").unwrap();
+            store.register_device(b"reg-gone", b"device-gone").unwrap();
+            assert!(store.revoke_device(b"reg-gone").unwrap());
+        }
+        let store = MessageStore::open(&path).unwrap();
+        let registrations = store.device_registrations().unwrap();
+        assert_eq!(registrations.len(), 2);
+        let revoked: Vec<_> = registrations
+            .iter()
+            .filter(|entry| entry.revoked)
+            .map(|entry| entry.registration_id.clone())
+            .collect();
+        assert_eq!(revoked, vec![b"reg-gone".to_vec()]);
+        // Revocation is not a delete: the durable row survives a reload.
+        assert!(store
+            .device_registration(b"reg-gone")
+            .unwrap()
+            .unwrap()
+            .revoked);
+        assert!(!store
+            .device_registration(b"reg-keep")
+            .unwrap()
+            .unwrap()
+            .revoked);
     }
 
     #[test]
