@@ -1225,6 +1225,81 @@ mod tests {
         (server, router, policy)
     }
 
+    /// Real endpoint + production handler + file-backed SQLite state for pairing tests.
+    struct CompanionIpcHarness {
+        _directory: tempfile::TempDir,
+        store: MessageStore,
+        manager: CompanionLinkManager,
+        server: Endpoint,
+        router: Router,
+        client: Endpoint,
+    }
+
+    impl CompanionIpcHarness {
+        async fn new() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let store = MessageStore::open(directory.path().join("companion-test.sqlite3"))
+                .unwrap();
+            let manager = CompanionLinkManager::new(Some(store.clone()), true);
+            let server = Endpoint::bind(presets::Minimal).await.unwrap();
+            let router = Router::builder(server.clone())
+                .accept(
+                    COMPANION_ALPN,
+                    CompanionProtocolHandler::new(CompanionPolicy::new(), true)
+                        .with_link_manager(manager.clone()),
+                )
+                .spawn();
+            let client = Endpoint::bind(presets::Minimal).await.unwrap();
+            Self { _directory: directory, store, manager, server, router, client }
+        }
+
+        /// Create and wire-encode an invitation as the desktop would for its QR.
+        fn create_encoded_invitation(&self) -> (CompanionInvitation, String) {
+            let invitation = self.manager
+                .create_invitation(self.server.id().to_string(), Vec::new(), unix_now_ms().max(0) as u64)
+                .unwrap();
+            let encoded = invitation.encode().unwrap();
+            (invitation, encoded)
+        }
+
+        /// Have the independent endpoint claim the encoded invitation via IPC.
+        async fn claim_from_second_endpoint(&self, encoded: String) -> CompanionResponse {
+            round_trip(&self.client, &self.router, &CompanionRequest::InvitationClaim {
+                invitation: encoded,
+                device_name: "test companion".into(),
+            }).await
+        }
+    }
+
+    #[tokio::test]
+    async fn reusable_ipc_harness_claims_and_persists_device_state() {
+        let harness = CompanionIpcHarness::new().await;
+        let (invitation, encoded) = harness.create_encoded_invitation();
+        assert_eq!(
+            CompanionInvitation::decode(&encoded).unwrap().invitation_id,
+            invitation.invitation_id
+        );
+
+        let response = harness.claim_from_second_endpoint(encoded).await;
+        assert!(matches!(response, CompanionResponse::PairingCode { .. }));
+        assert_eq!(harness.manager.claim_status(&invitation.invitation_id), "pending");
+        assert_eq!(
+            harness.manager.approve(invitation.invitation_id, true).unwrap(),
+            true
+        );
+        let registration = harness
+            .store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .expect("approval must persist the device registration");
+        assert_eq!(registration.device_id, harness.client.id().as_bytes());
+        assert!(!registration.revoked);
+
+        harness.client.close().await;
+        harness.server.close().await;
+        harness.router.shutdown().await.unwrap();
+    }
+
     async fn round_trip(
         client: &Endpoint,
         router: &Router,
