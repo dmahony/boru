@@ -348,9 +348,41 @@ pub enum CompanionLinkError {
 struct PendingClaim {
     invitation_id: [u8; 16],
     device_key: EndpointId,
+    device_name: String,
     comparison_code: String,
     approved: bool,
     rejected: bool,
+}
+
+/// Read-only view of one pairing claim for the desktop UI.
+///
+/// Carries no invitation secret and no bearer material: only what the user
+/// needs to compare the on-screen code and choose approve or deny.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionClaimView {
+    /// Invitation the claim belongs to (the durable registration id), hex.
+    pub invitation_id: String,
+    /// Claiming device endpoint, hex-encoded.
+    pub device_key: String,
+    /// Self-reported device name supplied with the claim.
+    pub device_name: String,
+    /// Six-digit comparison code shown on both devices.
+    pub comparison_code: String,
+    /// `pending`, `approved`, or `rejected`.
+    pub status: &'static str,
+}
+
+/// Read-only view of one paired companion device for the desktop UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionDeviceView {
+    /// Durable registration id, hex-encoded.
+    pub registration_id: String,
+    /// Paired device endpoint, hex-encoded.
+    pub device_id: String,
+    /// Monotonic grant revision; increments on every grant or revoke.
+    pub grant_revision: i64,
+    /// Whether the pairing is still usable.
+    pub revoked: bool,
 }
 
 #[derive(Default)]
@@ -431,7 +463,7 @@ impl CompanionLinkManager {
         &self,
         encoded: &str,
         device_key: EndpointId,
-        _device_name: &str,
+        device_name: &str,
         now_ms: u64,
     ) -> Result<String, CompanionLinkError> {
         if !*self.enabled.lock().unwrap() {
@@ -468,6 +500,7 @@ impl CompanionLinkManager {
             PendingClaim {
                 invitation_id: invitation.invitation_id,
                 device_key,
+                device_name: device_name.to_string(),
                 comparison_code: code.clone(),
                 approved: false,
                 rejected: false,
@@ -517,6 +550,101 @@ impl CompanionLinkManager {
             Some(_) => "pending",
             None => "unknown",
         }
+    }
+
+    /// List every claim for the desktop pairing UI, newest first.
+    ///
+    /// Returns no secrets: only the comparison code, the device name the claim
+    /// supplied, and the claim status.
+    pub fn list_pending_claims(&self) -> Vec<CompanionClaimView> {
+        let state = self.state.lock().unwrap();
+        let mut claims: Vec<CompanionClaimView> = state
+            .claims
+            .values()
+            .map(|claim| CompanionClaimView {
+                invitation_id: hex::encode(claim.invitation_id),
+                device_key: hex::encode(claim.device_key.as_bytes()),
+                device_name: claim.device_name.clone(),
+                comparison_code: claim.comparison_code.clone(),
+                status: if claim.rejected {
+                    "rejected"
+                } else if claim.approved {
+                    "approved"
+                } else {
+                    "pending"
+                },
+            })
+            .collect();
+        claims.sort_by(|a, b| b.invitation_id.cmp(&a.invitation_id));
+        claims
+    }
+
+    /// Deny a claim and guarantee no durable registration survives it.
+    ///
+    /// Deny is the destructive counterpart of `approve`: the claim is marked
+    /// rejected and any registration row already written for that invitation is
+    /// revoked in the same call, so a denied device can never hold a grant.
+    /// Returns `false` once denied. An already-approved claim is not deniable
+    /// and reports `UnknownClaim`; revocation is
+    /// [`CompanionLinkManager::revoke`].
+    pub fn deny(&self, invitation_id: [u8; 16]) -> Result<bool, CompanionLinkError> {
+        let mut state = self.state.lock().unwrap();
+        let claim = state
+            .claims
+            .get_mut(&invitation_id)
+            .ok_or(CompanionLinkError::UnknownClaim)?;
+        if claim.approved {
+            return Err(CompanionLinkError::UnknownClaim);
+        }
+        claim.rejected = true;
+        if let Some(store) = &self.store {
+            store
+                .revoke_device(&claim.invitation_id)
+                .map_err(|_| CompanionLinkError::Persistence)?;
+        }
+        Ok(false)
+    }
+
+    /// List the durable paired devices; revoked registrations are excluded.
+    pub fn list_devices(&self) -> Result<Vec<CompanionDeviceView>, CompanionLinkError> {
+        let Some(store) = &self.store else {
+            return Ok(Vec::new());
+        };
+        let registrations = store
+            .list_device_registrations()
+            .map_err(|_| CompanionLinkError::Persistence)?;
+        Ok(registrations
+            .into_iter()
+            .map(|registration| CompanionDeviceView {
+                registration_id: hex::encode(&registration.registration_id),
+                device_id: hex::encode(&registration.device_id),
+                grant_revision: registration.grant_revision,
+                revoked: registration.revoked,
+            })
+            .collect())
+    }
+
+    /// Revoke a paired device. Returns whether a live grant was withdrawn.
+    ///
+    /// Revocation goes through the store transition layer, which bumps the
+    /// grant revision and keeps the row (tombstoned) so a later re-registration
+    /// cannot silently resurrect it.
+    pub fn revoke(&self, registration_id: &[u8]) -> Result<bool, CompanionLinkError> {
+        let Some(store) = &self.store else {
+            return Ok(false);
+        };
+        let revoked = store
+            .revoke_device(registration_id)
+            .map_err(|_| CompanionLinkError::Persistence)?;
+        if revoked && registration_id.len() == 16 {
+            let mut id = [0; 16];
+            id.copy_from_slice(registration_id);
+            if let Some(claim) = self.state.lock().unwrap().claims.get_mut(&id) {
+                claim.rejected = true;
+                claim.approved = false;
+            }
+        }
+        Ok(revoked)
     }
 }
 
@@ -1412,6 +1540,87 @@ mod tests {
         };
         assert!(value["items"].as_array().unwrap().is_empty());
         assert_eq!(value["end"], true);
+    }
+
+    #[test]
+    fn list_pending_claims_reports_name_and_status_without_secrets() {
+        let manager = CompanionLinkManager::new(None, true);
+        let first = manager
+            .create_invitation("host".into(), vec![], 1_000)
+            .unwrap();
+        let first_wire = first.encode().unwrap();
+        let device = iroh::SecretKey::generate().public();
+        let code = manager
+            .claim(&first_wire, device, "Pixel 8", 1_001)
+            .unwrap();
+        let claims = manager.list_pending_claims();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].device_name, "Pixel 8");
+        assert_eq!(claims[0].comparison_code, code);
+        assert_eq!(claims[0].status, "pending");
+        assert_eq!(claims[0].invitation_id, hex::encode(first.invitation_id));
+
+        manager.approve(first.invitation_id, true).unwrap();
+        assert_eq!(manager.list_pending_claims()[0].status, "approved");
+
+        // A second invitation invalidates the first; its claim starts clean.
+        let second = manager
+            .create_invitation("host".into(), vec![], 1_100)
+            .unwrap();
+        let second_wire = second.encode().unwrap();
+        manager
+            .claim(&second_wire, device, "Laptop", 1_101)
+            .unwrap();
+        assert_eq!(manager.list_pending_claims().len(), 2);
+        assert!(!manager.deny(second.invitation_id).unwrap());
+        assert_eq!(manager.claim_status(&second.invitation_id), "rejected");
+        assert!(matches!(
+            manager.deny([9; 16]),
+            Err(CompanionLinkError::UnknownClaim)
+        ));
+        // An approved claim is not deniable; revoke is the destructive path.
+        assert!(matches!(
+            manager.deny(first.invitation_id),
+            Err(CompanionLinkError::UnknownClaim)
+        ));
+    }
+
+    #[test]
+    fn deny_and_revoke_leave_no_live_grant_and_upsert_cannot_resurrect() {
+        let store = MessageStore::memory().unwrap();
+        let manager = CompanionLinkManager::new(Some(store.clone()), true);
+        let invitation = manager
+            .create_invitation("host".into(), vec![], 10)
+            .unwrap();
+        let wire = invitation.encode().unwrap();
+        let device = iroh::SecretKey::generate().public();
+        manager.claim(&wire, device, "phone", 11).unwrap();
+        assert!(manager.approve(invitation.invitation_id, true).unwrap());
+
+        let listed = manager.list_devices().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].registration_id,
+            hex::encode(invitation.invitation_id)
+        );
+        assert!(!listed[0].revoked);
+
+        assert!(manager.revoke(&invitation.invitation_id).unwrap());
+        assert!(manager.list_devices().unwrap().is_empty());
+        assert_eq!(manager.claim_status(&invitation.invitation_id), "rejected");
+        // A second revoke has nothing left to withdraw.
+        assert!(!manager.revoke(&invitation.invitation_id).unwrap());
+
+        // A re-registration must not clear the tombstone.
+        store
+            .register_device(&invitation.invitation_id, device.as_bytes())
+            .unwrap();
+        assert!(store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .unwrap()
+            .revoked);
+        assert!(manager.list_devices().unwrap().is_empty());
     }
 
     #[test]

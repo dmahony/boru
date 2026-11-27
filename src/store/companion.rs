@@ -97,9 +97,8 @@ impl MessageStore {
              (registration_id, device_id, grant_revision, grant_scope, created_at_ms)
              VALUES (?1, ?2, 1, 'accessible', ?3)
              ON CONFLICT(registration_id) DO UPDATE SET
-               device_id=excluded.device_id, revoked=0,
-               grant_revision=device_registrations.grant_revision + 1,
-               revoked_at_ms=NULL",
+               device_id=excluded.device_id,
+               grant_revision=device_registrations.grant_revision + 1",
             params![registration_id, device_id, unix_now_ms() as i64],
         )
         .std_context("register companion device")?;
@@ -172,6 +171,37 @@ impl MessageStore {
         )
         .optional()
         .std_context("read companion registration")
+    }
+
+    /// List durable companion registrations that still hold a live grant.
+    ///
+    /// Ordering is stable (registration id first) so the desktop list does not
+    /// reshuffle between polls.
+    pub fn list_device_registrations(&self) -> Result<Vec<DeviceRegistration>> {
+        let conn = self.conn.lock().unwrap();
+        let mut statement = conn
+            .prepare(
+                "SELECT registration_id, device_id, grant_revision, revoked
+                 FROM device_registrations
+                 WHERE revoked = 0
+                 ORDER BY registration_id",
+            )
+            .std_context("prepare companion registration list")?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(DeviceRegistration {
+                    registration_id: row.get(0)?,
+                    device_id: row.get(1)?,
+                    grant_revision: row.get(2)?,
+                    revoked: row.get::<_, i64>(3)? != 0,
+                })
+            })
+            .std_context("query companion registrations")?;
+        let mut registrations = Vec::new();
+        for row in rows {
+            registrations.push(row.std_context("decode companion registration")?);
+        }
+        Ok(registrations)
     }
 
     pub fn operation_result(
