@@ -72,40 +72,6 @@ pub async fn join_room_action(runtime: &DesktopRuntime, ticket: &str, peers: Vec
 /// Typed leaveRoom action.
 pub async fn leave_room_action(runtime: &DesktopRuntime, topic: TopicId) -> Result<(), RoomActionError> { leave_room(runtime, topic).await.map_err(normalize_error) }
 
-fn apply_moderation(runtime: &DesktopRuntime, topic: TopicId, target: iroh::PublicKey, action: crate::authorization::AuthorizationAction) -> Result<(), RoomActionError> {
-    let result = (|| -> Result<()> {
-        let storage = runtime.storage();
-        let (mut state, _) = storage.load_room_authorization(&topic)?.ok_or_else(|| anyhow!("room authorization state unavailable"))?;
-        let event = crate::authorization::AuthorizationEvent::sign(&runtime.secret_key(), topic, state.last_sequence().saturating_add(1), target, action)?;
-        state.apply(&event)?;
-        storage.save_room_authorization(&topic, &state, &event)?;
-        Ok(())
-    })();
-    result.map_err(normalize_error)
-}
-
-/// Typed kickMember action; records the signed membership revocation.
-pub fn kick_member(runtime: &DesktopRuntime, topic: TopicId, member: iroh::PublicKey) -> Result<(), RoomActionError> { apply_moderation(runtime, topic, member, crate::authorization::AuthorizationAction::Ban) }
-/// Typed banMember action.
-pub fn ban_member(runtime: &DesktopRuntime, topic: TopicId, member: iroh::PublicKey) -> Result<(), RoomActionError> { apply_moderation(runtime, topic, member, crate::authorization::AuthorizationAction::Ban) }
-/// Typed changeMemberRole action.
-pub fn change_member_role(runtime: &DesktopRuntime, topic: TopicId, member: iroh::PublicKey, role: crate::authorization::Role) -> Result<(), RoomActionError> { apply_moderation(runtime, topic, member, crate::authorization::AuthorizationAction::ChangeRole { role }) }
-
-/// Caller-facing room member projection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RoomMember {
-    /// Member identity.
-    pub peer: iroh::PublicKey,
-    /// Current authorization role.
-    pub role: crate::authorization::Role,
-}
-/// Typed listMembers action.
-pub fn list_members(runtime: &DesktopRuntime, topic: TopicId) -> Result<Vec<RoomMember>, RoomActionError> {
-    let (state, _) = runtime.storage().load_room_authorization(&topic).map_err(normalize_error)?
-        .ok_or_else(|| RoomActionError { code: "room_not_managed", message: "Room membership data is unavailable.".into() })?;
-    Ok(state.members().iter().map(|(peer, role)| RoomMember { peer: *peer, role: *role }).collect())
-}
 
 /// Query the current public-room directory snapshot.
 pub fn directory_query(directory: &crate::room_directory::RoomDirectory) -> Vec<crate::room_directory::DirectoryEntry> {
