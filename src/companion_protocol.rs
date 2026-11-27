@@ -1230,6 +1230,7 @@ mod tests {
         _directory: tempfile::TempDir,
         store: MessageStore,
         manager: CompanionLinkManager,
+        policy: CompanionPolicy,
         server: Endpoint,
         router: Router,
         client: Endpoint,
@@ -1241,16 +1242,17 @@ mod tests {
             let store = MessageStore::open(directory.path().join("companion-test.sqlite3"))
                 .unwrap();
             let manager = CompanionLinkManager::new(Some(store.clone()), true);
+            let policy = CompanionPolicy::new().with_store(store.clone());
             let server = Endpoint::bind(presets::Minimal).await.unwrap();
             let router = Router::builder(server.clone())
                 .accept(
                     COMPANION_ALPN,
-                    CompanionProtocolHandler::new(CompanionPolicy::new(), true)
+                    CompanionProtocolHandler::new(policy.clone(), true)
                         .with_link_manager(manager.clone()),
                 )
                 .spawn();
             let client = Endpoint::bind(presets::Minimal).await.unwrap();
-            Self { _directory: directory, store, manager, server, router, client }
+            Self { _directory: directory, store, manager, policy, server, router, client }
         }
 
         /// Create and wire-encode an invitation as the desktop would for its QR.
@@ -1283,10 +1285,12 @@ mod tests {
         let response = harness.claim_from_second_endpoint(encoded).await;
         assert!(matches!(response, CompanionResponse::PairingCode { .. }));
         assert_eq!(harness.manager.claim_status(&invitation.invitation_id), "pending");
-        assert_eq!(
-            harness.manager.approve(invitation.invitation_id, true).unwrap(),
-            true
-        );
+        assert!(harness
+            .store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .is_none(), "pending claims must not create a durable device grant");
+        assert!(harness.manager.approve(invitation.invitation_id, true).unwrap());
         let registration = harness
             .store
             .device_registration(&invitation.invitation_id)
@@ -1294,6 +1298,14 @@ mod tests {
             .expect("approval must persist the device registration");
         assert_eq!(registration.device_id, harness.client.id().as_bytes());
         assert!(!registration.revoked);
+
+        assert!(harness.policy.revoke(&invitation.invitation_id, harness.client.id()));
+        let revoked = harness
+            .store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .expect("revocation must retain the durable device registration");
+        assert!(revoked.revoked);
 
         harness.client.close().await;
         harness.server.close().await;
