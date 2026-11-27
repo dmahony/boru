@@ -29,6 +29,17 @@ impl super::Storage {
         Ok(self.file_library_rows(profile_user_id, None)?.into_iter().find(|row| row.id == id))
     }
 
+    /// Attach an existing profile-owned library row to a canonical conversation topic.
+    pub fn attach_file_library_row(&self, profile_user_id: &str, id: &str, conversation_id: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().std_context("begin file library attachment")?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM file_library WHERE profile_user_id=?1 AND id=?2)", params![profile_user_id, id], |r| r.get(0)).std_context("check file library ownership")?;
+        if !exists { return Ok(false); }
+        tx.execute("INSERT OR IGNORE INTO file_library_conversations(profile_user_id,library_id,conversation_id,created_at_ms) VALUES (?1,?2,?3,?4)", params![profile_user_id,id,conversation_id,now_ms() as i64]).std_context("attach file library row")?;
+        tx.commit().std_context("commit file library attachment")?;
+        Ok(true)
+    }
+
     /// Remove one library entry, scoped to its owning profile.
     pub fn delete_file_library_row(&self, profile_user_id: &str, id: &str) -> Result<bool> {
         let conn = self.conn.lock().unwrap();

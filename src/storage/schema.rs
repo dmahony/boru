@@ -276,6 +276,7 @@ impl super::Storage {
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
                 30 => self.migrate_v30(&tx)?,
+                31 => self.migrate_v31(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1032,6 +1033,11 @@ impl super::Storage {
     fn migrate_v30(&self, conn: &Connection) -> Result<()> {
         conn.execute_batch("CREATE TABLE file_library (id TEXT PRIMARY KEY, profile_user_id TEXT NOT NULL, display_name TEXT NOT NULL, description TEXT, content_hash TEXT NOT NULL REFERENCES file_objects(content_hash), size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, storage_mode TEXT NOT NULL CHECK(storage_mode IN ('import','reference')), source_path TEXT, created_at_ms INTEGER NOT NULL, UNIQUE(profile_user_id, content_hash));")
             .std_context("migrate v30 file library")?;
+        Ok(())
+    }
+    fn migrate_v31(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch("CREATE UNIQUE INDEX file_library_profile_id ON file_library(profile_user_id, id); CREATE TABLE file_library_conversations (profile_user_id TEXT NOT NULL, library_id TEXT NOT NULL, conversation_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, PRIMARY KEY(profile_user_id, library_id, conversation_id), FOREIGN KEY(profile_user_id, library_id) REFERENCES file_library(profile_user_id, id) ON DELETE CASCADE);")
+            .std_context("migrate v31 file library conversations")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse
