@@ -11,11 +11,9 @@ use chrono::Timelike;
 use crate::notification::backend::{
     NoopBackend, NotificationAction as Action, NotificationBackend, RenderedNotification,
 };
-use crate::notification::event::{
-    NotificationEvent, NotificationEventKind, NotificationPriority,
-};
 #[cfg(test)]
 use crate::notification::event::NotificationActionTarget;
+use crate::notification::event::{NotificationEvent, NotificationEventKind, NotificationPriority};
 
 /// How message previews are shown in notifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -424,7 +422,11 @@ impl NotificationService {
         let (is_new, group_id) = self.groups.track(group_key, &event.notification_id);
 
         // 8. Render according to privacy mode
-        let rendered = self.render(event, &group_id, is_new);
+        let rendered = redact(
+            self.render(event, &group_id, is_new),
+            self.preferences.preview_mode == PreviewMode::Hidden,
+            &event.event_kind,
+        );
 
         // 9. Send through backend
         if self.backend.is_available() {
@@ -559,6 +561,31 @@ impl NotificationService {
     }
 }
 
+/// Redact visible notification text without changing its routing/action payload.
+/// This is applied after event-specific rendering, immediately before emission.
+fn redact(
+    mut payload: RenderedNotification,
+    privacy_mode: bool,
+    kind: &NotificationEventKind,
+) -> RenderedNotification {
+    if privacy_mode {
+        payload.title = "Boru Chat".to_string();
+        payload.body = match kind {
+            NotificationEventKind::NewMessage => "New message",
+            NotificationEventKind::FriendRequest => "New activity",
+            NotificationEventKind::FriendRequestAccepted => "New activity",
+            NotificationEventKind::FileTransferCompleted => "New activity",
+            NotificationEventKind::FileTransferFailed => "New activity",
+            NotificationEventKind::ConnectionLost | NotificationEventKind::ConnectionRestored => {
+                "New activity"
+            }
+            NotificationEventKind::IncomingCall => "New activity",
+        }
+        .to_string();
+    }
+    payload
+}
+
 impl Default for NotificationService {
     fn default() -> Self {
         Self::new()
@@ -622,6 +649,49 @@ impl Default for WindowFocusState {
 mod tests {
     use super::*;
     use crate::notification::event::NotificationEventKind;
+
+    #[test]
+    fn redaction_off_preserves_visible_content_and_routing() {
+        let topic = TopicId::from([0xabu8; 32]);
+        let target = NotificationActionTarget::OpenConversation(topic);
+        let payload = RenderedNotification {
+            id: "message-private-id".into(),
+            title: "Alice".into(),
+            body: "secret message excerpt".into(),
+            event_type: "NewMessage".into(),
+            conversation_target: Some(target.clone()),
+            actions: vec![Action::Open],
+            group_key: Some("private-group".into()),
+            priority: NotificationPriority::Normal,
+        };
+        let rendered = redact(payload, false, &NotificationEventKind::NewMessage);
+        assert_eq!(rendered.title, "Alice");
+        assert_eq!(rendered.body, "secret message excerpt");
+        assert_eq!(rendered.conversation_target, Some(target));
+    }
+
+    #[test]
+    fn redaction_on_hides_content_but_preserves_click_target() {
+        let topic = TopicId::from([0xabu8; 32]);
+        let target = NotificationActionTarget::OpenConversation(topic);
+        let identifier = format!("{topic:?}");
+        let payload = RenderedNotification {
+            id: "message-private-id".into(),
+            title: format!("Alice {identifier}"),
+            body: format!("secret message excerpt {identifier}"),
+            event_type: "NewMessage".into(),
+            conversation_target: Some(target.clone()),
+            actions: vec![Action::Open],
+            group_key: Some("private-group".into()),
+            priority: NotificationPriority::Normal,
+        };
+        let rendered = redact(payload, true, &NotificationEventKind::NewMessage);
+        assert_eq!(rendered.title, "Boru Chat");
+        assert_eq!(rendered.body, "New message");
+        assert!(!rendered.title.contains(&identifier));
+        assert!(!rendered.body.contains(&identifier));
+        assert_eq!(rendered.conversation_target, Some(target));
+    }
 
     fn make_msg_event(topic: Option<TopicId>) -> NotificationEvent {
         NotificationEvent::new(
