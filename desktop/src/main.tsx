@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 import { createRoot } from "react-dom/client";
 import { appSubscriptions, type SnapshotState } from "./subscriptions";
@@ -145,7 +147,8 @@ function MediaPanel() {
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
-export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void }) {
+type NotificationClick = { conversation_id: string; message_id: string; notification_id: string };
+export function RoomView({ snapshot, initialConversationId = null, notificationClick = null, drafts = {}, onPersist }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; notificationClick?: NotificationClick | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void }) {
   const rooms = snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
@@ -195,6 +198,21 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     if (room) { resumed.current = true; void openRoom(room, false); }
   }, [rooms, initialConversationId]);
   useEffect(() => {
+    if (!notificationClick) return;
+    const room = rooms.find(candidate => candidate.id === notificationClick.conversation_id);
+    if (!room) {
+      console.warn("Ignoring notification click for unknown conversation", notificationClick.conversation_id);
+      return;
+    }
+    void (async () => {
+      await openRoom(room, false);
+      const currentMessages = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
+      const message = currentMessages.messages.find(candidate => candidate.id === notificationClick.message_id);
+      if (message) requestAnimationFrame(() => document.getElementById(`message-${message.id}`)?.scrollIntoView({ block: "center" }));
+      else console.info("Notification message is no longer present", notificationClick.message_id);
+    })().catch(cause => console.warn("Unable to route notification click", cause));
+  }, [notificationClick, rooms]);
+  useEffect(() => {
     if (!selected) return;
     let current = true;
     void loadRoom(selected).catch(cause => { if (current) setError(String(cause)); });
@@ -216,7 +234,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" id={`message-${message.id}`} key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
@@ -227,13 +245,14 @@ function BenchmarkPanel() {
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result], { type: "application/json" })); a.download = "media-rendering-linux-webkitgtk.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   return <section aria-label="Benchmark"><h2>WebKitGTK media benchmark (test surface)</h2><button disabled={running} onClick={() => void run()}>{running ? "Benchmark running…" : "Run 5-trial benchmark"}</button>{result && <button onClick={exportJson}>Export raw JSON</button>}<p>One warm-up followed by five trials; media bytes use the real opaque-handle IPC.</p><canvas ref={canvas} width={640} height={360} /><div ref={gallery} className="gallery" /><div ref={video} /><pre id="benchmark-results">{result}</pre></section>;
 }
-function WorkspaceApp() {
+function WorkspaceApp({ notificationClick }: { notificationClick: NotificationClick | null }) {
   const [state, setState] = useState<SnapshotState>();
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
   const [uiPreferences, setUiPreferences] = useState<UiPreferences | null>(null);
   const resumedSession = useRef(false);
   const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
+  useEffect(() => { if (notificationClick) setSection("chats"); }, [notificationClick]);
   useEffect(() => { let live = true; void loadUiPreferences().then(value => { if (live) setUiPreferences(value); }); return () => { live = false; }; }, []);
   useEffect(() => {
     if (!uiPreferences || resumedSession.current) return;
@@ -266,7 +285,7 @@ function WorkspaceApp() {
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
       <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
-        {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
+        {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} notificationClick={notificationClick} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />
       </section>
@@ -274,7 +293,7 @@ function WorkspaceApp() {
   </main>;
 }
 
-export function IdentityGate() {
+export function IdentityGate({ notificationClick = null }: { notificationClick?: NotificationClick | null }) {
   type Startup = { state: "no_identity" | "existing" | "selected"; endpointId?: string; displayName?: string };
   type Profile = { endpointId: string; displayName: string; hasExistingIdentity: boolean };
   const [startup, setStartup] = useState<Startup>();
@@ -312,7 +331,7 @@ export function IdentityGate() {
     } catch { setError("Boru couldn't create a profile. Nothing was changed."); }
     finally { setBusy(false); }
   }
-  if (active) return <WorkspaceApp />;
+  if (active) return <WorkspaceApp notificationClick={notificationClick} />;
   if (!startup) return <main className="identity-screen"><h1>Boru</h1>{error ? <><p role="alert">{error}</p><button onClick={() => void probe()}>Try again</button></> : <p role="status">Checking profiles…</p>}</main>;
   return <main className="identity-screen"><section className="identity-card" aria-labelledby="identity-title">
     <div className="mark" aria-hidden="true">B</div><h1 id="identity-title">{startup.state === "existing" ? "Choose a profile" : "Welcome to Boru"}</h1>
@@ -330,7 +349,26 @@ export function IdentityGate() {
   {confirmCreate && <div className="identity-confirm-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="confirm-title" className="identity-confirm"><h2 id="confirm-title">Create a new identity?</h2><p>This makes a new local identity and cannot be undone. Your profile name is {displayName.trim() ? `“${displayName.trim()}”` : "not set"}.</p><button disabled={busy} onClick={() => void create()}>Confirm and create</button><button className="secondary" disabled={busy} onClick={() => setConfirmCreate(false)}>Cancel</button></section></div>}
   </main>;
 }
-export function App() { return <BoruErrorBoundary><IdentityGate /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary>; }
+export function App() {
+  const [notificationClick, setNotificationClick] = useState<NotificationClick | null>(null);
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | undefined;
+    void listen<NotificationClick>("boru://notification-clicked", ({ payload }) => {
+      if (typeof payload?.conversation_id !== "string" || typeof payload.message_id !== "string" || typeof payload.notification_id !== "string") {
+        console.warn("Ignoring malformed notification click payload", payload);
+        return;
+      }
+      setNotificationClick(payload);
+      void (async () => {
+        try { const window = getCurrentWindow(); await window.unminimize(); await window.show(); await window.setFocus(); }
+        catch (cause) { console.warn("Unable to focus window for notification", cause); }
+      })();
+    }).then(stop => { if (live) unlisten = stop; else stop(); }).catch(cause => console.warn("Unable to listen for notification clicks", cause));
+    return () => { live = false; unlisten?.(); };
+  }, []);
+  return <BoruErrorBoundary><IdentityGate notificationClick={notificationClick} /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary>;
+}
 
 
 if (document.getElementById("root")) {
