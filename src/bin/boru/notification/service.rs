@@ -36,6 +36,86 @@ pub enum NotificationPolicy {
     Muted,
 }
 
+/// Explicit snapshot of the conversation currently visible in the UI.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VisibleConversation(pub Option<TopicId>);
+
+/// Gate output always retains the original event payload for one caller path.
+#[derive(Debug, Clone)]
+pub struct NotificationGateResult {
+    pub event: NotificationEvent,
+    pub approved: bool,
+}
+
+/// Decide foreground/follow policy from injected state, without UI reads.
+pub fn gate_notification(
+    event: NotificationEvent,
+    visible: VisibleConversation,
+    focused: bool,
+    followed: bool,
+    notifications_enabled: bool,
+    policy: NotificationPolicy,
+    mentions_local: bool,
+    conversation_muted: bool,
+) -> NotificationGateResult {
+    let thread_visible = visible.0.is_some()
+        && visible.0.as_ref() == event.conversation_id.as_ref();
+    let message_policy_allows = match policy {
+        NotificationPolicy::Muted => false,
+        NotificationPolicy::MentionsOnly => mentions_local,
+        NotificationPolicy::All => true,
+    };
+    let approved = message_policy_allows
+        && !conversation_muted
+        && boru_core::threads::ThreadNotificationPolicy {
+            notifications_enabled,
+            window_focused: focused,
+            thread_visible,
+            followed,
+        }
+        .should_notify();
+    NotificationGateResult { event, approved }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+    use crate::notification::event::{NotificationActionTarget, NotificationEventKind};
+
+    fn event(topic: TopicId) -> NotificationEvent {
+        NotificationEvent::new(
+            NotificationEventKind::NewMessage,
+            None,
+            Some(topic),
+            "title",
+            "body",
+            Some(NotificationActionTarget::OpenConversation(topic)),
+        )
+    }
+
+    #[test]
+    fn gate_suppresses_same_visible_conversation_and_preserves_payload() {
+        let topic = TopicId::from_bytes([7; 32]);
+        let input = event(topic);
+        let result = gate_notification(input.clone(), VisibleConversation(Some(topic)), true, false, true, NotificationPolicy::All, false, false);
+        assert!(!result.approved);
+        assert_eq!(result.event.notification_id, input.notification_id);
+        assert_eq!(result.event.title_hint, input.title_hint);
+        assert_eq!(result.event.body_hint, input.body_hint);
+    }
+
+    #[test]
+    fn gate_uses_shared_follow_policy_and_keeps_suppressed_payload() {
+        let topic = TopicId::from_bytes([8; 32]);
+        let input = event(topic);
+        let result = gate_notification(input.clone(), VisibleConversation(None), true, true, true, NotificationPolicy::All, false, false);
+        assert!(result.approved);
+        let suppressed = gate_notification(input.clone(), VisibleConversation(None), true, false, true, NotificationPolicy::All, false, false);
+        assert!(!suppressed.approved);
+        assert_eq!(suppressed.event.notification_id, input.notification_id);
+    }
+}
+
 impl Default for NotificationPolicy {
     fn default() -> Self {
         Self::All
@@ -268,6 +348,7 @@ pub struct NotificationService {
     dnd: DoNotDisturb,
     pub message_policy: NotificationPolicy,
     conversation_policies: HashMap<TopicId, NotificationPolicy>,
+    visible_conversation: VisibleConversation,
 }
 
 impl NotificationService {
@@ -282,6 +363,7 @@ impl NotificationService {
             dnd: DoNotDisturb::default(),
             message_policy: NotificationPolicy::All,
             conversation_policies: HashMap::new(),
+            visible_conversation: VisibleConversation::default(),
         }
     }
 
@@ -313,6 +395,10 @@ impl NotificationService {
     #[expect(dead_code)]
     pub fn remove_conversation_mute(&mut self, topic: &TopicId) {
         self.mutes.remove(topic);
+    }
+
+    pub fn set_visible_conversation(&mut self, visible: VisibleConversation) {
+        self.visible_conversation = visible;
     }
 
     pub fn set_message_policy(&mut self, policy: NotificationPolicy) {
@@ -361,7 +447,7 @@ impl NotificationService {
     /// Takes an internal notification event plus current application
     /// focus state and decides whether to show, update, or ignore.
     pub fn handle_event(&mut self, event: &NotificationEvent, focus: &WindowFocusState) {
-        self.handle_event_with_mention(event, focus, false);
+        self.handle_event_with_mention(event, focus, false, true);
     }
 
     pub fn handle_event_with_mention(
@@ -369,39 +455,29 @@ impl NotificationService {
         event: &NotificationEvent,
         focus: &WindowFocusState,
         mentions_local: bool,
+        followed: bool,
     ) {
-        // 1. Master toggle
-        if !self.preferences.enabled {
-            tracing::debug!("[notif] suppressed: notifications disabled");
+        let topic = event.conversation_id.as_ref();
+        let conversation_muted = topic
+            .and_then(|topic| self.mutes.get(topic))
+            .is_some_and(ConversationMute::is_muted);
+        let policy = if event.event_kind == NotificationEventKind::NewMessage {
+            self.effective_policy(topic)
+        } else {
+            NotificationPolicy::All
+        };
+        let gated = gate_notification(
+            event.clone(),
+            self.visible_conversation,
+            focus.is_focused_or_visible() && !self.preferences.notify_while_focused,
+            followed,
+            self.preferences.enabled && self.event_kind_enabled(&event.event_kind),
+            policy,
+            mentions_local,
+            conversation_muted,
+        );
+        if !gated.approved {
             return;
-        }
-
-        // 2. Check event-type-specific preference
-        if !self.event_kind_enabled(&event.event_kind) {
-            return;
-        }
-        if event.event_kind == NotificationEventKind::NewMessage {
-            match self.effective_policy(event.conversation_id.as_ref()) {
-                NotificationPolicy::Muted => return,
-                NotificationPolicy::MentionsOnly if !mentions_local => return,
-                _ => {}
-            }
-        }
-
-        // 3. Check focus: if app is focused and notify_while_focused is off, suppress
-        if focus.is_focused_or_visible() && !self.preferences.notify_while_focused {
-            tracing::debug!("[notif] suppressed: app focused, notify_while_focused disabled");
-            return;
-        }
-
-        // 4. Check conversation mute (for message events)
-        if let Some(topic) = &event.conversation_id {
-            if let Some(mute) = self.mutes.get(topic) {
-                if mute.is_muted() {
-                    tracing::debug!("[notif] suppressed: conversation {topic} is muted");
-                    return;
-                }
-            }
         }
 
         // 5. Check Do Not Disturb

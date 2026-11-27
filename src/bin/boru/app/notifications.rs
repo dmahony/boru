@@ -33,7 +33,7 @@ use crate::notification::event::{
     NotificationActionTarget, NotificationEvent, NotificationEventKind,
 };
 use crate::notification::focus::WindowFocusTracker;
-use crate::notification::service::NotificationService;
+use crate::notification::service::{NotificationService, VisibleConversation};
 
 /// DomainState for the notifications & activity domain.
 #[derive(Debug)]
@@ -372,9 +372,18 @@ impl IcedChat {
             body,
             Some(NotificationActionTarget::OpenConversation(*topic)),
         );
+        let visible = match self.screen {
+            Screen::Chat { topic: visible_topic } if visible_topic == *topic => {
+                VisibleConversation(Some(visible_topic))
+            }
+            _ => VisibleConversation(None),
+        };
         self.notifications_state
             .notification_service
-            .handle_event_with_mention(&event, &focus, mentions_local);
+            .set_visible_conversation(visible);
+        self.notifications_state
+            .notification_service
+            .handle_event_with_mention(&event, &focus, mentions_local, self.follow_latest);
     }
 
     /// Emit an incoming-call notification through the existing notification
