@@ -94,13 +94,19 @@ fn auth_state(runtime: &boru_core::desktop_runtime::DesktopRuntime, topic: Topic
     runtime.storage().load_room_authorization(&topic).map_err(runtime_error)?
         .map(|(state, _)| state).ok_or_else(|| AppError::InvalidParam { field: "topic".into(), reason: "room has no managed authorization policy".into() })
 }
+fn apply_authorization_action(current: &mut AuthorizationState, actor: &iroh::SecretKey, target: iroh::PublicKey, action: AuthorizationAction) -> Result<AuthorizationEvent, AppError> {
+    let event = AuthorizationEvent::sign(actor, current.group_id(), current.last_sequence().saturating_add(1), target, action).map_err(runtime_error)?;
+    current.apply(&event).map_err(runtime_error)?;
+    Ok(event)
+}
 fn make_auth_event(runtime: &boru_core::desktop_runtime::DesktopRuntime, topic: TopicId, member: iroh::PublicKey, action: AuthorizationAction) -> Result<(AuthorizationState, AuthorizationEvent), AppError> {
     let mut current = auth_state(runtime, topic)?;
-    let actor = runtime.secret_key();
-    let event = AuthorizationEvent::sign(&actor, topic, current.last_sequence().saturating_add(1), member, action).map_err(runtime_error)?;
-    current.apply(&event).map_err(runtime_error)?;
+    let event = apply_authorization_action(&mut current, &runtime.secret_key(), member, action)?;
     runtime.storage().save_room_authorization(&topic, &current, &event).map_err(runtime_error)?;
     Ok((current, event))
+}
+fn member_dtos(state: &AuthorizationState) -> Vec<RoomMemberDto> {
+    state.members().iter().map(|(key, role)| RoomMemberDto { public_key: key.to_string(), role: *role, is_banned: state.is_banned(key) }).collect()
 }
 #[tauri::command]
 pub async fn list_room_members(state: State<'_, AppState>, request: RoomMemberRequest) -> Result<Vec<RoomMemberDto>, AppError> {
@@ -109,7 +115,7 @@ pub async fn list_room_members(state: State<'_, AppState>, request: RoomMemberRe
     tauri::async_runtime::spawn_blocking(move || {
         let guard=runtime.lock().map_err(runtime_error)?; let runtime=guard.as_ref().ok_or_else(||AppError::Internal("runtime unavailable".into()))?;
         let state=auth_state(runtime, TopicId::from_bytes(topic))?;
-        Ok(state.members().iter().map(|(key, role)| RoomMemberDto { public_key:key.to_string(), role:*role, is_banned:state.is_banned(key) }).collect())
+        Ok(member_dtos(&state))
     }).await.map_err(runtime_error)?
 }
 async fn moderate(state: State<'_, AppState>, request: RoomModerationRequest, action: AuthorizationAction) -> Result<(), AppError> {
@@ -128,3 +134,60 @@ async fn moderate(state: State<'_, AppState>, request: RoomModerationRequest, ac
 pub async fn ban_room_member(state: State<'_, AppState>, request: RoomModerationRequest) -> Result<(), AppError> { moderate(state,request,AuthorizationAction::Ban).await }
 #[tauri::command]
 pub async fn change_room_member_role(state: State<'_, AppState>, request: RoomRoleRequest) -> Result<(), AppError> { moderate(state,RoomModerationRequest{topic:request.topic,member:request.member},AuthorizationAction::ChangeRole{role:request.role}).await }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boru_core::authorization::AuthorizationError;
+
+    fn keys() -> (iroh::SecretKey, iroh::SecretKey) {
+        (iroh::SecretKey::from_bytes(&[1; 32]), iroh::SecretKey::from_bytes(&[2; 32]))
+    }
+
+    #[test]
+    fn list_room_members_dto_includes_banned_member_status() {
+        let (owner, member) = keys();
+        let topic = TopicId::from_bytes([7; 32]);
+        let mut state = AuthorizationState::new(topic, owner.public());
+        let event = AuthorizationEvent::sign(&owner, topic, 1, member.public(), AuthorizationAction::Admit { role: Role::Member }).unwrap();
+        state.apply(&event).unwrap();
+        let event = AuthorizationEvent::sign(&owner, topic, 2, member.public(), AuthorizationAction::Ban).unwrap();
+        state.apply(&event).unwrap();
+
+        let dtos = member_dtos(&state);
+        assert_eq!(dtos.len(), 2);
+        let dto = dtos.iter().find(|dto| dto.public_key == member.public().to_string()).unwrap();
+        assert_eq!(dto.role, Role::Member);
+        assert!(dto.is_banned);
+    }
+
+    #[test]
+    fn unauthorized_ban_and_role_change_are_rejected() {
+        let (owner, member) = keys();
+        let moderator = iroh::SecretKey::from_bytes(&[3; 32]);
+        let topic = TopicId::from_bytes([7; 32]);
+        let mut state = AuthorizationState::new(topic, owner.public());
+        let admit = AuthorizationEvent::sign(&owner, topic, 1, member.public(), AuthorizationAction::Admit { role: Role::Member }).unwrap();
+        state.apply(&admit).unwrap();
+        for action in [AuthorizationAction::Ban, AuthorizationAction::ChangeRole { role: Role::Moderator }] {
+            let mut unchanged = state.clone();
+            assert!(matches!(apply_authorization_action(&mut unchanged, &member, moderator.public(), action), Err(AppError::Internal(_))));
+            assert_eq!(unchanged, state);
+        }
+    }
+
+    #[test]
+    fn owner_can_ban_and_change_member_role() {
+        let (owner, member) = keys();
+        let topic = TopicId::from_bytes([7; 32]);
+        let mut state = AuthorizationState::new(topic, owner.public());
+        let admit = AuthorizationEvent::sign(&owner, topic, 1, member.public(), AuthorizationAction::Admit { role: Role::Member }).unwrap();
+        state.apply(&admit).unwrap();
+        let promoted = apply_authorization_action(&mut state, &owner, member.public(), AuthorizationAction::ChangeRole { role: Role::Moderator }).unwrap();
+        assert_eq!(state.role_of(&member.public()), Some(Role::Moderator));
+        assert_eq!(promoted.sequence, 2);
+        let banned = apply_authorization_action(&mut state, &owner, member.public(), AuthorizationAction::Ban).unwrap();
+        assert!(state.is_banned(&member.public()));
+        assert_eq!(banned.sequence, 3);
+        assert!(matches!(state.apply(&banned), Err(AuthorizationError::Replay)));
+    }
+}
