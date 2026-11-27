@@ -70,6 +70,7 @@ pub struct ListRequest {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FileLibraryError {
     Validation { reason: boru_core::file_library::FileValidationError },
+    InvalidPath { reason: String },
     Message { message: String },
 }
 impl From<String> for FileLibraryError {
@@ -77,6 +78,15 @@ impl From<String> for FileLibraryError {
 }
 impl From<&str> for FileLibraryError {
     fn from(message: &str) -> Self { Self::Message { message: message.to_owned() } }
+}
+
+fn validated_relative_path(raw: &str) -> Result<std::path::PathBuf, FileLibraryError> {
+    use std::path::Component;
+    let path = std::path::Path::new(raw);
+    if path.as_os_str().is_empty() || path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
+        return Err(FileLibraryError::InvalidPath { reason: "path must be a non-empty relative path without parent traversal".into() });
+    }
+    Ok(path.to_path_buf())
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,15 +98,13 @@ pub struct ImportRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReferenceRequest {
-    pub source_path: String,
-    pub display_name: String,
-    pub description: Option<String>,
+    pub library_id: String,
     pub conversation_id: String,
 }
 
 fn with_library<T>(
     state: &State<'_, crate::AppState>,
-    f: impl FnOnce(&boru_core::storage::Storage, &str, &std::path::Path) -> Result<T, String>,
+    f: impl FnOnce(&boru_core::storage::Storage, &str, &std::path::Path, &crate::DesktopRuntime) -> Result<T, String>,
 ) -> Result<T, String> {
     let data = state
         .data_dir
@@ -113,14 +121,27 @@ fn with_library<T>(
         .to_string();
     let root = data.join("file-library");
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    f(runtime.storage().as_ref(), &profile, &root)
+    f(runtime.storage().as_ref(), &profile, &root, runtime)
 }
+#[cfg(test)]
+mod import_path_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_untrusted_absolute_and_traversal_paths() {
+        assert!(matches!(validated_relative_path("../outside.txt"), Err(FileLibraryError::InvalidPath { .. })));
+        assert!(matches!(validated_relative_path("/tmp/outside.txt"), Err(FileLibraryError::InvalidPath { .. })));
+        assert!(matches!(validated_relative_path(""), Err(FileLibraryError::InvalidPath { .. })));
+        assert!(validated_relative_path("incoming/file.txt").is_ok());
+    }
+}
+
 #[tauri::command]
 pub fn file_library_catalogue(
     state: State<'_, crate::AppState>,
     request: ListRequest,
 ) -> Result<Vec<FileLibraryDto>, FileLibraryError> {
-    with_library(&state, |db, profile, _| {
+    with_library(&state, |db, profile, _, _| {
         db.file_library_rows(profile, request.filter.as_deref())
             .map(|v| {
                 let offset = request.offset.unwrap_or(0);
@@ -142,7 +163,7 @@ pub fn file_library_detail(
     state: State<'_, crate::AppState>,
     id: String,
 ) -> Result<Option<FileLibraryDto>, String> {
-    with_library(&state, |db, profile, _| {
+    with_library(&state, |db, profile, _, _| {
         db.get_file_library_row(profile, &id)
             .map(|r| r.map(Into::into))
             .map_err(|e| e.to_string())
@@ -152,90 +173,67 @@ pub fn file_library_detail(
 pub fn file_library_import(
     state: State<'_, crate::AppState>,
     request: ImportRequest,
-) -> Result<FileLibraryDto, String> {
-    with_library(&state, |db, profile, root| {
-        let source = std::path::PathBuf::from(&request.source_path);
-        boru_core::file_library::validate_file_for_library(
-            root,
-            &source,
-            &request.display_name,
-            request.description.as_deref(),
-        )
-        .map_err(|e| format!("validation: {e:?}"))?;
+) -> Result<FileLibraryDto, FileLibraryError> {
+    with_library(&state, |db, profile, root, _| {
+        let relative = validated_relative_path(&request.source_path).map_err(|e| format!("{e:?}"))?;
+        let data = state.data_dir.lock().map_err(|_| "data directory lock poisoned")?.clone().ok_or("application data directory unavailable")?;
+        let source = data.join(relative);
+        let source_root = source.parent().ok_or("source has no parent directory")?;
+        boru_core::file_library::validate_file_for_library(source_root, &source, &request.display_name, request.description.as_deref())
+            .map_err(|e| format!("validation:{}", serde_json::to_string(&e).unwrap_or_else(|_| "null".into())))?;
+        let source = source.canonicalize().map_err(|e| e.to_string())?;
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
         let bytes = std::fs::read(&source).map_err(|e| e.to_string())?;
         let hash = blake3::hash(&bytes).to_hex().to_string();
         let mime = mime_for(&source);
-        db.put_file_object(
-            &hash,
-            bytes.len() as u64,
-            &mime,
-            &request.display_name,
-            &bytes,
-        )
-        .map_err(|e| e.to_string())?;
+        let destination = root.join(&hash);
+        if let Ok(existing) = destination.canonicalize() {
+            if !existing.starts_with(&root) { return Err("managed file path escapes library root".into()); }
+        } else {
+            let temp = root.join(format!(".{hash}.import.tmp"));
+            std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
+            let actual = blake3::hash(&std::fs::read(&temp).map_err(|e| e.to_string())?).to_hex().to_string();
+            if actual != hash { let _ = std::fs::remove_file(&temp); return Err("copied file hash verification failed".into()); }
+            if let Err(e) = std::fs::rename(&temp, &destination) {
+                let _ = std::fs::remove_file(&temp);
+                if !destination.is_file() { return Err(e.to_string()); }
+            }
+        }
+        db.put_file_object(&hash, bytes.len() as u64, &mime, &request.display_name, &bytes).map_err(|e| e.to_string())?;
         let row = boru_core::file_library::FileLibraryRow {
-            id: hash.clone(),
-            display_name: request.display_name,
-            description: request.description,
-            content_hash: hash,
-            size_bytes: bytes.len() as u64,
-            mime_type: mime,
-            storage_mode: boru_core::file_library::StorageMode::Import,
-            source_path: None,
+            id: hash.clone(), display_name: request.display_name, description: request.description,
+            content_hash: hash.clone(), size_bytes: bytes.len() as u64, mime_type: mime,
+            storage_mode: boru_core::file_library::StorageMode::Import, source_path: Some(hash.clone()),
         };
-        db.put_file_library_row(profile, &row)
-            .map_err(|e| e.to_string())?;
-        db.get_file_library_row(profile, &row.id)
-            .map_err(|e| e.to_string())?
-            .map(Into::into)
-            .ok_or_else(|| "library row not found after insert".into())
+        db.put_file_library_row(profile, &row).map_err(|e| e.to_string())?;
+        db.get_file_library_row(profile, &row.id).map_err(|e| e.to_string())?
+            .map(Into::into).ok_or_else(|| "library row not found after insert".into())
+    }).map_err(|e| {
+        if let Some(reason) = e.strip_prefix("validation:") {
+            match serde_json::from_str::<boru_core::file_library::FileValidationError>(&format!("\"{reason}\"")) {
+                Ok(reason) => FileLibraryError::Validation { reason },
+                Err(_) => FileLibraryError::Message { message: e },
+            }
+        } else { FileLibraryError::Message { message: e } }
     })
 }
 #[tauri::command]
 pub fn file_library_reference(
     state: State<'_, crate::AppState>,
     request: ReferenceRequest,
-) -> Result<FileLibraryDto, String> {
-    // Conversation attachment is currently represented by a profile-scoped library reference.
-    // The conversation id is intentionally not trusted as a filesystem path or identity.
-    if request.conversation_id.trim().is_empty() {
-        return Err("conversationId is required".into());
-    }
-    with_library(&state, |db, profile, root| {
-        let source = std::path::PathBuf::from(&request.source_path);
-        boru_core::file_library::validate_file_for_library(
-            root,
-            &source,
-            &request.display_name,
-            request.description.as_deref(),
-        )
-        .map_err(|e| format!("validation: {e:?}"))?;
-        let bytes = std::fs::read(&source).map_err(|e| e.to_string())?;
-        let hash = blake3::hash(&bytes).to_hex().to_string();
-        let mime = mime_for(&source);
-        db.put_file_object(
-            &hash,
-            bytes.len() as u64,
-            &mime,
-            &request.display_name,
-            &bytes,
-        )
-        .map_err(|e| e.to_string())?;
-        let row = boru_core::file_library::FileLibraryRow {
-            id: hash.clone(),
-            display_name: request.display_name,
-            description: request.description,
-            content_hash: hash,
-            size_bytes: bytes.len() as u64,
-            mime_type: mime,
-            storage_mode: boru_core::file_library::StorageMode::Reference,
-            source_path: Some(source.to_string_lossy().into_owned()),
-        };
-        db.put_file_library_row(profile, &row)
-            .map_err(|e| e.to_string())?;
-        db.get_file_library_row(profile, &row.id)
-            .map_err(|e| e.to_string())?
-            .map(Into::into)
-            .ok_or_else(|| "library row not found after insert".into())
-    })
+) -> Result<FileLibraryDto, FileLibraryError> {
+    let topic = request.conversation_id.parse::<boru_core::proto::TopicId>()
+        .map_err(|_| FileLibraryError::Message { message: "conversationId must be a topic identifier".into() })?;
+    let canonical_topic = topic.to_string();
+    with_library(&state, |db, profile, _, runtime| {
+        if !runtime.get_app_snapshot().rooms.iter().any(|room| room.id == canonical_topic) {
+            return Err(format!("conversation not found: {canonical_topic}"));
+        }
+        let row = db.get_file_library_row(profile, &request.library_id).map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("library row not found: {}", request.library_id))?;
+        if !db.attach_file_library_row(profile, &request.library_id, &canonical_topic).map_err(|e| e.to_string())? {
+            return Err(format!("library row not found: {}", request.library_id));
+        }
+        Ok(row.into())
+    }).map_err(|message| FileLibraryError::Message { message })
 }
