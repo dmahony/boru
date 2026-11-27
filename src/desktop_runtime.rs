@@ -27,6 +27,7 @@ use crate::{
     application_commands::ApplicationCommands,
     application_service::ConversationApplicationService,
     net::{Gossip, GOSSIP_ALPN},
+    discovery_service::DiscoveryService,
     storage::Storage,
     ui_events::UiEvent,
 };
@@ -77,6 +78,7 @@ pub struct DesktopRuntime {
     endpoint: Option<Endpoint>,
     router: Option<iroh::protocol::Router>,
     gossip: Gossip,
+    discovery_service: Option<DiscoveryService>,
     message_store: crate::store::MessageStore,
     secret_key: iroh::SecretKey,
     room_senders: std::sync::Arc<
@@ -654,6 +656,21 @@ impl DesktopRuntime {
         let runtime_data_dir = data_dir.clone();
         let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let discovery_service = match DiscoveryService::start(
+            &gossip,
+            crate::discovery_topic::BORU_DISCOVERY_TOPIC_V1,
+            Vec::new(),
+            local_public,
+            secret_key.clone(),
+        )
+        .await
+        {
+            Ok(service) => Some(service.with_endpoint(endpoint.clone())),
+            Err(error) => {
+                tracing::warn!(%error, "failed to start runtime discovery service");
+                None
+            }
+        };
         let blobs = FsStore::load(data_dir.join("blobs")).await?;
         let (event_sender, provider_events) = EventSender::channel(
             128,
@@ -763,6 +780,7 @@ impl DesktopRuntime {
             endpoint: Some(endpoint),
             router: Some(router),
             gossip,
+            discovery_service,
             message_store,
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -886,7 +904,23 @@ impl DesktopRuntime {
             .relay_mode(RelayMode::Default)
             .bind()
             .await?;
+        let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let discovery_service = match DiscoveryService::start(
+            &gossip,
+            crate::discovery_topic::BORU_DISCOVERY_TOPIC_V1,
+            Vec::new(),
+            local_public,
+            secret_key.clone(),
+        )
+        .await
+        {
+            Ok(service) => Some(service.with_endpoint(endpoint.clone())),
+            Err(error) => {
+                tracing::warn!(%error, "failed to start runtime discovery service");
+                None
+            }
+        };
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
             .spawn();
@@ -908,6 +942,7 @@ impl DesktopRuntime {
             endpoint: Some(endpoint),
             router: Some(router),
             gossip,
+            discovery_service,
             message_store,
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -1026,6 +1061,13 @@ impl DesktopRuntime {
         &self.storage
     }
 
+    /// Subscribe directly to discovery's typed Seen/Advertised/Expired updates.
+    pub fn subscribe_discovery_updates(
+        &self,
+    ) -> Option<broadcast::Receiver<crate::discovery_service::PeerUpdate>> {
+        self.discovery_service.as_ref().map(DiscoveryService::peer_updates)
+    }
+
     /// Subscribe to typed peer presence updates.
     pub fn subscribe_peer_updates(&self) -> broadcast::Receiver<PeerUpdate> {
         self.peer_update_tx.subscribe()
@@ -1127,6 +1169,11 @@ impl DesktopRuntime {
         }
         self.stopped = true;
         let mut shutdown_error = None;
+        // Discovery owns background tasks tied to gossip/endpoint; consume and
+        // await it before shutting down the router or closing the endpoint.
+        if let Some(service) = self.discovery_service.take() {
+            service.stop().await;
+        }
         // Stop accepting protocol traffic before cancelling and joining pumps.
         if let Some(router) = self.router.take() {
             if let Err(error) = router.shutdown().await {
@@ -1595,7 +1642,9 @@ pub async fn install_inbox_replay_callbacks(
 
 #[cfg(test)]
 mod tests {
-    use super::{update_room_members, DesktopRuntime, PeerPath, PeerStatus, PeerUpdate};
+    use super::{
+        update_room_members, DesktopRuntime, DiscoveryService, PeerPath, PeerStatus, PeerUpdate,
+    };
 
     #[test]
     fn peer_update_round_trips_through_json() {
@@ -1609,6 +1658,116 @@ mod tests {
         let encoded = serde_json::to_string(&update).unwrap();
         let decoded: PeerUpdate = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, update);
+    }
+
+    #[tokio::test]
+    async fn discovery_updates_are_forwarded_unchanged_and_close_on_runtime_stop() {
+        use crate::{
+            discovery::peer_registry::PeerSource,
+            discovery_message::DiscoveryMessage,
+            discovery_service::{IncomingOutcome, PeerUpdate as DiscoveryPeerUpdate},
+        };
+        use std::{collections::HashSet, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
+
+        // Replace the network-backed service with an offline subscription so
+        // the test exercises the same runtime API without depending on peers.
+        if let Some(service) = runtime.discovery_service.take() {
+            service.stop().await;
+        }
+        let local = iroh::SecretKey::generate().public();
+        let (command_tx, _command_rx) =
+            irpc::channel::mpsc::channel::<crate::api::Command>(64);
+        let (_event_tx, event_rx) = irpc::channel::mpsc::channel::<crate::api::Event>(64);
+        runtime.discovery_service = Some(
+            DiscoveryService::from_subscription(
+                crate::discovery_topic::BORU_DISCOVERY_TOPIC_V1,
+                crate::api::GossipSender::new(command_tx),
+                crate::api::GossipReceiver::new(event_rx),
+                local,
+            )
+            .with_presence_ttl(Duration::from_millis(500))
+            .with_presence_sweep_interval(Duration::from_millis(10)),
+        );
+
+        let mut updates = runtime
+            .subscribe_discovery_updates()
+            .expect("runtime owns a discovery service");
+        let peer = iroh::SecretKey::generate().public();
+        let advertiser = iroh::SecretKey::generate().public();
+        let advertised = iroh::SecretKey::generate().public();
+        let service = runtime.discovery_service.as_ref().unwrap();
+
+        let hello = postcard::to_stdvec(&DiscoveryMessage::hello(peer)).unwrap();
+        assert_eq!(
+            service.handle_incoming(&hello, peer),
+            IncomingOutcome::Processed
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            DiscoveryPeerUpdate::Seen {
+                node_id: peer,
+                source: PeerSource::Hello,
+            }
+        );
+
+        let advertisement =
+            postcard::to_stdvec(&DiscoveryMessage::peer_advertisement(advertiser, advertised))
+                .unwrap();
+        assert_eq!(
+            service.handle_incoming(&advertisement, advertiser),
+            IncomingOutcome::Processed
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            DiscoveryPeerUpdate::Seen {
+                node_id: advertiser,
+                source: PeerSource::PeerAdvertisement,
+            }
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            DiscoveryPeerUpdate::Advertised {
+                node_id: advertiser,
+                advertised,
+            }
+        );
+
+        let expected_expired = HashSet::from([peer, advertiser]);
+        let mut expired = HashSet::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while expired.len() < expected_expired.len() {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, updates.recv())
+                .await
+                .expect("expiry updates arrive before deadline")
+                .expect("runtime subscriber remains open before shutdown");
+            let DiscoveryPeerUpdate::Expired { node_id } = update else {
+                panic!("unexpected discovery update before expiry: {update:?}");
+            };
+            assert!(expected_expired.contains(&node_id));
+            assert!(expired.insert(node_id), "peer expires only once");
+        }
+        assert_eq!(expired, expected_expired);
+
+        runtime.stop().await.unwrap();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv()).await,
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed))
+        ));
     }
 
     #[test]
