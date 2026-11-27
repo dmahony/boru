@@ -69,16 +69,22 @@ use boru_core::{
 struct SnapshotResponse {
     snapshot: AppSnapshot,
     cursor: UiEventEnvelope,
+    notification_preferences: HashMap<String, ui_preferences::ConversationNotificationPreference>,
+    window_visible: bool,
+    window_focused: bool,
 }
 
 #[tauri::command]
 async fn get_app_snapshot(state: State<'_, AppState>) -> Result<SnapshotResponse, String> {
     let runtime = state.runtime.clone();
+    let preferences = ui_preferences::load_current(&state);
+    let visible = state.window_visible.lock().map(|value| *value).unwrap_or(true);
+    let focused = state.window_focused.lock().map(|value| *value).unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let guard = runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
         let runtime = guard.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
         let (snapshot, cursor) = runtime.get_app_snapshot_with_revision();
-        Ok(SnapshotResponse { snapshot, cursor: UiEventEnvelope { epoch: cursor.epoch, revision: cursor.revision, event_id: String::new() } })
+        Ok(SnapshotResponse { snapshot, cursor: UiEventEnvelope { epoch: cursor.epoch, revision: cursor.revision, event_id: String::new() }, notification_preferences: preferences.notifications, window_visible: visible, window_focused: focused })
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -106,6 +112,8 @@ pub struct AppState {
     page_requests: Arc<Mutex<HashMap<String, page_cancel::RequestCancel>>>,
     sent_command_ids: Arc<Mutex<std::collections::HashSet<String>>>,
     data_dir: Arc<Mutex<Option<PathBuf>>>,
+    window_visible: Arc<Mutex<bool>>,
+    window_focused: Arc<Mutex<bool>>,
 }
 
 #[cfg(test)]
@@ -580,6 +588,8 @@ pub fn run() {
             page_requests: Arc::new(Mutex::new(HashMap::new())),
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             data_dir: Arc::new(Mutex::new(None)),
+            window_visible: Arc::new(Mutex::new(true)),
+            window_focused: Arc::new(Mutex::new(false)),
         })
         .manage(MediaState(media_registry))
         .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
@@ -622,6 +632,14 @@ pub fn run() {
     let mut last_flush: Option<std::time::Instant> = None;
     app.run(move |handle, event| match event {
         tauri::RunEvent::WindowEvent { label, event: window_event, .. } if label == "main" => {
+            if let Some(window) = handle.get_webview_window("main") {
+                if let Ok(mut visible) = handle.state::<AppState>().window_visible.lock() {
+                    *visible = window.is_visible().unwrap_or(false);
+                }
+            }
+            if let Ok(mut focused) = handle.state::<AppState>().window_focused.lock() {
+                if let tauri::WindowEvent::Focused(value) = window_event { *focused = value; }
+            }
             if matches!(window_event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 if let Some(window) = handle.get_webview_window("main") {
                     if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
