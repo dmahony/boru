@@ -479,6 +479,7 @@ impl NotificationService {
         if !gated.approved {
             return;
         }
+        let event = &gated.event;
 
         // 5. Check Do Not Disturb
         if self.dnd.is_active() {
