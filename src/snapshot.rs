@@ -10,6 +10,26 @@ use serde::{Deserialize, Serialize};
 /// Current version of the serialized [`AppSnapshot`] schema.
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
+/// A validated item in the local file-library catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileLibrarySnapshot {
+    /// Contract version.
+    pub schema_version: u32,
+    /// Stable library item id.
+    pub id: String,
+    /// Display name.
+    pub display_name: String,
+    /// File kind/MIME.
+    pub mime_type: String,
+    /// Content size.
+    pub size_bytes: u64,
+    /// Content-addressed hash.
+    pub content_hash: String,
+    /// Whether local access is allowed.
+    pub permission_state: String,
+}
+
 /// Complete read-only projection of application state at a point in time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
