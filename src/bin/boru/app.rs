@@ -11200,74 +11200,21 @@ impl IcedChat {
                     self.ticket_join_validation_error(crate::i18n::t("discover.ticket_empty"));
                     return iced::Task::none();
                 }
-                let managed_invitation_v2 = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitationV2::PREFIX) {
-                    match boru_core::chat_core::protocol::ManagedRoomInvitationV2::parse(ticket_input) {
-                        Ok(invitation) => Some(invitation),
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Invalid recipient-bound invitation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
-                } else { None };
-                let managed_invitation = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitation::PREFIX) {
-                    match boru_core::chat_core::protocol::ManagedRoomInvitation::parse(ticket_input) {
-                        Ok(invitation) => Some(invitation),
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Invalid owner-bound invitation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
-                } else { None };
-                let ticket = if let Some(invitation) = managed_invitation_v2.as_ref() {
-                    invitation.ticket.clone()
-                } else if let Some(invitation) = managed_invitation.as_ref() {
-                    invitation.ticket.clone()
-                } else {
-                    match RoomInvitation::parse(ticket_input) {
-                        Ok(RoomInvitation::Stable(invite)) => Ticket {
-                            topic: invite.topic,
-                            peers: Vec::new(),
-                            discovery_secret: Some(invite.discovery_secret),
-                        },
-                        Ok(RoomInvitation::Legacy(ticket)) => ticket,
-                        Err(e) => {
-                            self.ticket_join_validation_error(crate::i18n::t_args("discover.ticket_invalid", &[("error", &e.to_string())]));
-                            return iced::Task::none();
-                        }
+                let accepted = match boru_core::invitation_acceptance::accept_room_invitation(
+                    ticket_input,
+                    self.storage.as_ref(),
+                ) {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        self.ticket_join_validation_error(error.to_string());
+                        return iced::Task::none();
                     }
                 };
-                if let Some(invitation) = managed_invitation_v2.as_ref() {
-                    let Some(storage) = self.storage.as_ref() else {
-                        self.ticket_join_validation_error("SQLite storage unavailable; managed room cannot be joined".into());
-                        return iced::Task::none();
-                    };
-                    if let Err(error) = storage.accept_room_authorization_invitation_v2(invitation) {
-                        self.ticket_join_validation_error(format!("Could not accept recipient-bound invitation: {error}"));
-                        return iced::Task::none();
-                    }
-                    match storage.load_room_authorization(&ticket.topic) {
-                        Ok(Some((state, _))) => { self.room_authorization.insert(ticket.topic, state); }
-                        Ok(None) => {
-                            self.ticket_join_validation_error("Managed-room policy is missing; access remains denied".into());
-                            return iced::Task::none();
-                        }
-                        Err(error) => {
-                            self.ticket_join_validation_error(format!("Managed-room policy failed validation: {error}"));
-                            return iced::Task::none();
-                        }
-                    }
-                } else if let Some(invitation) = managed_invitation.as_ref() {
-                    let Some(storage) = self.storage.as_ref() else {
-                        self.ticket_join_validation_error("SQLite storage unavailable; managed room cannot be joined".into());
-                        return iced::Task::none();
-                    };
-                    if let Err(error) = storage.accept_room_authorization_bootstrap(
-                        &ticket.topic, &invitation.bootstrap, invitation.bootstrap.owner,
-                    ) {
-                        self.ticket_join_validation_error(format!("Could not pin managed-room owner root: {error}"));
-                        return iced::Task::none();
-                    }
-                    match storage.load_room_authorization(&ticket.topic) {
+                let ticket = accepted.ticket;
+                if accepted.managed {
+                    match self.storage.as_ref().expect("managed acceptance requires storage")
+                        .load_room_authorization(&ticket.topic)
+                    {
                         Ok(Some((state, _))) => { self.room_authorization.insert(ticket.topic, state); }
                         Ok(None) => {
                             self.ticket_join_validation_error("Managed-room policy is missing; access remains denied".into());

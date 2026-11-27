@@ -28,6 +28,9 @@ pub mod application_service;
 /// Typed UI-independent application command boundary.
 #[cfg(feature = "net")]
 pub mod application_commands;
+/// UI-independent parsing and explicit acceptance of room invitations.
+#[cfg(feature = "net")]
+pub mod invitation_acceptance;
 /// Versioned, read-only application snapshot contract for frontend adapters.
 #[cfg(feature = "net")]
 pub mod snapshot;
