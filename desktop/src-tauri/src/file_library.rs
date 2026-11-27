@@ -62,6 +62,21 @@ impl From<boru_core::file_library::FileLibraryRow> for FileLibraryDto {
 #[serde(rename_all = "camelCase")]
 pub struct ListRequest {
     pub filter: Option<String>,
+    pub offset: Option<usize>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FileLibraryError {
+    Validation { reason: boru_core::file_library::FileValidationError },
+    Message { message: String },
+}
+impl From<String> for FileLibraryError {
+    fn from(message: String) -> Self { Self::Message { message } }
+}
+impl From<&str> for FileLibraryError {
+    fn from(message: &str) -> Self { Self::Message { message: message.to_owned() } }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,18 +119,22 @@ fn with_library<T>(
 pub fn file_library_catalogue(
     state: State<'_, crate::AppState>,
     request: ListRequest,
-) -> Result<Vec<FileLibraryDto>, String> {
+) -> Result<Vec<FileLibraryDto>, FileLibraryError> {
     with_library(&state, |db, profile, _| {
         db.file_library_rows(profile, request.filter.as_deref())
-            .map(|v| v.into_iter().map(Into::into).collect())
+            .map(|v| {
+                let offset = request.offset.unwrap_or(0);
+                let limit = request.limit.unwrap_or(100).min(500);
+                v.into_iter().skip(offset).take(limit).map(Into::into).collect()
+            })
             .map_err(|e| e.to_string())
-    })
+    }).map_err(Into::into)
 }
 #[tauri::command]
 pub fn file_library_filter(
     state: State<'_, crate::AppState>,
     request: ListRequest,
-) -> Result<Vec<FileLibraryDto>, String> {
+) -> Result<Vec<FileLibraryDto>, FileLibraryError> {
     file_library_catalogue(state, request)
 }
 #[tauri::command]
