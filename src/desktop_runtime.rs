@@ -92,6 +92,7 @@ pub struct DesktopRuntime {
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    room_directory: std::sync::Arc<std::sync::Mutex<crate::room_directory::RoomDirectory>>,
     storage: std::sync::Arc<Storage>,
     data_dir: PathBuf,
     transfer_store: std::sync::Arc<crate::transfer_state_projection::TransferStateStore>,
@@ -800,6 +801,7 @@ impl DesktopRuntime {
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
+            room_directory: Default::default(),
             storage,
             data_dir: runtime_data_dir,
             transfer_store: transfer_store.clone(),
@@ -945,6 +947,7 @@ impl DesktopRuntime {
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
+            room_directory: Default::default(),
             storage,
             data_dir: runtime_data_dir,
             transfer_store: std::sync::Arc::new(
@@ -1066,6 +1069,40 @@ impl DesktopRuntime {
     /// Access the shared SQLite store.
     pub fn storage(&self) -> &std::sync::Arc<Storage> {
         &self.storage
+    }
+
+    /// Clone the runtime-owned live public-room directory cache.
+    ///
+    /// The cache belongs to the runtime rather than to a frontend caller, so
+    /// a query reads the state the discovery layer actually maintained. The
+    /// discovery lane shares this same `Arc`, and entries change only through
+    /// [`Self::apply_room_advertisement`].
+    pub fn room_directory(
+        &self,
+    ) -> std::sync::Arc<std::sync::Mutex<crate::room_directory::RoomDirectory>> {
+        self.room_directory.clone()
+    }
+
+    /// Apply one verified public-room advertisement to the live directory.
+    ///
+    /// This is the single ingestion seam between control-plane traffic and
+    /// the directory the UI queries: the caller passes an advertisement that
+    /// already cleared the receive gate (well-formed, bounded, attributed),
+    /// and this method stamps the runtime's real clock. `InvalidSignature`
+    /// advertisements must never be passed here.
+    pub fn apply_room_advertisement(
+        &self,
+        advert: crate::control_plane::advertisement::PublicRoomAdvertisement,
+        publisher: iroh_base::PublicKey,
+        auth: crate::control_plane::advertisement::AdvertisementAuth,
+        sequence: u64,
+        timestamp_secs: u64,
+    ) -> Result<crate::room_directory::AdvertiseOutcome> {
+        let mut directory = self
+            .room_directory
+            .lock()
+            .map_err(|_| anyhow::anyhow!("room directory lock poisoned"))?;
+        Ok(directory.apply_advertisement(advert, publisher, auth, sequence, timestamp_secs))
     }
 
     /// Subscribe to typed peer presence updates.
