@@ -83,6 +83,36 @@ mod tests {
     use super::*;
     use crate::chat_core::protocol::ManagedRoomInvitation;
 
+    #[tokio::test]
+    async fn create_and_leave_persist_room_membership_without_remote_peers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let (topic, ticket) = create_room_action(&runtime).await.unwrap();
+        assert_eq!(decode_room_ticket(&ticket).unwrap().topic, *topic.as_bytes());
+        assert!(runtime.storage().with_conn(|conn| {
+            Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM room_memberships WHERE topic=?1)", [topic.as_bytes().as_slice()], |row| row.get::<_, bool>(0)).map_err(anyhow::Error::from)?)
+        }).unwrap());
+        assert!(runtime.storage().load_room_authorization(&topic).unwrap().is_some());
+
+        leave_room_action(&runtime, topic).await.unwrap();
+        assert!(!runtime.storage().with_conn(|conn| {
+            Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM room_memberships WHERE topic=?1)", [topic.as_bytes().as_slice()], |row| row.get::<_, bool>(0)).map_err(anyhow::Error::from)?)
+        }).unwrap());
+        runtime.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_join_ticket_is_rejected_before_membership_persistence() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let result = join_room_action(&runtime, "not-a-ticket", Vec::new()).await;
+        assert!(result.is_err());
+        assert_eq!(runtime.storage().with_conn(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM room_memberships", [], |row| row.get::<_, i64>(0)).map_err(anyhow::Error::from)?)
+        }).unwrap(), 0);
+        runtime.stop().await.unwrap();
+    }
+
     #[test]
     fn managed_ticket_is_decoded_by_join_path_decoder() {
         let secret = iroh::SecretKey::generate();
