@@ -104,15 +104,48 @@ mod gate_tests {
         assert_eq!(result.event.body_hint, input.body_hint);
     }
 
+    fn assert_payload_preserved(actual: &NotificationEvent, expected: &NotificationEvent) {
+        assert_eq!(actual.notification_id, expected.notification_id);
+        assert_eq!(actual.event_kind, expected.event_kind);
+        assert_eq!(actual.peer_id, expected.peer_id);
+        assert_eq!(actual.conversation_id, expected.conversation_id);
+        assert_eq!(actual.title_hint, expected.title_hint);
+        assert_eq!(actual.body_hint, expected.body_hint);
+        assert_eq!(actual.timestamp, expected.timestamp);
+        assert_eq!(actual.priority, expected.priority);
+        assert_eq!(actual.group_key, expected.group_key);
+        assert_eq!(actual.action_target, expected.action_target);
+        assert_eq!(actual.actions, expected.actions);
+    }
+
     #[test]
-    fn gate_uses_shared_follow_policy_and_keeps_suppressed_payload() {
+    fn gate_uses_shared_follow_policy_and_preserves_payload_for_both_outcomes() {
         let topic = TopicId::from_bytes([8; 32]);
         let input = event(topic);
-        let result = gate_notification(input.clone(), VisibleConversation(None), true, true, true, NotificationPolicy::All, false, false);
+        let result = gate_notification(input.clone(), VisibleConversation(None), false, true, true, NotificationPolicy::All, false, false);
         assert!(result.approved);
+        assert_payload_preserved(&result.event, &input);
+
         let suppressed = gate_notification(input.clone(), VisibleConversation(None), true, false, true, NotificationPolicy::All, false, false);
         assert!(!suppressed.approved);
-        assert_eq!(suppressed.event.notification_id, input.notification_id);
+        assert_payload_preserved(&suppressed.event, &input);
+    }
+
+    #[test]
+    fn gate_suppresses_muted_conversation_and_preserves_payload() {
+        let topic = TopicId::from_bytes([9; 32]);
+        let input = event(topic);
+        let result = gate_notification(input.clone(), VisibleConversation(None), false, true, true, NotificationPolicy::All, false, true);
+        assert!(!result.approved);
+        assert_payload_preserved(&result.event, &input);
+    }
+
+    #[test]
+    fn gate_suppresses_when_injected_foreground_conversation_is_visible() {
+        let topic = TopicId::from_bytes([10; 32]);
+        let input = event(topic);
+        let result = gate_notification(input, VisibleConversation(Some(topic)), true, true, true, NotificationPolicy::All, false, false);
+        assert!(!result.approved);
     }
 }
 
