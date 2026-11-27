@@ -38,7 +38,9 @@ pub async fn join_by_ticket(runtime: &DesktopRuntime, ticket: &str, peers: Vec<i
     Ok(JoinedRoom { topic })
 }
 
-/// Leave the room and remove its local membership record.
+/// Leave the room by dropping this runtime's sender/pump and removing its local
+/// membership record. The gossip API has no unsubscribe operation, so this does
+/// not promise immediate transport teardown of the remote subscription.
 pub async fn leave_room(runtime: &DesktopRuntime, topic: TopicId) -> Result<()> {
     runtime.room_sender_session().leave(topic).await;
     runtime.storage().remove_room_membership(&topic)?;
