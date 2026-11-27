@@ -3817,6 +3817,18 @@ pub enum OfflineDeliveryStatus {
 pub struct DiscoveredPeersUpdate {
     pub added: Vec<PublicKey>,
     pub removed: Vec<PublicKey>,
+    pub peer_updates: Vec<boru_core::discovery_service::PeerUpdate>,
+}
+
+pub(crate) fn map_discovery_peer_update(
+    update: boru_core::discovery_service::PeerUpdate,
+) -> DiscoveredPeersUpdate {
+    use boru_core::discovery_service::PeerUpdate;
+    match &update {
+        PeerUpdate::Seen { node_id, .. } => DiscoveredPeersUpdate { added: vec![*node_id], removed: Vec::new(), peer_updates: vec![update] },
+        PeerUpdate::Advertised { advertised, .. } => DiscoveredPeersUpdate { added: vec![*advertised], removed: Vec::new(), peer_updates: vec![update] },
+        PeerUpdate::Expired { node_id } => DiscoveredPeersUpdate { added: Vec::new(), removed: vec![*node_id], peer_updates: vec![update] },
+    }
 }
 
 /// A room advertisement received from the directory gossip topic.
@@ -19364,10 +19376,29 @@ mod tests {
             DiscoveredPeersUpdate {
                 added: vec![second, first],
                 removed: vec![first],
+                peer_updates: Vec::new(),
             },
         );
 
         assert_eq!(peers, vec![second]);
+    }
+
+    #[test]
+    fn discovery_update_mapping_preserves_payload_and_peer_projection() {
+        use boru_core::discovery_service::{PeerSource, PeerUpdate};
+        let a = iroh::SecretKey::generate().public();
+        let b = iroh::SecretKey::generate().public();
+        let cases = [
+            (PeerUpdate::Seen { node_id: a, source: PeerSource::Presence }, vec![a], vec![]),
+            (PeerUpdate::Advertised { node_id: a, advertised: b }, vec![b], vec![]),
+            (PeerUpdate::Expired { node_id: b }, vec![], vec![b]),
+        ];
+        for (original, added, removed) in cases {
+            let mapped = map_discovery_peer_update(original);
+            assert_eq!(mapped.peer_updates, vec![original]);
+            assert_eq!(mapped.added, added);
+            assert_eq!(mapped.removed, removed);
+        }
     }
 
     #[test]

@@ -3167,6 +3167,10 @@ impl IcedChat {
             }
 
             AppMessage::NewDiscoveredPeers(peers) => {
+                let typed_updates = peers.peer_updates.clone();
+                if !typed_updates.is_empty() {
+                    tracing::debug!(updates = ?typed_updates, "processed typed discovery peer updates");
+                }
                 // Capture newly-added peers before the update consumes `peers`.
                 let added = peers.added.clone();
                 apply_discovered_peers_update(&mut self.discovered_peers, peers);

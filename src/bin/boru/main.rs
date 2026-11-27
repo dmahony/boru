@@ -1494,6 +1494,7 @@ fn main() -> Result<()> {
                             let _ = tx.try_send(DiscoveredPeersUpdate {
                                 added: vec![peer],
                                 removed: Vec::new(),
+                                peer_updates: Vec::new(),
                             });
                         }
                         DiscoveryEvent::Expired { endpoint_id } => {
@@ -1503,6 +1504,7 @@ fn main() -> Result<()> {
                                 let _ = tx.try_send(DiscoveredPeersUpdate {
                                     added: Vec::new(),
                                     removed: vec![endpoint_id],
+                                    peer_updates: Vec::new(),
                                 });
                             }
                         }
@@ -1529,11 +1531,8 @@ fn main() -> Result<()> {
                     match peer_updates.recv().await {
                         Ok(update) => {
                             match update {
-                                boru_core::discovery_service::PeerUpdate::Seen { node_id, .. } => {
-                                    let _ = tx.try_send(DiscoveredPeersUpdate {
-                                        added: vec![node_id],
-                                        removed: Vec::new(),
-                                    });
+                                update @ boru_core::discovery_service::PeerUpdate::Seen { node_id, .. } => {
+                                    let _ = tx.try_send(app::map_discovery_peer_update(update));
                                     // BORU-CP-07: a fresh announcement from a
                                     // known friend is a reconnect trigger.
                                     // queue_reconnect dedups (one active
@@ -1556,24 +1555,15 @@ fn main() -> Result<()> {
                                         }
                                     }
                                 }
-                                boru_core::discovery_service::PeerUpdate::Advertised {
-                                    advertised,
-                                    ..
-                                } => {
-                                    let _ = tx.try_send(DiscoveredPeersUpdate {
-                                        added: vec![advertised],
-                                        removed: Vec::new(),
-                                    });
+                                update @ boru_core::discovery_service::PeerUpdate::Advertised { .. } => {
+                                    let _ = tx.try_send(app::map_discovery_peer_update(update));
                                 }
                                 // BORU-CP-03: a peer went stale past the
                                 // presence TTL — drop it from visible
                                 // presence (stale peers disappear from
                                 // active presence).
-                                boru_core::discovery_service::PeerUpdate::Expired { node_id } => {
-                                    let _ = tx.try_send(DiscoveredPeersUpdate {
-                                        added: Vec::new(),
-                                        removed: vec![node_id],
-                                    });
+                                update @ boru_core::discovery_service::PeerUpdate::Expired { node_id: _ } => {
+                                    let _ = tx.try_send(app::map_discovery_peer_update(update));
                                 }
                             }
                         }
