@@ -681,6 +681,24 @@ impl Storage {
         })
     }
 
+    /// Return all persisted joined room topics in deterministic order.
+    pub fn list_room_memberships(&self) -> Result<Vec<TopicId>> {
+        self.with_conn(|conn| {
+            let mut statement = conn.prepare("SELECT topic FROM room_memberships ORDER BY topic")
+                .std_context("prepare room membership list")?;
+            let rows = statement.query_map([], |row| row.get::<_, Vec<u8>>(0))
+                .std_context("query room memberships")?;
+            let mut topics = Vec::new();
+            for row in rows {
+                let bytes = row.std_context("read room membership")?;
+                let bytes: [u8; 32] = bytes.try_into()
+                    .map_err(|_| anyhow::anyhow!("invalid persisted room topic length"))?;
+                topics.push(TopicId::from_bytes(bytes));
+            }
+            Ok(topics)
+        })
+    }
+
     /// Remove a joined room membership from SQLite.
     pub fn remove_room_membership(&self, topic: &TopicId) -> Result<()> {
         self.with_conn(|conn| {
