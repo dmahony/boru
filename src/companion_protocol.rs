@@ -1300,6 +1300,32 @@ mod tests {
         harness.router.shutdown().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn ipc_claim_denied_through_link_manager_never_registers_device() {
+        let harness = CompanionIpcHarness::new().await;
+        let (invitation, encoded) = harness.create_encoded_invitation();
+        assert_eq!(
+            CompanionInvitation::decode(&encoded).unwrap().invitation_id,
+            invitation.invitation_id
+        );
+
+        let response = harness.claim_from_second_endpoint(encoded).await;
+        assert!(matches!(response, CompanionResponse::PairingCode { .. }));
+        assert_eq!(harness.manager.claim_status(&invitation.invitation_id), "pending");
+
+        assert!(!harness.manager.approve(invitation.invitation_id, false).unwrap());
+        assert_eq!(harness.manager.claim_status(&invitation.invitation_id), "rejected");
+        assert!(harness
+            .store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .is_none(), "denying a pending claim must not persist a device registration");
+
+        harness.client.close().await;
+        harness.server.close().await;
+        harness.router.shutdown().await.unwrap();
+    }
+
     async fn round_trip(
         client: &Endpoint,
         router: &Router,
