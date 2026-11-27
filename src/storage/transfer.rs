@@ -9,6 +9,32 @@
 use super::*;
 
 impl super::Storage {
+    /// Insert or retrieve a local file-library row idempotently by content hash.
+    pub fn put_file_library_row(&self, profile_user_id: &str, row: &crate::file_library::FileLibraryRow) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("INSERT OR IGNORE INTO file_library (id, profile_user_id, display_name, description, content_hash, size_bytes, mime_type, storage_mode, source_path, created_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![row.id, profile_user_id, row.display_name, row.description, row.content_hash, row.size_bytes as i64, row.mime_type, match row.storage_mode { crate::file_library::StorageMode::Import => "import", crate::file_library::StorageMode::Reference => "reference" }, row.source_path, now_ms() as i64]).std_context("insert file library row")?;
+        Ok(())
+    }
+
+    /// List this profile's rows, optionally matching a name/description substring.
+    pub fn file_library_rows(&self, profile_user_id: &str, filter: Option<&str>) -> Result<Vec<crate::file_library::FileLibraryRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id,display_name,description,content_hash,size_bytes,mime_type,storage_mode,source_path FROM file_library WHERE profile_user_id=?1 AND (?2 IS NULL OR display_name LIKE '%'||?2||'%' COLLATE NOCASE OR description LIKE '%'||?2||'%' COLLATE NOCASE) ORDER BY created_at_ms DESC").std_context("prepare file library rows")?;
+        let rows = stmt.query_map(params![profile_user_id, filter], |r| Ok(crate::file_library::FileLibraryRow { id:r.get(0)?, display_name:r.get(1)?, description:r.get(2)?, content_hash:r.get(3)?, size_bytes:r.get::<_,i64>(4)? as u64, mime_type:r.get(5)?, storage_mode: if r.get::<_,String>(6)? == "reference" { crate::file_library::StorageMode::Reference } else { crate::file_library::StorageMode::Import }, source_path:r.get(7)? })).std_context("query file library rows")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().std_context("read file library rows")
+    }
+
+    /// Fetch one library row by id, scoped to its owning profile.
+    pub fn get_file_library_row(&self, profile_user_id: &str, id: &str) -> Result<Option<crate::file_library::FileLibraryRow>> {
+        Ok(self.file_library_rows(profile_user_id, None)?.into_iter().find(|row| row.id == id))
+    }
+
+    /// Remove one library entry, scoped to its owning profile.
+    pub fn delete_file_library_row(&self, profile_user_id: &str, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM file_library WHERE profile_user_id=?1 AND id=?2", params![profile_user_id,id]).std_context("delete file library row")? != 0)
+    }
+
     /// Store a file object. If the content hash already exists, returns the
     /// existing row without modifying it (idempotent).
     /// Optionally records the `source_path` on disk for referenced files.

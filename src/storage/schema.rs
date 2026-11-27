@@ -275,6 +275,7 @@ impl super::Storage {
                 27 => self.migrate_v27(&tx)?,
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
+                30 => self.migrate_v30(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1026,6 +1027,11 @@ impl super::Storage {
                 SELECT topic, 'failed', 0 FROM room_authorization_events;",
         )
         .std_context("migrate v29 room authorization and text send commands")?;
+        Ok(())
+    }
+    fn migrate_v30(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch("CREATE TABLE file_library (id TEXT PRIMARY KEY, profile_user_id TEXT NOT NULL, display_name TEXT NOT NULL, description TEXT, content_hash TEXT NOT NULL REFERENCES file_objects(content_hash), size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, storage_mode TEXT NOT NULL CHECK(storage_mode IN ('import','reference')), source_path TEXT, created_at_ms INTEGER NOT NULL, UNIQUE(profile_user_id, content_hash));")
+            .std_context("migrate v30 file library")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse

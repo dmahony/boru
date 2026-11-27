@@ -28,6 +28,13 @@ export type TunnelIpcError = string;
 export interface NetworkStatusDto { ready: boolean; status: string; connected_peer_count: number | null; relay_url: string | null }
 export interface SettingsSummaryDto { schema_version: typeof IPC_SCHEMA_VERSION; theme: string | null }
 
+export interface FileLibraryItemDto {
+  schemaVersion: number; id: string; displayName: string; description: string | null;
+  kind: string; sizeBytes: number; contentHash: string; mimeType: string;
+  permissionState: "allowed" | "denied";
+}
+export type FileLibraryError = "pathOutsideLibrary" | "symlinkEscape" | "unsupportedMime" | "fileTooLarge" | "emptyDisplayName" | "io";
+
 // Readers must reject unsupported schema versions. Unknown additive fields are
 // ignored by JS object consumers; Rust's strict DTO deserialization rejects them.
 export interface AppSnapshotDto {
