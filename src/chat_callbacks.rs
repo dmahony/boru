@@ -165,6 +165,7 @@ pub trait ChatCallbacks {
     fn apply_room_authorization(
         &mut self,
         _topic: Option<crate::proto::TopicId>,
+        _verified_sender: PublicKey,
         _event: crate::authorization::AuthorizationEvent,
     ) -> bool {
         false

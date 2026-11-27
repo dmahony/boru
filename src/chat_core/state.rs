@@ -222,7 +222,8 @@ impl ChatCallbacks for AppState {
             .is_some_and(|state| state.allows(peer, permission))
     }
 
-    fn apply_room_authorization(&mut self, topic: Option<TopicId>, event: AuthorizationEvent) -> bool {
+    fn apply_room_authorization(&mut self, topic: Option<TopicId>, verified_sender: PublicKey, event: AuthorizationEvent) -> bool {
+        if event.actor != verified_sender { return false; }
         let Some(topic) = topic else { return false; };
         let Some(state) = self.room_authorization.get_mut(&topic) else {
             return false;

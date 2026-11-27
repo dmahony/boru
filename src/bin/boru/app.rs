@@ -15100,7 +15100,8 @@ impl ChatCallbacks for IcedChat {
         }
     }
 
-    fn apply_room_authorization(&mut self, topic: Option<TopicId>, event: AuthorizationEvent) -> bool {
+    fn apply_room_authorization(&mut self, topic: Option<TopicId>, verified_sender: PublicKey, event: AuthorizationEvent) -> bool {
+        if event.actor != verified_sender { return false; }
         let Some(topic) = topic else { return false; };
         let Some(state) = self.room_authorization.get_mut(&topic) else {
             tracing::debug!(%topic, "rejecting authorization event for unmanaged room");
@@ -24500,6 +24501,48 @@ mod tests {
             &local_public,
             boru_core::authorization::Permission::SendMessages,
         ));
+    }
+
+    #[test]
+    fn iced_room_authorization_rejection_and_storage_failure_are_transactional() {
+        use boru_core::authorization::{AuthorizationAction, AuthorizationEvent};
+
+        let (_runtime, mut app) = build_prewarm_test_app();
+        let topic = TopicId::from_bytes([0x73; 32]);
+        let storage = boru_core::storage::Storage::memory().unwrap();
+        let root = boru_core::authorization::AuthorizationBootstrap::sign(&app.secret_key, topic).unwrap();
+        let initial = AuthorizationState::new(topic, app.local_public);
+        storage.initialize_room_authorization_root(&topic, &root, &initial).unwrap();
+        app.room_authorization.insert(topic, initial.clone());
+        app.storage = Some(storage.clone());
+        let event = AuthorizationEvent::sign(
+            &app.secret_key, topic, 1, app.local_public,
+            AuthorizationAction::Ban,
+        ).unwrap();
+
+        let reject = |app: &mut IcedChat, sender: PublicKey, topic: Option<TopicId>, event: AuthorizationEvent| {
+            let before = app.room_authorization.get(&topic.unwrap_or(TopicId::from_bytes([0; 32]))).cloned();
+            assert!(!<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::apply_room_authorization(app, topic, sender, event));
+            if let Some(before) = before {
+                assert_eq!(app.room_authorization.get(&topic.unwrap()).unwrap(), &before);
+            }
+        };
+        let local_public = app.local_public;
+        reject(&mut app, SecretKey::generate().public(), Some(topic), event.clone());
+        reject(&mut app, local_public, Some(TopicId::from_bytes([0x74; 32])), event.clone());
+        assert_eq!(app.room_authorization.get(&topic), Some(&initial));
+
+        let storage = app.storage.as_ref().unwrap().clone();
+        storage.with_conn(|conn| {
+            conn.execute_batch("CREATE TRIGGER fail_auth_event BEFORE INSERT ON room_authorization_events BEGIN SELECT RAISE(FAIL, 'injected persistence failure'); END;").unwrap();
+            Ok(())
+        }).unwrap();
+        let local_public = app.local_public;
+        assert!(!<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::apply_room_authorization(
+            &mut app, Some(topic), local_public, event,
+        ));
+        assert_eq!(app.room_authorization.get(&topic), Some(&initial), "failed persistence rolls back in-memory state");
+        assert!(storage.load_room_authorization(&topic).unwrap().unwrap().0 == initial, "failed persistence publishes no durable success");
     }
 
     #[test]

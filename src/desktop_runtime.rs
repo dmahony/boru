@@ -185,6 +185,7 @@ pub struct RoomSenderSession {
         >,
     >,
     message_store: crate::store::MessageStore,
+    storage: std::sync::Arc<Storage>,
     local_user_id: [u8; 32],
     cancellation: CancellationToken,
     publisher: RoomEventPublisher,
@@ -255,6 +256,7 @@ impl RoomSenderSession {
                 receiver,
                 conversation_id,
                 self.message_store.clone(),
+                self.storage.clone(),
                 self.local_user_id,
                 self.publisher.clone(),
                 topic,
@@ -318,6 +320,7 @@ impl RoomSenderSession {
             content,
             conversation_id,
             &self.message_store,
+            &self.storage,
             self.local_user_id,
             &self.publisher,
         )
@@ -370,6 +373,7 @@ async fn pump_room_events(
     mut receiver: crate::api::GossipReceiver,
     conversation_id: [u8; 32],
     message_store: crate::store::MessageStore,
+    storage: std::sync::Arc<Storage>,
     local_user_id: [u8; 32],
     publisher: RoomEventPublisher,
     topic: crate::TopicId,
@@ -400,6 +404,7 @@ async fn pump_room_events(
             message.content.as_ref(),
             conversation_id,
             &message_store,
+            &storage,
             local_user_id,
             &publisher,
         );
@@ -418,6 +423,7 @@ fn ingest_room_frame(
     content: &[u8],
     conversation_id: [u8; 32],
     message_store: &crate::store::MessageStore,
+    storage: &Storage,
     local_user_id: [u8; 32],
     publisher: &RoomEventPublisher,
 ) -> Result<bool> {
@@ -431,6 +437,18 @@ fn ingest_room_frame(
     else {
         return Ok(false);
     };
+    if let crate::chat_core::Message::RoomAuthorization { event } = &decoded {
+        let topic = crate::TopicId::from_bytes(conversation_id);
+        let Ok(event) = postcard::from_bytes::<crate::authorization::AuthorizationEvent>(event) else {
+            return Ok(false);
+        };
+        if event.group_id != topic || event.actor != from { return Ok(false); }
+        let Some((state, _)) = storage.load_room_authorization(&topic)? else { return Ok(false); };
+        let mut next = state.clone();
+        if next.apply(&event).is_err() { return Ok(false); }
+        if storage.save_room_authorization(&topic, &next, &event).is_err() { return Ok(false); }
+        return Ok(false);
+    }
     let msg_hash: [u8; 32] = *blake3::hash(content).as_bytes();
     let receipt_hash = match &decoded {
         crate::chat_core::Message::ReadReceipt { message_hash }
@@ -1020,6 +1038,7 @@ impl DesktopRuntime {
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
             message_store: self.message_store.clone(),
+            storage: self.storage.clone(),
             local_user_id: *self.secret_key.public().as_bytes(),
             cancellation: self.cancellation.child_token(),
             publisher: RoomEventPublisher {

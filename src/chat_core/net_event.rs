@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
+use crate::authorization::AuthorizationEvent;
 use iroh::{Endpoint, PublicKey, SecretKey};
 use n0_error::Result;
 use n0_future::StreamExt;
@@ -53,7 +54,23 @@ pub fn direct_offer_history_allowed(
 /// or modify user-visible room content must pass through the same authorization
 /// boundary before persistence or rendering. Control-plane messages are
 /// intentionally left unclassified because they have their own handling rules.
-pub(crate) fn required_room_permission(message: &super::protocol::Message) -> Option<Permission> {
+pub(crate) fn decode_room_authorization_event(
+    encoded: &[u8],
+    topic: Option<TopicId>,
+    verified_sender: PublicKey,
+) -> Result<AuthorizationEvent, &'static str> {
+    let event = postcard::from_bytes::<AuthorizationEvent>(encoded)
+        .map_err(|_| "malformed envelope")?;
+    if Some(event.group_id) != topic {
+        return Err("topic mismatch");
+    }
+    if event.actor != verified_sender {
+        return Err("sender mismatch");
+    }
+    Ok(event)
+}
+
+pub(crate) fn required_room_permission(message: &Message) -> Option<Permission> {
     use super::protocol::Message as ChatMessage;
     use ChatMessage::*;
     match message {
@@ -253,14 +270,18 @@ pub fn handle_net_event_for_topic(
             // effect. Unknown or malformed events are rejected, which is the
             // compatibility-safe behavior for managed rooms.
             if let Message::RoomAuthorization { event } = message {
-                let event = match postcard::from_bytes::<crate::authorization::AuthorizationEvent>(&event) {
+                let event = match decode_room_authorization_event(&event, topic, from) {
                     Ok(event) => event,
-                    Err(error) => {
-                        tracing::debug!("dropping malformed room authorization event: {error}");
+                    Err(reason) => {
+                        tracing::debug!("dropping room authorization event: {reason}");
                         return Ok(());
                     }
                 };
-                if !cb.apply_room_authorization(topic, event) {
+                if Some(event.group_id) != topic || event.actor != from {
+                    tracing::debug!("dropping room authorization event with mismatched actor or topic");
+                    return Ok(());
+                }
+                if !cb.apply_room_authorization(topic, from, event) {
                     tracing::debug!("dropping unauthorized, replayed, or out-of-order room authorization event");
                 }
                 return Ok(());
@@ -1047,10 +1068,32 @@ pub async fn forward_gossip_events_with_safety(
 
 #[cfg(test)]
 mod tests {
-    use super::required_room_permission;
+    use super::{decode_room_authorization_event, required_room_permission};
     use crate::authorization::Permission;
     use crate::chat_core::Message;
     use crate::threads::ThreadTarget;
+    use crate::TopicId;
+
+    #[test]
+    fn room_authorization_envelope_rejects_malformed_sender_and_topic_mismatch() {
+        use crate::authorization::{AuthorizationEvent, AuthorizationState, Role};
+        use iroh::SecretKey;
+
+        let owner = SecretKey::from_bytes(&[31; 32]);
+        let other = SecretKey::from_bytes(&[32; 32]);
+        let topic = TopicId::from_bytes([9; 32]);
+        let event = AuthorizationEvent::sign(
+            &owner, topic, 1, other.public(), crate::authorization::AuthorizationAction::Admit { role: Role::Member },
+        ).unwrap();
+        let bytes = postcard::to_stdvec(&event).unwrap();
+        assert!(decode_room_authorization_event(&[0xff], Some(topic), owner.public()).is_err());
+        assert!(decode_room_authorization_event(&bytes, Some(topic), other.public()).is_err());
+        assert!(decode_room_authorization_event(&bytes, Some(TopicId::from_bytes([8; 32])), owner.public()).is_err());
+        assert_eq!(decode_room_authorization_event(&bytes, Some(topic), owner.public()).unwrap(), event);
+        let mut state = AuthorizationState::new(topic, owner.public());
+        state.apply(&event).unwrap();
+        assert!(state.apply(&event).is_err(), "replay must be rejected");
+    }
 
     #[test]
     fn all_text_message_variants_require_send_messages() {
