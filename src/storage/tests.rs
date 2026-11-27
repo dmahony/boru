@@ -3,6 +3,22 @@
 use super::*;
 
 #[test]
+fn room_membership_list_survives_restart_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let topic = crate::TopicId::from_bytes([0x6a; 32]);
+    {
+        let storage = Storage::open(dir.path()).unwrap();
+        storage.add_room_membership(&topic).unwrap();
+        storage.add_room_membership(&topic).unwrap();
+        assert_eq!(storage.list_room_memberships().unwrap(), vec![topic]);
+    }
+    let reopened = Storage::open(dir.path()).unwrap();
+    assert_eq!(reopened.list_room_memberships().unwrap(), vec![topic]);
+    reopened.remove_room_membership(&topic).unwrap();
+    assert!(reopened.list_room_memberships().unwrap().is_empty());
+}
+
+#[test]
 fn outgoing_admission_allocates_sequential_ids_in_sqlite() {
     let storage = Storage::memory().unwrap();
     let topic = crate::TopicId::from_bytes([7; 32]);
