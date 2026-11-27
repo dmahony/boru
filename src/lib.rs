@@ -86,6 +86,9 @@ pub mod proto;
 /// Address-only reply references and unresolved-parent resolution.
 #[cfg(feature = "net")]
 pub mod replies;
+/// Pure discovery, connection, and presence state projections.
+#[cfg(feature = "net")]
+pub mod peer_projection;
 /// Deterministic actor-scoped reaction state and event projection.
 pub mod reactions;
 /// Authenticated, deterministic pinned-message state and operations.
