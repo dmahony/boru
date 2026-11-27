@@ -296,6 +296,9 @@ pub mod private_room_tracker;
 #[cfg(feature = "net")]
 pub mod room_ticket;
 
+/// Shared room create/join/leave and public directory lifecycle.
+#[cfg(feature = "net")]
+pub mod room_lifecycle;
 /// Shared chat core — state machine, protocol types, and network event handling.
 ///
 /// Available when the `net` feature is enabled.  Used by the `chat` example
