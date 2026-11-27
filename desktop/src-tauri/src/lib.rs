@@ -315,21 +315,7 @@ async fn get_bootstrap(state: State<'_, AppState>) -> Result<AppSnapshot, bridge
 #[tauri::command]
 async fn search_public_rooms(query: bridge::dto::DirectoryQuery) -> bridge::dto::DirectoryResult {
     let source = directory_source::CachedDirectorySource::offline();
-    let mut result = source.result();
-    let name = query.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
-    let topic = query.topic.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
-    let mut rooms = result.rooms;
-    rooms.retain(|room| {
-        name.as_ref().is_none_or(|filter| room.name.to_lowercase().contains(filter))
-            && topic.as_ref().is_none_or(|filter| room.topic.as_deref().unwrap_or_default().to_lowercase().contains(filter))
-    });
-    rooms.sort_by(|a, b| a.room_id.cmp(&b.room_id));
-    result.total = rooms.len() as u32;
-    let requested = query.limit.unwrap_or(50);
-    let limit = if requested == 0 { 50 } else { requested.clamp(1, 100) } as usize;
-    let offset = query.offset.unwrap_or(0) as usize;
-    result.rooms = rooms.into_iter().skip(offset).take(limit).collect();
-    result
+    directory_source::search(&source, &query)
 }
 
 #[tauri::command]
