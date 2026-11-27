@@ -91,3 +91,31 @@ fn ensure_managed_policy(storage: &Storage, ticket: &Ticket) -> anyhow::Result<(
         None => anyhow::bail!("managed-room policy is missing; access remains denied"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_ticket_without_network_or_storage() {
+        let error = accept_room_invitation("not-a-room-invitation", None).unwrap_err();
+        assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn managed_invitation_requires_local_authorization_storage() {
+        let owner = iroh::SecretKey::generate();
+        let topic = crate::proto::TopicId::from_bytes([0x6a; 32]);
+        let bootstrap = crate::authorization::AuthorizationBootstrap::sign(&owner, topic).unwrap();
+        let invitation = ManagedRoomInvitation {
+            version: 1,
+            ticket: Ticket::new(topic, vec![]),
+            bootstrap,
+        }
+        .encode()
+        .unwrap();
+
+        let error = accept_room_invitation(&invitation, None).unwrap_err();
+        assert!(error.to_string().contains("SQLite storage unavailable"));
+    }
+}
