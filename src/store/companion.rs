@@ -164,6 +164,23 @@ impl MessageStore {
         Ok(changed != 0)
     }
 
+    pub fn list_companion_devices(&self) -> Result<Vec<DeviceRegistration>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT registration_id, device_id, grant_revision, revoked FROM device_registrations ORDER BY created_at_ms")
+            .std_context("prepare companion device listing")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(DeviceRegistration {
+                    registration_id: row.get(0)?,
+                    device_id: row.get(1)?,
+                    grant_revision: row.get(2)?,
+                    revoked: row.get::<_, i64>(3)? != 0,
+                })
+            })
+            .std_context("query companion device listing")?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .std_context("read companion device listing")
+    }
     pub fn device_registration(
         &self,
         registration_id: &[u8],

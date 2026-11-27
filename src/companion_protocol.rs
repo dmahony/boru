@@ -565,6 +565,28 @@ impl CompanionLinkManager {
         Ok(true)
     }
 
+    /// List durable companion registrations, including revoked devices.
+    pub fn list_devices(
+        &self,
+    ) -> Result<Vec<crate::store::DeviceRegistration>, CompanionLinkError> {
+        let Some(store) = &self.store else {
+            return Ok(Vec::new());
+        };
+        store
+            .list_companion_devices()
+            .map_err(|_| CompanionLinkError::Persistence)
+    }
+
+    /// Revoke a durable companion registration through the shared store transition.
+    pub fn revoke_device(&self, registration_id: &[u8]) -> Result<bool, CompanionLinkError> {
+        let Some(store) = &self.store else {
+            return Ok(false);
+        };
+        store
+            .revoke_device(registration_id)
+            .map_err(|_| CompanionLinkError::Persistence)
+    }
+
     /// Return pairing state without exposing invitation or device secrets.
     pub fn claim_status(&self, invitation_id: &[u8]) -> &'static str {
         if invitation_id.len() != 16 {

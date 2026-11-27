@@ -10,6 +10,7 @@ mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
+pub mod companion_ipc;
 
 use std::{
     collections::HashMap,
@@ -98,7 +99,7 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
 
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
-    runtime: Arc<Mutex<Option<DesktopRuntime>>>,
+    pub(crate) runtime: Arc<Mutex<Option<DesktopRuntime>>>,
     pub(crate) tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
     pub(crate) whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
     pub(crate) whisper_events_rx: Arc<Mutex<Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<boru_core::whisper::WhisperEvent>>>>>>,
@@ -129,6 +130,12 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         get_app_snapshot,
         replay_ui_events,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
+        companion_ipc::companion_invite,
+        companion_ipc::companion_claim_status,
+        companion_ipc::companion_approve,
+        companion_ipc::companion_deny,
+        companion_ipc::companion_list,
+        companion_ipc::companion_revoke,
         list_rooms,
         send_message,
         mark_read,
@@ -582,7 +589,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, companion_ipc::companion_invite, companion_ipc::companion_claim_status, companion_ipc::companion_approve, companion_ipc::companion_deny, companion_ipc::companion_list, companion_ipc::companion_revoke, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
