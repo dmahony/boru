@@ -45,7 +45,18 @@ pub async fn join_room(state: State<'_, AppState>, request: JoinRoomRequest) -> 
     tauri::async_runtime::spawn_blocking(move || {
         let guard = runtime.lock().map_err(runtime_error)?;
         let runtime = guard.as_ref().ok_or_else(|| AppError::Internal("runtime unavailable".into()))?;
-        let joined = tauri::async_runtime::block_on(boru_core::room_lifecycle::join_room_action(runtime, &request.ticket, Vec::new())).map_err(runtime_error)?;
+        // Admission policy and managed authorization are centralized in the core
+        // invitation service. Never trust identity supplied by the IPC caller.
+        let accepted = boru_core::invitation_acceptance::accept_room_invitation(
+            &request.ticket,
+            Some(runtime.storage().as_ref()),
+        )
+        .map_err(runtime_error)?;
+        let peers = accepted.ticket.peers.iter().map(|peer| peer.id).collect();
+        let joined = tauri::async_runtime::block_on(
+            boru_core::room_lifecycle::join_room_action(runtime, &request.ticket, peers),
+        )
+        .map_err(runtime_error)?;
         Ok(JoinRoomResponse { topic: *joined.topic.as_bytes() })
     }).await.map_err(runtime_error)?
 }
