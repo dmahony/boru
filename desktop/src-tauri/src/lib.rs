@@ -134,7 +134,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         send_message,
         mark_read,
         commands::open_room::open_room,
-        room_actions::create_room, room_actions::join_room, room_actions::leave_room
+        room_actions::create_room, room_actions::join_room, room_actions::leave_room,
+        room_actions::list_room_members, room_actions::ban_room_member, room_actions::change_room_member_role
     ]
 }
 
