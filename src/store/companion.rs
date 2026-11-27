@@ -90,6 +90,17 @@ impl MessageStore {
         .std_context("authorize companion request")
     }
 
+    /// Atomically remove any durable row associated with a denied pending claim.
+    pub fn drop_pending_companion(&self, registration_id: &[u8]) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM device_registrations WHERE registration_id=?1 AND revoked=0",
+            [registration_id],
+        )
+        .std_context("drop pending companion claim")
+        .map(|changed| changed != 0)
+    }
+
     pub fn register_device(&self, registration_id: &[u8], device_id: &[u8]) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -97,9 +108,10 @@ impl MessageStore {
              (registration_id, device_id, grant_revision, grant_scope, created_at_ms)
              VALUES (?1, ?2, 1, 'accessible', ?3)
              ON CONFLICT(registration_id) DO UPDATE SET
-               device_id=excluded.device_id, revoked=0,
+               device_id=excluded.device_id,
                grant_revision=device_registrations.grant_revision + 1,
-               revoked_at_ms=NULL",
+               revoked=device_registrations.revoked,
+               revoked_at_ms=device_registrations.revoked_at_ms",
             params![registration_id, device_id, unix_now_ms() as i64],
         )
         .std_context("register companion device")?;
@@ -209,7 +221,12 @@ impl MessageStore {
              SELECT request_digest, result FROM operation_result_tombstones
              WHERE registration_id=?1 AND operation_id=?2 LIMIT 1",
             params![registration_id, operation_id],
-            |row| Ok(OperationResult { request_digest: row.get(0)?, result: row.get(1)? }),
+            |row| {
+                Ok(OperationResult {
+                    request_digest: row.get(0)?,
+                    result: row.get(1)?,
+                })
+            },
         )
         .optional()
         .std_context("read operation result or tombstone")
@@ -379,10 +396,17 @@ impl MessageStore {
             params![registration_id, operation_id, request_digest, result, now],
         )
         .std_context("record companion operation result")?;
-        tx.execute("UPDATE change_sequence SET current=current+1 WHERE singleton=1", [])
-            .std_context("advance change sequence")?;
+        tx.execute(
+            "UPDATE change_sequence SET current=current+1 WHERE singleton=1",
+            [],
+        )
+        .std_context("advance change sequence")?;
         let sequence: i64 = tx
-            .query_row("SELECT current FROM change_sequence WHERE singleton=1", [], |row| row.get(0))
+            .query_row(
+                "SELECT current FROM change_sequence WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
             .std_context("read change sequence")?;
         tx.execute(
             "INSERT INTO change_references(change_id,registration_id,operation_id,message_hash,sequence,entity_revision,kind,tombstone,created_at_ms)
@@ -414,7 +438,11 @@ impl MessageStore {
         )
         .std_context("advance read change sequence")?;
         let sequence: i64 = tx
-            .query_row("SELECT current FROM change_sequence WHERE singleton=1", [], |row| row.get(0))
+            .query_row(
+                "SELECT current FROM change_sequence WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
             .std_context("read read-change sequence")?;
         tx.execute(
             "INSERT INTO change_references
@@ -441,11 +469,16 @@ impl MessageStore {
         grant_revision: i64,
         now_ms: u64,
     ) -> Result<String> {
-        let grant = self.authorize_companion(registration_id, device_id, grant_revision)?
+        let grant = self
+            .authorize_companion(registration_id, device_id, grant_revision)?
             .ok_or_else(|| anyhow!("companion grant revoked or stale"))?;
         let conn = self.conn.lock().unwrap();
         let watermark: i64 = conn
-            .query_row("SELECT current FROM change_sequence WHERE singleton=1", [], |row| row.get(0))
+            .query_row(
+                "SELECT current FROM change_sequence WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
             .std_context("read snapshot watermark")?;
         drop(conn);
         encode_snapshot(&CompanionSnapshotToken {
@@ -461,17 +494,34 @@ impl MessageStore {
 
     /// Resume body-free durable references strictly after the supplied cursor.
     pub fn resume_companion_changes(
-        &self, token: &str, after_sequence: i64, limit: usize, now_ms: u64,
+        &self,
+        token: &str,
+        after_sequence: i64,
+        limit: usize,
+        now_ms: u64,
     ) -> Result<CompanionChangePage> {
         let snapshot = decode_snapshot(token)?;
-        if now_ms > snapshot.expires_at_ms { return Err(anyhow!("snapshot expired").into()); }
-        if self.sync_epoch()? != snapshot.epoch { return Err(anyhow!("snapshot invalidated by epoch change").into()); }
-        if self.authorize_companion(&snapshot.registration_id, &snapshot.device_id, snapshot.grant_revision)?.is_none() {
+        if now_ms > snapshot.expires_at_ms {
+            return Err(anyhow!("snapshot expired").into());
+        }
+        if self.sync_epoch()? != snapshot.epoch {
+            return Err(anyhow!("snapshot invalidated by epoch change").into());
+        }
+        if self
+            .authorize_companion(
+                &snapshot.registration_id,
+                &snapshot.device_id,
+                snapshot.grant_revision,
+            )?
+            .is_none()
+        {
             return Err(anyhow!("snapshot invalidated by authorization change").into());
         }
         let conn = self.conn.lock().unwrap();
-        let oldest: Option<i64> = conn.query_row(
-            "SELECT MIN(sequence) FROM change_references", [], |row| row.get(0))
+        let oldest: Option<i64> = conn
+            .query_row("SELECT MIN(sequence) FROM change_references", [], |row| {
+                row.get(0)
+            })
             .std_context("read oldest change")?;
         if after_sequence < 0
             || oldest.is_some_and(|old| after_sequence < old - 1)
@@ -479,13 +529,23 @@ impl MessageStore {
         {
             return Err(anyhow!("cursor pruned").into());
         }
-        if after_sequence > snapshot.watermark { return Err(anyhow!("cursor beyond snapshot").into()); }
-        let mut stmt = conn.prepare(
-            "SELECT sequence,change_id,message_hash,entity_revision,kind,tombstone
+        if after_sequence > snapshot.watermark {
+            return Err(anyhow!("cursor beyond snapshot").into());
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT sequence,change_id,message_hash,entity_revision,kind,tombstone
              FROM change_references WHERE registration_id=?1 AND sequence>?2 AND sequence<=?3
-             ORDER BY sequence LIMIT ?4")
+             ORDER BY sequence LIMIT ?4",
+            )
             .std_context("prepare companion changes")?;
-        let mut rows = stmt.query(params![snapshot.registration_id, after_sequence, snapshot.watermark, limit.clamp(1, 500) as i64])
+        let mut rows = stmt
+            .query(params![
+                snapshot.registration_id,
+                after_sequence,
+                snapshot.watermark,
+                limit.clamp(1, 500) as i64
+            ])
             .std_context("query companion changes")?;
         let mut changes = Vec::new();
         while let Some(row) = rows.next().std_context("read companion change")? {
@@ -499,13 +559,20 @@ impl MessageStore {
             });
         }
         let next_sequence = changes.last().map_or(after_sequence, |c| c.sequence);
-        Ok(CompanionChangePage { end: next_sequence >= snapshot.watermark || changes.is_empty(), changes, next_sequence })
+        Ok(CompanionChangePage {
+            end: next_sequence >= snapshot.watermark || changes.is_empty(),
+            changes,
+            next_sequence,
+        })
     }
 
     pub fn prune_companion_changes(&self, through_sequence: i64) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         let removed = conn
-            .execute("DELETE FROM change_references WHERE sequence<=?1", [through_sequence])
+            .execute(
+                "DELETE FROM change_references WHERE sequence<=?1",
+                [through_sequence],
+            )
             .std_context("prune companion changes")?;
         Ok(removed)
     }
@@ -564,6 +631,12 @@ mod tests {
                 .unwrap()
                 .revoked
         );
+        store
+            .register_device(b"registration", b"replacement-device")
+            .unwrap();
+        let re_registered = store.device_registration(b"registration").unwrap().unwrap();
+        assert!(re_registered.revoked);
+        assert_eq!(re_registered.device_id, b"replacement-device");
     }
 
     #[test]
@@ -632,23 +705,42 @@ mod tests {
         let hash = [7; 32];
         assert!(store
             .commit_companion_mutation(
-                registration, device, 1, b"op-1", b"digest-1", b"result-1", b"change-1",
-                &hash, &[1; 32], &[2; 32], 10, "hello", None,
+                registration,
+                device,
+                1,
+                b"op-1",
+                b"digest-1",
+                b"result-1",
+                b"change-1",
+                &hash,
+                &[1; 32],
+                &[2; 32],
+                10,
+                "hello",
+                None,
             )
             .unwrap());
-        let page = store.resume_companion_changes(&token, 0, 10, 1_001).unwrap();
+        let page = store
+            .resume_companion_changes(&token, 0, 10, 1_001)
+            .unwrap();
         assert!(page.changes.is_empty());
         assert!(page.end);
         let token = store
             .begin_companion_snapshot(registration, device, 1, 1_002)
             .unwrap();
-        let page = store.resume_companion_changes(&token, 0, 10, 1_003).unwrap();
+        let page = store
+            .resume_companion_changes(&token, 0, 10, 1_003)
+            .unwrap();
         assert_eq!(page.changes.len(), 1);
         assert_eq!(page.changes[0].sequence, 1);
         assert!(page.changes[0].entity_id == hash);
-        assert!(store.resume_companion_changes(&token, 2, 10, 1_003).is_err());
+        assert!(store
+            .resume_companion_changes(&token, 2, 10, 1_003)
+            .is_err());
         store.prune_companion_changes(1).unwrap();
-        assert!(store.resume_companion_changes(&token, 0, 10, 1_004).is_err());
+        assert!(store
+            .resume_companion_changes(&token, 0, 10, 1_004)
+            .is_err());
     }
 
     #[test]
@@ -657,15 +749,20 @@ mod tests {
         let registration = b"r";
         let device = b"device";
         store.register_device(registration, device).unwrap();
-        let token = store.begin_companion_snapshot(registration, device, 1, 0).unwrap();
-        store.set_companion_scope(registration, "restricted").unwrap();
+        let token = store
+            .begin_companion_snapshot(registration, device, 1, 0)
+            .unwrap();
+        store
+            .set_companion_scope(registration, "restricted")
+            .unwrap();
         assert!(store.resume_companion_changes(&token, 0, 10, 1).is_err());
         store.register_device(registration, device).unwrap();
-        let token = store.begin_companion_snapshot(registration, device, 3, 2).unwrap();
+        let token = store
+            .begin_companion_snapshot(registration, device, 3, 2)
+            .unwrap();
         store.reset_sync_state(&[9; 32]).unwrap();
         assert!(store.resume_companion_changes(&token, 0, 10, 3).is_err());
     }
-
 
     #[test]
     fn revocation_blocks_queued_mutations_and_cached_results() {
@@ -728,8 +825,19 @@ mod tests {
         );
         assert!(store
             .commit_companion_mutation(
-                b"r", b"device", 1, b"op", b"other", b"new", b"change",
-                &[8; 32], &[1; 32], &[2; 32], 10, "must conflict", None,
+                b"r",
+                b"device",
+                1,
+                b"op",
+                b"other",
+                b"new",
+                b"change",
+                &[8; 32],
+                &[1; 32],
+                &[2; 32],
+                10,
+                "must conflict",
+                None,
             )
             .is_err());
     }
