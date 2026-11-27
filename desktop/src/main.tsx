@@ -153,10 +153,21 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const sendInFlight = useRef(false);
   const resumed = useRef(false);
   const draftWrite = useRef<number | undefined>(undefined);
   const latestDraft = useRef<{ id: string; text: string } | null>(null);
   function persistDrafts(next: Record<string, string>) { onPersist?.({ drafts: next }); }
+  function flushDraft() {
+    window.clearTimeout(draftWrite.current);
+    const entry = latestDraft.current;
+    if (!entry) return;
+    const next = { ...drafts };
+    if (entry.text) next[entry.id] = entry.text; else delete next[entry.id];
+    persistDrafts(next);
+    latestDraft.current = null;
+  }
   function rememberDraft(id: string, text: string) {
     latestDraft.current = { id, text };
     window.clearTimeout(draftWrite.current);
@@ -177,7 +188,8 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     setMessages(opened.messages.slice().reverse());
   }
   async function openRoom(room: RoomDto, markRead = true) {
-    setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
+    flushDraft();
+    setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); setStagedFiles([]); latestDraft.current = null;
     onPersist?.({ activeConversationId: room.id });
     try {
       await loadRoom(room);
@@ -202,8 +214,9 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   }, [snapshot]);
   async function send(event: React.FormEvent) {
     event.preventDefault();
-    const text = draft.trim(); if (!text || !selected || sending) return;
-    setSending(true); setError("");
+    const text = draft.trim(); if (!text || !selected || sendInFlight.current) return;
+    if (new TextEncoder().encode(text).byteLength > 64 * 1024) { setError("Messages must be 64 KiB or smaller."); return; }
+    sendInFlight.current = true; setSending(true); setError("");
     try {
       const conversationId = Array.from(selected.id.matchAll(/../g), match => Number.parseInt(match[0], 16));
       await invoke("send_message", { args: { request: { idempotencyKey: crypto.randomUUID(), conversationId, text, threadTarget: null } } });
@@ -211,12 +224,12 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
       const next = { ...drafts }; delete next[selected.id]; persistDrafts(next);
       appSubscriptions.resync();
     } catch (cause) { setError(String(cause)); }
-    finally { setSending(false); }
+    finally { sendInFlight.current = false; setSending(false); }
   }
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); setStagedFiles(files => [...files, ...Array.from(event.dataTransfer.files)]); }}><div className="composer-input-wrap"><textarea aria-label="Message" placeholder="Write a message…" rows={2} value={draft} onChange={event => { setDraft(event.target.value); setError(new TextEncoder().encode(event.target.value).byteLength > 64 * 1024 ? "Messages must be 64 KiB or smaller." : ""); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><small>{new TextEncoder().encode(draft).byteLength.toLocaleString()} / 65,536 bytes</small></div><button type="submit" disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form>{stagedFiles.length > 0 && <ul className="staged-files" aria-label="Staged attachments">{stagedFiles.map((file, index) => <li key={`${file.name}-${index}`}>{file.name} · {file.size.toLocaleString()} bytes <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setStagedFiles(files => files.filter((_, fileIndex) => fileIndex !== index))}>Remove</button></li>)}</ul>}</> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 

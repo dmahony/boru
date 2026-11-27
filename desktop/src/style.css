@@ -57,10 +57,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid #79d6bd; outline-
 .message { width: fit-content; max-width: min(85%, 720px); margin: .5rem 0; padding: .6rem .8rem; border-radius: .75rem; background: #263744; }
 .message p { margin: 0 0 .3rem; color: #eaf0f6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .delivery { margin-left: .5rem; color: #79d6bd; }
-.composer { flex: 0 0 auto; display: flex; gap: .5rem; padding-top: .75rem; border-top: 1px solid #2d3a46; }
-.composer input, .handle-form input { min-width: 0; border: 1px solid #354553; border-radius: .6rem; padding: .7rem; color: #eaf0f6; background: #111820; }
-.composer input { flex: 1; }
-.composer button, .media-panel button { min-height: 40px; border: 0; border-radius: .6rem; padding: .6rem 1rem; color: #10201c; background: #79d6bd; font-weight: 700; cursor: pointer; }
+.composer { flex: 0 0 auto; display: flex; align-items: stretch; gap: .5rem; padding-top: .75rem; border-top: 1px solid #2d3a46; }
+.composer-input-wrap { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: .25rem; }
+.composer textarea, .handle-form input { min-width: 0; border: 1px solid #354553; border-radius: .6rem; padding: .7rem; color: #eaf0f6; background: #111820; font: inherit; }
+.composer textarea { width: 100%; resize: vertical; line-height: 1.4; }
+.composer-input-wrap small { color: #a1afbd; font-size: .7rem; text-align: right; }
+.staged-files { margin: .4rem 0 0; padding-left: 1.2rem; color: #a1afbd; font-size: .8rem; }
+.staged-files button { margin-left: .5rem; }
+.composer button, .media-panel button { min-height: 40px; align-self: stretch; border: 0; border-radius: .6rem; padding: .6rem 1rem; color: #10201c; background: #79d6bd; font-weight: 700; cursor: pointer; }
 .composer button:disabled, .media-panel button:disabled { opacity: .5; cursor: default; }
 .room-placeholder { margin: auto; color: #a1afbd; text-align: center; }
 .room-chat .error, .media-panel .error { color: #ffaaa6; }

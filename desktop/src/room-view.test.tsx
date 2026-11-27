@@ -79,6 +79,65 @@ describe("RoomView bridge interactions", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("history unavailable");
   });
 
+  it("uses Enter to send once while Shift+Enter inserts a newline", async () => {
+    render(<RoomView snapshot={snapshot([room], [])} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "first" } });
+    fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+    expect(invoke).not.toHaveBeenCalledWith("send_message", expect.anything());
+    fireEvent.change(composer, { target: { value: "first\\nsecond" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "send_message")).toHaveLength(1));
+  });
+
+  it("guards rapid Enter and click submissions while one send is pending", async () => {
+    let finish!: () => void;
+    invoke.mockImplementation((command: string) => command === "open_room" ? Promise.resolve({ messages: [] }) : command === "send_message" ? new Promise<void>(resolve => { finish = resolve; }) : undefined);
+    render(<RoomView snapshot={snapshot([room], [])} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "once" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Sending…" }));
+    expect(invoke.mock.calls.filter(([command]) => command === "send_message")).toHaveLength(1);
+    finish();
+    await waitFor(() => expect((composer as HTMLTextAreaElement).value).toBe(""));
+  });
+
+  it("rejects payloads over the UTF-8 byte limit", async () => {
+    render(<RoomView snapshot={snapshot([room], [])} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "a".repeat(64 * 1024 + 1) } });
+    expect((await screen.findByRole("alert")).textContent).toContain("64 KiB");
+    fireEvent.submit(composer.closest("form")!);
+    expect(invoke).not.toHaveBeenCalledWith("send_message", expect.anything());
+  });
+
+  it("accepts pasted text and stages dropped files without sending", async () => {
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.paste(composer, { clipboardData: { getData: () => "pasted text" } });
+    fireEvent.change(composer, { target: { value: "pasted text" } });
+    const file = new File(["data"], "attachment.txt", { type: "text/plain" });
+    fireEvent.drop(composer.closest("form")!, { dataTransfer: { files: [file] } });
+    expect(await screen.findByText(/attachment.txt/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("send_message", expect.anything());
+  });
+
+  it("flushes the current draft before navigating to another room", async () => {
+    const second = { ...room, id: "ff1122", name: "Second" };
+    const onPersist = vi.fn();
+    render(<RoomView snapshot={snapshot([room, second], [])} onPersist={onPersist} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "unsaved" } });
+    fireEvent.click(screen.getByRole("button", { name: /Second/ }));
+    expect(onPersist).toHaveBeenCalledWith({ drafts: { [room.id]: "unsaved" } });
+  });
+
   it("restores a per-conversation draft and persists edits", async () => {
     const onPersist = vi.fn();
     render(<RoomView snapshot={snapshot()} drafts={{ [room.id]: "half typed" }} onPersist={onPersist} />);
