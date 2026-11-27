@@ -3,6 +3,7 @@ pub mod ui_preferences;
 pub mod settings;
 pub mod rooms;
 mod list_rooms;
+mod directory_source;
 pub mod commands;
 #[cfg(feature = "diagnostics-test")]
 mod diagnostics_test;
@@ -130,6 +131,7 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         replay_ui_events,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
+        search_public_rooms,
         join_ticket,
         send_message,
         mark_read,
@@ -310,6 +312,26 @@ async fn get_bootstrap(state: State<'_, AppState>) -> Result<AppSnapshot, bridge
 }
 
 /// Lists room summaries from the current app snapshot projection.
+#[tauri::command]
+async fn search_public_rooms(query: bridge::dto::DirectoryQuery) -> bridge::dto::DirectoryResult {
+    let source = directory_source::CachedDirectorySource::offline();
+    let mut result = source.result();
+    let name = query.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let topic = query.topic.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let mut rooms = result.rooms;
+    rooms.retain(|room| {
+        name.as_ref().is_none_or(|filter| room.name.to_lowercase().contains(filter))
+            && topic.as_ref().is_none_or(|filter| room.topic.as_deref().unwrap_or_default().to_lowercase().contains(filter))
+    });
+    rooms.sort_by(|a, b| a.room_id.cmp(&b.room_id));
+    result.total = rooms.len() as u32;
+    let requested = query.limit.unwrap_or(50);
+    let limit = if requested == 0 { 50 } else { requested.clamp(1, 100) } as usize;
+    let offset = query.offset.unwrap_or(0) as usize;
+    result.rooms = rooms.into_iter().skip(offset).take(limit).collect();
+    result
+}
+
 #[tauri::command]
 async fn list_rooms(state: State<'_, AppState>) -> Result<Vec<bridge::dto::RoomSummary>, bridge::AppError> {
     with_runtime(state, |runtime| {
@@ -583,7 +605,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, join_ticket, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, search_public_rooms, send_message, mark_read, commands::open_room::open_room, join_ticket, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])

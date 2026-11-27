@@ -6,6 +6,40 @@
 //! `bridge::dto` path; it must not redefine divergent copies of the DTOs.
 
 pub use boru_core::message_pagination::paginate;
+
+/// Freshness of public-directory data; unavailable data is never presented as current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Availability { Available, Stale, Offline }
+
+/// Public directory card; deliberately excludes tickets and member identities.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomCard {
+    pub room_id: String,
+    pub name: String,
+    pub topic: Option<String>,
+    pub member_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryQuery {
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryResult {
+    pub rooms: Vec<RoomCard>,
+    pub availability: Availability,
+    pub updated_at_ms: Option<u64>,
+    pub total: u32,
+}
+
 pub use boru_core::snapshot::{
     ActivitySnapshot, AppSnapshot, BinaryHandleDto, ContactDto, ContactStatusDto,
     DeliveryStatusDto, DirectMessageSnapshot, IdentitySnapshot, MessageDto, MessageHistoryCursor,
