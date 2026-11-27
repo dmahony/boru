@@ -11,7 +11,7 @@ vi.mock("./subscriptions", () => ({ appSubscriptions: { resync } }));
 vi.mock("./media-client", () => ({ MediaTransferError: class extends Error {}, readMediaBlob: vi.fn(), saveMediaDownload: vi.fn(), uploadMedia: vi.fn() }));
 vi.mock("./media-benchmark", () => ({ runRealMediaBenchmark: vi.fn() }));
 
-import { RoomView } from "./main";
+import { mergeAcceptedRooms, RoomView } from "./main";
 
 const room: RoomDto = { id: "001122", name: "General", topic: null, participant_count: 2, last_activity_at_ms: null };
 const message: MessageDto = { id: "m1", conversation_id: room.id, sender_id: "peer", timestamp_ms: 1_700_000_000_000, kind: "text", body: "Welcome", delivery_status: "delivered", attachment_handle: null };
@@ -21,6 +21,20 @@ const snapshot = (rooms: RoomDto[] = [room], unread: AppSnapshotDto["unread"] = 
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 beforeEach(() => { invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined); });
+
+describe("accepted room reconciliation", () => {
+  it("retains an accepted room when an early refresh omits it", () => {
+    const accepted: RoomDto = { id: "aabbcc", name: "Accepted", topic: null, participant_count: null, last_activity_at_ms: null };
+    expect(mergeAcceptedRooms([], [accepted])).toEqual([accepted]);
+  });
+
+  it("deduplicates repeated refreshes by canonical topic ID", () => {
+    const accepted: RoomDto = { id: "AABBCC", name: "Accepted", topic: null, participant_count: null, last_activity_at_ms: null };
+    const refreshed: RoomDto = { ...accepted, id: "aabbcc", participant_count: 3 };
+    expect(mergeAcceptedRooms([refreshed], [accepted])).toEqual([refreshed]);
+    expect(mergeAcceptedRooms([refreshed, refreshed], [accepted])).toHaveLength(1);
+  });
+});
 
 describe("RoomView bridge interactions", () => {
   it("renders room list and snapshot-backed unread count", () => {

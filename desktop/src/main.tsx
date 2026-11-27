@@ -145,8 +145,18 @@ function MediaPanel() {
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
-export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void }) {
-  const rooms = snapshot.rooms;
+export function mergeAcceptedRooms(refreshed: RoomDto[], accepted: RoomDto[]): RoomDto[] {
+  const byTopic = new Map<string, RoomDto>();
+  for (const room of [...refreshed, ...accepted]) {
+    // Topic IDs are hexadecimal byte strings; casing is not identity.
+    const id = room.id.toLowerCase();
+    if (!byTopic.has(id)) byTopic.set(id, room);
+  }
+  return [...byTopic.values()];
+}
+
+export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist, acceptedRooms = [] }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void; acceptedRooms?: RoomDto[] }) {
+  const rooms = mergeAcceptedRooms(snapshot.rooms, acceptedRooms);
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [loading, setLoading] = useState(false);
