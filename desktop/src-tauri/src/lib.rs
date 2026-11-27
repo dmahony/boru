@@ -403,14 +403,7 @@ fn load_messages_page(
             timestamp_ms: timestamp.max(0) as u64,
             kind,
             body,
-            delivery_status: match delivery_state.to_ascii_lowercase().as_str() {
-                "queued" => Some(bridge::dto::DeliveryStatusDto::Queued),
-                "sent" => Some(bridge::dto::DeliveryStatusDto::Sent),
-                "delivered" => Some(bridge::dto::DeliveryStatusDto::Delivered),
-                "seen" => Some(bridge::dto::DeliveryStatusDto::Seen),
-                "failed" => Some(bridge::dto::DeliveryStatusDto::Failed),
-                _ => None,
-            },
+            delivery_status: project_delivery_status(&delivery_state),
         });
     }
     let next_cursor = if has_more {
@@ -430,6 +423,20 @@ fn load_messages_page(
         items,
         next_cursor,
     })
+}
+
+fn project_delivery_status(value: &str) -> Option<bridge::dto::DeliveryStatusDto> {
+    match value.to_ascii_lowercase().as_str() {
+        "queued" => Some(bridge::dto::DeliveryStatusDto::Queued),
+        "sending" => Some(bridge::dto::DeliveryStatusDto::Sending),
+        "awaiting_recipient" | "retryable_failure" | "ambiguous_timeout" => Some(bridge::dto::DeliveryStatusDto::WaitingForReconnect),
+        "host_accepted" | "sent" | "room_published" => Some(bridge::dto::DeliveryStatusDto::Sent),
+        // Only an explicit recipient ACK is delivery evidence.
+        "delivered" | "acked" | "recipient_acknowledged" => Some(bridge::dto::DeliveryStatusDto::Delivered),
+        "seen" => Some(bridge::dto::DeliveryStatusDto::Seen),
+        "failed" | "expired" | "rejected" => Some(bridge::dto::DeliveryStatusDto::Failed),
+        _ => None,
+    }
 }
 
 #[tauri::command]

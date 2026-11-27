@@ -3,6 +3,20 @@ mod ui_preferences_contract;
 mod bridge_events_inbound_unread;
 
 #[test]
+fn desktop_delivery_projection_requires_recipient_ack() {
+    use super::bridge::dto::DeliveryStatusDto as Status;
+    assert_eq!(super::project_delivery_status("queued"), Some(Status::Queued));
+    assert_eq!(super::project_delivery_status("sending"), Some(Status::Sending));
+    assert_eq!(super::project_delivery_status("retryable_failure"), Some(Status::WaitingForReconnect));
+    assert_eq!(super::project_delivery_status("host_accepted"), Some(Status::Sent));
+    assert_eq!(super::project_delivery_status("room_published"), Some(Status::Sent));
+    assert_eq!(super::project_delivery_status("recipient_acknowledged"), Some(Status::Delivered));
+    assert_eq!(super::project_delivery_status("seen"), Some(Status::Seen));
+    assert_eq!(super::project_delivery_status("expired"), Some(Status::Failed));
+    assert_eq!(super::project_delivery_status("unknown"), None);
+}
+
+#[test]
 fn send_message_bridge_json_uses_camel_case_contract() {
     let args: super::SendMessageArgs = serde_json::from_value(serde_json::json!({
         "request": {

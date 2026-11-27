@@ -9,7 +9,7 @@ export interface ContactDto { id: string; display_name: string; status: ContactS
 export type ContactStatus = "pending" | "accepted" | "blocked";
 export interface MessageDto { id: string; conversation_id: string; sender_id: string; timestamp_ms: number; kind: string; body: string; delivery_status: DeliveryStatus | null; attachment_handle: string | null }
 export interface MessagePageDto { schema_version: typeof IPC_SCHEMA_VERSION; items: MessageDto[]; next_cursor: string | null }
-export type DeliveryStatus = "queued" | "sent" | "delivered" | "seen" | "failed";
+export type DeliveryStatus = "queued" | "sending" | "waiting_for_reconnect" | "sent" | "delivered" | "seen" | "failed";
 export interface TransferDto { id: string; direction: "upload" | "download"; file_name: string; state: string; transferred_bytes: number; total_bytes: number | null; handle: string | null }
 
 /** DTOs returned by the desktop tunnel-management IPC commands. */

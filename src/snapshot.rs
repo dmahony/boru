@@ -248,7 +248,11 @@ pub struct ContactDto {
 pub enum DeliveryStatusDto {
     /// Accepted locally and awaiting transport.
     Queued,
-    /// Written to transport.
+    /// Currently being handed to transport.
+    Sending,
+    /// Waiting for the peer/network to reconnect before retrying.
+    WaitingForReconnect,
+    /// Written to transport; not proof of recipient receipt.
     Sent,
     /// A remote peer acknowledged receipt.
     Delivered,
