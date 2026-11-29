@@ -50,6 +50,22 @@ describe("accepted room reconciliation", () => {
     expect(mergeAcceptedRooms([refreshed], [accepted])).toEqual([refreshed]);
     expect(mergeAcceptedRooms([refreshed, refreshed], [accepted])).toHaveLength(1);
   });
+
+  it.each<[string, string]>([
+    ["expired or invalid invite", "invalid room ticket: expired or malformed"],
+    ["already-a-member rejection", "already a member of this room"],
+    ["service offline", "room service is offline"],
+  ])("does not project membership and reports %s when acceptance fails", async (_scenario, reason) => {
+    const acceptedRooms: RoomDto[] = [];
+    const onAcceptRoom = (accepted: RoomDto) => acceptedRooms.push(accepted);
+    joinRoom.mockRejectedValue(new Error(reason));
+    render(<RoomView snapshot={snapshot([])} acceptedRooms={acceptedRooms} onAcceptRoom={onAcceptRoom} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Invitation ticket" }), { target: { value: "ticket" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept invite" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(reason);
+    expect(acceptedRooms).toEqual([]);
+    expect(resync).not.toHaveBeenCalled();
+  });
 });
 
 describe("RoomView bridge interactions", () => {
