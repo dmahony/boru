@@ -65,17 +65,61 @@ describe("RoomView bridge interactions", () => {
 
   it("loads managed members with the exact room topic and refreshes after moderation", async () => {
     const member = { publicKey: "member-key", role: "Member", isBanned: false };
+    let finishList!: (rows: typeof member[]) => void;
     let listCalls = 0;
-    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [] } : command === "list_room_members" ? [listCalls++ === 0 ? member : { ...member, isBanned: true }] : undefined);
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [] } : command === "list_room_members" ? (listCalls++ === 0 ? new Promise<typeof member[]>(resolve => { finishList = resolve; }) : [{ ...member, isBanned: true }]) : undefined);
     render(<RoomView snapshot={snapshot()} />);
     fireEvent.click(screen.getByRole("button", { name: /General/ }));
     fireEvent.click(screen.getByText("Members"));
+    expect(screen.getByRole("status").textContent).toBe("Loading members…");
+    expect(invoke).toHaveBeenCalledWith("list_room_members", { request: { topic } });
+    finishList([member]);
     expect(await screen.findByText(/Member/)).toBeTruthy();
-    expect(invoke).toHaveBeenCalledWith("list_room_members", { request: { topic: Array.from({ length: 32 }, (_, i) => Number.parseInt(room.id.slice(i * 2, i * 2 + 2), 16)) } });
     fireEvent.click(screen.getByRole("button", { name: "Ban" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("ban_room_member", { request: { topic: expect.any(Array), member: "member-key" } }));
     await waitFor(() => expect(invoke.mock.calls.filter((call: unknown[]) => call[0] === "list_room_members")).toHaveLength(2));
     expect(screen.getByText(/Banned/)).toBeTruthy();
+  });
+
+  it("changes a member role with the supported command and payload", async () => {
+    const member = { publicKey: "member-key", role: "Member", isBanned: false };
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [] } : command === "list_room_members" ? [member] : undefined);
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    fireEvent.click(screen.getByText("Members"));
+    const role = await screen.findByRole("combobox", { name: "Role for member-key" });
+    fireEvent.change(role, { target: { value: "Moderator" } });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("change_room_member_role", { request: { topic, member: "member-key", role: "Moderator" } }));
+    await waitFor(() => expect(invoke.mock.calls.filter((call: unknown[]) => call[0] === "list_room_members")).toHaveLength(2));
+  });
+
+  it("disables moderation controls while a command is in flight and shows its error", async () => {
+    const member = { publicKey: "member-key", role: "Member", isBanned: false };
+    let rejectBan!: (reason: Error) => void;
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "open_room") return { messages: [] };
+      if (command === "list_room_members") return [member];
+      if (command === "ban_room_member") return new Promise((_resolve, reject) => { rejectBan = reject; });
+    });
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    fireEvent.click(screen.getByText("Members"));
+    await screen.findByText("member-key");
+    fireEvent.click(screen.getByRole("button", { name: "Ban" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Working…" })).toBeTruthy());
+    expect(screen.getByRole("combobox", { name: "Role for member-key" }).hasAttribute("disabled")).toBe(true);
+    rejectBan(new Error("moderation denied"));
+    expect((await screen.findByRole("alert")).textContent).toContain("moderation denied");
+    expect(screen.getByRole("button", { name: "Ban" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("does not expose an unsupported Kick action", async () => {
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [] } : command === "list_room_members" ? [{ publicKey: "member-key", role: "Member", isBanned: false }] : undefined);
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    fireEvent.click(screen.getByText("Members"));
+    await screen.findByText("member-key");
+    expect(screen.queryByRole("button", { name: /kick/i })).toBeNull();
   });
 
   it("renders empty, loading, and error states safely", async () => {
