@@ -23,6 +23,8 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export function listRooms(): Promise<RoomSummary[]> { return call("list_rooms"); }
+export interface JoinRoomResponse { topic: number[] }
+export function joinRoom(ticket: string): Promise<JoinRoomResponse> { return call("join_room", { request: { ticket } }); }
 export function openRoom(conversationId: string): Promise<OpenRoomResponse> { return call("open_room", { conversationId }); }
 export function getMessagesPage(conversationId: string, cursor: string | null, limit: number | null, requestId: string): Promise<MessageHistoryPage> {
   return call("get_messages_page", { conversationId, cursor, limit, requestId });

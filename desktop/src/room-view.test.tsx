@@ -4,8 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 
-const { invoke, resync } = vi.hoisted(() => ({ invoke: vi.fn(), resync: vi.fn() }));
+const { invoke, resync, joinRoom } = vi.hoisted(() => ({ invoke: vi.fn(), resync: vi.fn(), joinRoom: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("./room-client", () => ({ joinRoom }));
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: vi.fn() }) }));
 vi.mock("./subscriptions", () => ({ appSubscriptions: { resync } }));
 vi.mock("./media-client", () => ({ MediaTransferError: class extends Error {}, readMediaBlob: vi.fn(), saveMediaDownload: vi.fn(), uploadMedia: vi.fn() }));
@@ -23,6 +24,21 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 beforeEach(() => { invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined); });
 
 describe("accepted room reconciliation", () => {
+  it("immediately adds the room returned by successful invite acceptance and refreshes", async () => {
+    const acceptedRooms: RoomDto[] = [];
+    const onAcceptRoom = (accepted: RoomDto) => acceptedRooms.push(accepted);
+    joinRoom.mockResolvedValue({ topic: Array.from({ length: 32 }, (_, index) => index) });
+    const view = render(<RoomView snapshot={snapshot([])} acceptedRooms={acceptedRooms} onAcceptRoom={onAcceptRoom} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Invitation ticket" }), { target: { value: "ticket" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept invite" }));
+    await waitFor(() => expect(joinRoom).toHaveBeenCalledWith("ticket"));
+    await waitFor(() => expect(onAcceptRoom).toHaveBeenCalled);
+    expect(acceptedRooms[0].id).toBe(Array.from({ length: 32 }, (_, index) => index.toString(16).padStart(2, "0")).join(""));
+    expect(resync).toHaveBeenCalled();
+    view.rerender(<RoomView snapshot={snapshot([])} acceptedRooms={acceptedRooms} onAcceptRoom={onAcceptRoom} />);
+    expect(screen.getByRole("button", { name: /Room 000102030405/ })).toBeTruthy();
+  });
+
   it("retains an accepted room when an early refresh omits it", () => {
     const accepted: RoomDto = { id: "aabbcc", name: "Accepted", topic: null, participant_count: null, last_activity_at_ms: null };
     expect(mergeAcceptedRooms([], [accepted])).toEqual([accepted]);
