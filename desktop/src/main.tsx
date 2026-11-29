@@ -68,6 +68,12 @@ export function PreferenceTogglesMount() {
   </>}{error && <p className="error" role="alert">Preferences save failed: {error}</p>}</section>;
 }
 
+type RoomRole = "Guest" | "Member" | "Moderator" | "Owner";
+type RoomMember = { publicKey: string; role: RoomRole; isBanned: boolean };
+function topicBytes(roomId: string): number[] {
+  if (!/^[0-9a-fA-F]{64}$/.test(roomId)) throw new Error("Room topic must be exactly 32 bytes");
+  return Array.from({ length: 32 }, (_, index) => Number.parseInt(roomId.slice(index * 2, index * 2 + 2), 16));
+}
 type MediaItem = { handle: string; contentType: string; size: number; name: string; progress?: { done: number; total: number }; error?: string; busy?: boolean; previewUrl?: string };
 function errorText(cause: unknown): string {
   return cause instanceof MediaTransferError ? `${cause.code}: ${cause.message}` : cause instanceof DOMException && cause.name === "AbortError" ? "Transfer cancelled" : String(cause);
@@ -149,6 +155,10 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const rooms = snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
+  const [members, setMembers] = useState<RoomMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [memberAction, setMemberAction] = useState("");
+  const [membersError, setMembersError] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
@@ -172,12 +182,30 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     const entry = latestDraft.current;
     if (entry) { const next = { ...drafts }; if (entry.text) next[entry.id] = entry.text; else delete next[entry.id]; persistDrafts(next); }
   }, []);
+  async function loadMembers(room: RoomDto) {
+    setMembersLoading(true); setMembersError("");
+    try { const rows = await invoke<RoomMember[]>("list_room_members", { request: { topic: topicBytes(room.id) } }); setMembers(Array.isArray(rows) ? rows : []); }
+    catch (cause) { setMembersError(String(cause)); }
+    finally { setMembersLoading(false); }
+  }
+  async function moderate(member: RoomMember, action: "ban" | RoomRole) {
+    if (!selected || memberAction) return;
+    setMemberAction(member.publicKey); setMembersError("");
+    try {
+      const request = { topic: topicBytes(selected.id), member: member.publicKey };
+      if (action === "ban") await invoke("ban_room_member", { request });
+      else await invoke("change_room_member_role", { request: { ...request, role: action } });
+      const refreshed = await invoke<RoomMember[]>("list_room_members", { request: { topic: topicBytes(selected.id) } });
+      setMembers(Array.isArray(refreshed) ? refreshed : []);
+    } catch (cause) { setMembersError(String(cause)); }
+    finally { setMemberAction(""); }
+  }
   async function loadRoom(room: RoomDto) {
     const opened = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
     setMessages(opened.messages.slice().reverse());
   }
   async function openRoom(room: RoomDto, markRead = true) {
-    setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
+    setSelected(room); setMembers([]); setMembersError(""); void loadMembers(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
     onPersist?.({ activeConversationId: room.id });
     try {
       await loadRoom(room);
@@ -216,7 +244,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><details className="room-members"><summary>Members</summary>{membersLoading ? <p role="status">Loading members…</p> : members.length === 0 ? <p className="empty">No members found.</p> : <ul>{members.map(member => <li key={member.publicKey}><code>{member.publicKey}</code><span> · {member.role}{member.isBanned ? " · Banned" : ""}</span><div className="actions"><button disabled={Boolean(memberAction)} onClick={() => void moderate(member, "ban")}>{memberAction === member.publicKey ? "Working…" : "Ban"}</button><label>Role <select aria-label={`Role for ${member.publicKey}`} value={member.role} disabled={Boolean(memberAction)} onChange={event => void moderate(member, event.target.value as RoomRole)}><option value="Guest">Guest</option><option value="Member">Member</option><option value="Moderator">Moderator</option><option value="Owner">Owner</option></select></label></div></li>)}</ul>}{membersError && <p className="error" role="alert">{membersError}</p>}</details><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
