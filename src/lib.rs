@@ -299,6 +299,10 @@ pub mod private_room_tracker;
 #[cfg(feature = "net")]
 pub mod chat_core;
 
+/// Strict URI and file ingress validation for managed invitations.
+#[cfg(feature = "net")]
+pub mod invitation_ingress;
+
 /// Deflate compression with a preshared dictionary for the gossip wire
 /// format.
 ///
