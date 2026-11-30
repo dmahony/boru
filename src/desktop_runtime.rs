@@ -238,6 +238,15 @@ impl RoomSenderSession {
         Ok(())
     }
 
+    /// Whether the subscribed room currently has at least one remote neighbor.
+    fn has_neighbors(&self, topic: &crate::TopicId) -> bool {
+        self.members
+            .lock()
+            .unwrap()
+            .get(topic)
+            .is_some_and(|members| !members.is_empty())
+    }
+
     /// Broadcast encoded protocol bytes to a room, joining it when needed.
     pub async fn broadcast(&self, conversation_id: [u8; 32], encoded: Vec<u8>) -> Result<()> {
         self.join(conversation_id).await?;
@@ -359,14 +368,19 @@ async fn pump_room_events(
             next = receiver.next() => next,
         };
         let Some(Ok(event)) = next else { break };
-        if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
+        if matches!(
+            event,
+            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
+        ) {
             update_room_members(&members, topic, &event);
             continue;
         }
         let message = match event {
             crate::api::Event::Received(message) => message,
-            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
-            | crate::api::Event::Lagged | crate::api::Event::MissingMessages { .. } => continue,
+            crate::api::Event::NeighborUp(_)
+            | crate::api::Event::NeighborDown(_)
+            | crate::api::Event::Lagged
+            | crate::api::Event::MissingMessages { .. } => continue,
         };
         let _ = ingest_room_frame(
             message.content.as_ref(),
@@ -787,6 +801,13 @@ impl DesktopRuntime {
         runtime.pump_events("whisper", handles.whisper_events_rx.clone());
         runtime.pump_events("inbox", handles.inbox_events_rx.clone());
         runtime.pump_events("call", handles.call_events_rx.clone());
+        // Replay durable room broadcasts from SQLite. Gossip has no recipient
+        // ACK, so successful publication remains queued/unconfirmed.
+        let retry_storage = runtime.storage.clone();
+        let retry_session = runtime.room_sender_session();
+        runtime.spawn_worker(move |cancel| async move {
+            room_outbox_retry_loop(retry_storage, retry_session, cancel).await;
+        });
         // Runtime construction owns the outbound blob-provider consumer: it
         // projects served transfers into the live store and the durable
         // activity table. Registered as a tracked worker so shutdown cancels
@@ -1122,6 +1143,81 @@ impl DesktopRuntime {
             return Err(error.into());
         }
         Ok(())
+    }
+}
+
+/// Retry topic-level room broadcasts persisted in `outgoing_messages`.
+/// Gossip has no recipient ACK, so successful transport publication remains
+/// queued/unconfirmed and must never be projected as `Delivered`.
+async fn room_outbox_retry_loop(
+    storage: std::sync::Arc<Storage>,
+    session: RoomSenderSession,
+    cancel: CancellationToken,
+) {
+    const POLL: std::time::Duration = std::time::Duration::from_secs(1);
+    const BASE_BACKOFF_MS: u64 = 2_000;
+    const MAX_BACKOFF_MS: u64 = 300_000;
+    const MAX_ATTEMPTS: u32 = 10;
+    let mut interval = tokio::time::interval(POLL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            _ = interval.tick() => {}
+        }
+        let rows = match storage.list_pending_outgoing() {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!("room outbox query failed: {error}");
+                continue;
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        for row in rows {
+            // updated_at_ms persists the backoff schedule across sleep/restart.
+            let delay = BASE_BACKOFF_MS
+                .saturating_mul(1u64 << row.retry_count.min(20))
+                .min(MAX_BACKOFF_MS);
+            if row.retry_count > 0 && now.saturating_sub(row.updated_at_ms) < delay {
+                continue;
+            }
+            // Restore the gossip subscription after restart before checking for
+            // a live neighbor. This also keeps its receiver pump alive.
+            let conversation_id = *row.topic.as_bytes();
+            if let Err(error) = session.join(conversation_id).await {
+                tracing::debug!(
+                    event_id = row.event_id,
+                    "room outbox subscription deferred: {error}"
+                );
+                continue;
+            }
+            // A lack of neighbors is not a delivery failure or an attempt:
+            // preserve the queued row and wait for the room's NeighborUp event.
+            if !session.has_neighbors(&row.topic) {
+                continue;
+            }
+            if row.retry_count >= MAX_ATTEMPTS {
+                if let Err(error) = storage.update_outgoing_delivery_state(row.event_id, "failed") {
+                    tracing::warn!(
+                        event_id = row.event_id,
+                        "mark room outbox terminal failure: {error}"
+                    );
+                }
+                continue;
+            }
+            if let Err(error) = session.broadcast(conversation_id, row.signed_bytes).await {
+                tracing::debug!(
+                    event_id = row.event_id,
+                    "room outbox broadcast deferred: {error}"
+                );
+            }
+            if let Err(error) = storage.increment_outgoing_retry(row.event_id) {
+                tracing::warn!(event_id = row.event_id, "record room outbox retry: {error}");
+            }
+        }
     }
 }
 
@@ -1586,13 +1682,13 @@ mod tests {
     #[test]
     fn room_members_unknown_topic_has_no_recorded_count() {
         let members: std::sync::Mutex<
-            std::collections::HashMap<
-                crate::TopicId,
-                std::collections::HashSet<iroh::EndpointId>,
-            >,
+            std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         > = std::sync::Mutex::new(std::collections::HashMap::new());
         let topic = crate::TopicId::from_bytes([202; 32]);
-        assert_eq!(members.lock().unwrap().get(&topic).map(|peers| peers.len()), None);
+        assert_eq!(
+            members.lock().unwrap().get(&topic).map(|peers| peers.len()),
+            None
+        );
     }
 
     #[test]
@@ -1780,37 +1876,78 @@ mod tests {
     #[tokio::test]
     async fn read_receipt_is_idempotent_uses_local_id_and_preserves_unread_count() {
         let dir = tempfile::tempdir().unwrap();
-        let mut runtime = DesktopRuntime::start(dir.path()).await.expect("runtime starts");
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
         let conversation = [81u8; 32];
         let sender_key = iroh::SecretKey::generate();
         let sender = *sender_key.public().as_bytes();
         let local = *runtime.endpoint().id().as_bytes();
         let signed = crate::chat_core::SignedMessage::sign_and_encode(
             &sender_key,
-            &crate::chat_core::Message::Message { text: "receipt target".into() },
-        ).unwrap();
+            &crate::chat_core::Message::Message {
+                text: "receipt target".into(),
+            },
+        )
+        .unwrap();
         let hash = *blake3::hash(&signed).as_bytes();
         let store = runtime.message_store();
-        store.insert_chat_message(&hash, &conversation, &sender, 10, "text", "receipt target", Some(&signed), None, &local).unwrap();
+        store
+            .insert_chat_message(
+                &hash,
+                &conversation,
+                &sender,
+                10,
+                "text",
+                "receipt target",
+                Some(&signed),
+                None,
+                &local,
+            )
+            .unwrap();
         let row = store.find_message_by_hash(&hash).unwrap().unwrap();
-        assert!(store.update_message_delivery_state_monotonic(&hash, "room_published").unwrap());
+        assert!(store
+            .update_message_delivery_state_monotonic(&hash, "room_published")
+            .unwrap());
         let unread_before = store.total_unread_count().unwrap();
         let mut events = runtime.subscribe_ui_events();
         let receipt = crate::chat_core::Message::ReadReceiptExact {
             message_hash: hash,
             message_id: [0xabu8; 32],
         };
-        let receipt_bytes = crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
+        let receipt_bytes =
+            crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
+        assert!(!runtime
+            .room_sender_session()
+            .ingest_room_frame_for_test(conversation, &receipt_bytes)
+            .unwrap());
         let first = events.try_recv().expect("first receipt emits an event");
-        assert!(matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id));
-        assert!(events.try_recv().is_err(), "one receipt emits exactly one delivery event");
-        assert_eq!(store.find_message_by_hash(&hash).unwrap().unwrap().delivery_state, "seen");
+        assert!(
+            matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id)
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "one receipt emits exactly one delivery event"
+        );
+        assert_eq!(
+            store
+                .find_message_by_hash(&hash)
+                .unwrap()
+                .unwrap()
+                .delivery_state,
+            "seen"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
-        assert!(events.try_recv().is_err(), "replaying receipt emits no additional delivery event");
+        assert!(!runtime
+            .room_sender_session()
+            .ingest_room_frame_for_test(conversation, &receipt_bytes)
+            .unwrap());
+        assert!(
+            events.try_recv().is_err(),
+            "replaying receipt emits no additional delivery event"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
         runtime.stop().await.unwrap();
     }

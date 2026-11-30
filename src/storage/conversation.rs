@@ -1999,6 +1999,11 @@ impl super::Storage {
         Ok(())
     }
     /// Return all outgoing messages whose delivery_state is "queued" (ready for retry).
+    ///
+    /// Room gossip has no recipient delivery receipt: after a broadcast attempt,
+    /// `queued` is the honest terminal state at this layer, not Delivered. The
+    /// row remains available for local replay after restart/reconnect; adding
+    /// recipient ACKs requires a separate wire-protocol design.
     pub fn list_pending_outgoing(&self) -> Result<Vec<OutgoingMessageRow>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
