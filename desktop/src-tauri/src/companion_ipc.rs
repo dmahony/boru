@@ -35,6 +35,15 @@ pub struct ActionResponse {
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ClaimDto {
+    pub invitation_id: String,
+    pub device_key: String,
+    pub device_name: String,
+    pub comparison_code: String,
+    pub status: String,
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeviceDto {
     pub registration_id: String,
     pub device_id: String,
@@ -146,6 +155,20 @@ pub fn create_companion_invitation(
         invitation: invitation.encode().map_err(map_error)?,
         expires_at_ms: invitation.expires_at_ms,
     })
+}
+#[tauri::command]
+pub fn companion_list_claims(state: State<'_, AppState>) -> Result<Vec<ClaimDto>, AppError> {
+    Ok(manager(&state)?
+        .list_pending_claims()
+        .into_iter()
+        .map(|claim| ClaimDto {
+            invitation_id: claim.invitation_id,
+            device_key: claim.device_key,
+            device_name: claim.device_name,
+            comparison_code: claim.comparison_code,
+            status: claim.status.to_owned(),
+        })
+        .collect())
 }
 #[tauri::command]
 pub fn companion_claim_status(
