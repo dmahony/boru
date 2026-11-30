@@ -59,6 +59,13 @@ async fn room_ticket_ipc_rejects_empty_and_oversized_input() {
 }
 
 #[tokio::test]
+async fn public_directory_ipc_returns_cached_snapshot_when_discovery_is_unavailable() {
+    let harness = common::Harness::new().await;
+    let directory = harness.invoke("list_directory", serde_json::json!({})).expect("directory snapshot IPC");
+    assert_eq!(directory, serde_json::json!([]));
+}
+
+#[tokio::test]
 async fn created_room_is_immediately_projected_from_persisted_membership() {
     let harness = common::Harness::new().await;
     let created = harness.invoke("create_room", serde_json::json!({})).expect("create room IPC");
