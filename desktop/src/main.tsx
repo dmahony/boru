@@ -155,6 +155,12 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [roomTicket, setRoomTicket] = useState("");
+  const [joinTicket, setJoinTicket] = useState("");
+  const [directory, setDirectory] = useState<Array<{ roomId: string; name: string; description: string; memberCount?: number; tags: string[] }>>([]);
+  const [directoryQuery, setDirectoryQuery] = useState("");
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [roomActionBusy, setRoomActionBusy] = useState(false);
   const resumed = useRef(false);
   const draftWrite = useRef<number | undefined>(undefined);
   const latestDraft = useRef<{ id: string; text: string } | null>(null);
@@ -215,6 +221,36 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     } catch (cause) { setError(String(cause)); }
     finally { setSending(false); }
   }
+  async function refreshDirectory() {
+    setDirectoryLoading(true);
+    try { setDirectory(await invoke<Array<{ roomId: string; name: string; description: string; memberCount?: number; tags: string[] }>>("list_directory")); setError(""); }
+    catch (cause) { setError(`Room directory unavailable; showing the last received results. ${String(cause)}`); }
+    finally { setDirectoryLoading(false); }
+  }
+  const visibleDirectory = directory.filter(room => {
+    const query = directoryQuery.trim().toLocaleLowerCase();
+    return !query || [room.name, room.description, ...room.tags].some(value => value.toLocaleLowerCase().includes(query));
+  });
+  async function createRoom() {
+    setRoomActionBusy(true); setError("");
+    try { const created = await invoke<{ topic: number[]; ticket: string }>("create_room"); setRoomTicket(created.ticket); appSubscriptions.resync(); }
+    catch (cause) { setError(String(cause)); }
+    finally { setRoomActionBusy(false); }
+  }
+  async function joinByTicket(ticket = joinTicket) {
+    if (!ticket.trim() || roomActionBusy) return;
+    setRoomActionBusy(true); setError("");
+    try { await invoke("accept_invitation", { ticket }); setJoinTicket(""); appSubscriptions.resync(); }
+    catch (cause) { setError(String(cause)); }
+    finally { setRoomActionBusy(false); }
+  }
+  async function leaveSelectedRoom() {
+    if (!selected || roomActionBusy) return;
+    setRoomActionBusy(true); setError("");
+    try { await invoke("leave_room", { topic: Array.from(selected.id.matchAll(/../g), match => Number.parseInt(match[0], 16)) }); setSelected(null); appSubscriptions.resync(); }
+    catch (cause) { setError(String(cause)); }
+    finally { setRoomActionBusy(false); }
+  }
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   function openConversation(row: ConversationRow) {
     if (row.kind !== "room") return;
@@ -222,8 +258,8 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     if (room) void openRoom(room);
   }
   return <section className="chat-shell" aria-label="Conversations" aria-roledescription="chat">
-    <nav className="room-list" aria-label="Conversation navigation"><h2>Conversations</h2>{conversations.length === 0 ? <p className="empty">No conversations yet.</p> : conversations.map(row => <button key={`${row.kind}:${row.id}`} data-conversation-id={row.id} className={selected?.id === row.id ? "room active" : "room"} aria-current={selected?.id === row.id ? "page" : undefined} onClick={() => openConversation(row)}><span className="conversation-label"><strong>{row.title}</strong><small>{row.kind === "direct" ? "Direct message" : "Room"}{row.subtitle ? ` · ${row.subtitle}` : ""}</small></span>{row.unreadCount > 0 && <b aria-label={`${row.unreadCount} unread`}>{row.unreadCount}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <nav className="room-list" aria-label="Conversation navigation"><h2>Conversations</h2><div className="room-actions"><button disabled={roomActionBusy} onClick={() => void createRoom()}>Create room</button><form onSubmit={event => { event.preventDefault(); void joinByTicket(); }}><input aria-label="Invitation ticket" placeholder="Paste room ticket" value={joinTicket} onChange={event => setJoinTicket(event.target.value)} /><button disabled={roomActionBusy || !joinTicket.trim()}>Join</button></form><button disabled={directoryLoading} onClick={() => void refreshDirectory()}>{directoryLoading ? "Refreshing…" : "Refresh public rooms"}</button></div>{roomTicket && <p>Invitation: <code>{roomTicket}</code></p>}{directory.length > 0 && <section aria-label="Public room directory"><h3>Public rooms</h3><input aria-label="Search public rooms" placeholder="Search name, description, or tag" value={directoryQuery} onChange={event => setDirectoryQuery(event.target.value)} />{visibleDirectory.length === 0 ? <p className="empty">No public rooms match this search.</p> : visibleDirectory.map(room => <article key={room.roomId}><strong>{room.name}</strong><p>{room.description}</p>{room.tags.length > 0 && <small>{room.tags.join(" · ")}</small>}{room.memberCount != null && <small> · {room.memberCount} members</small>}</article>)}</section>}{conversations.length === 0 ? <p className="empty">No conversations yet.</p> : conversations.map(row => <button key={`${row.kind}:${row.id}`} data-conversation-id={row.id} className={selected?.id === row.id ? "room active" : "room"} aria-current={selected?.id === row.id ? "page" : undefined} onClick={() => openConversation(row)}><span className="conversation-label"><strong>{row.title}</strong><small>{row.kind === "direct" ? "Direct message" : "Room"}{row.subtitle ? ` · ${row.subtitle}` : ""}</small></span>{row.unreadCount > 0 && <b aria-label={`${row.unreadCount} unread`}>{row.unreadCount}</b>}</button>)}</nav>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small><button disabled={roomActionBusy} onClick={() => void leaveSelectedRoom()}>Leave room</button></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 

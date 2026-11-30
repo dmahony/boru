@@ -22,7 +22,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("conversation sidebar", () => {
   it("renders snapshot rooms and DMs by activity with unread badges and no duplicate IDs", () => {
     render(<RoomView snapshot={snapshot} />);
-    const rows = screen.getAllByRole("button");
+    const rows = screen.getAllByRole("button").filter((row: HTMLElement) => row.hasAttribute("data-conversation-id"));
     expect(rows.map(row => row.getAttribute("data-conversation-id"))).toEqual(["dm-aabb", "001122"]);
     expect(screen.getByRole("button", { name: /Pat.*5 unread/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /General.*3 unread/ })).toBeTruthy();

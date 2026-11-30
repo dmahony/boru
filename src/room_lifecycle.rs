@@ -24,8 +24,9 @@ pub async fn create_room(runtime: &DesktopRuntime) -> Result<(TopicId, RoomInvit
         .map_err(|e| anyhow!("sign room authorization root: {e}"))?;
     let state = crate::authorization::AuthorizationState::new(topic, owner.public());
     runtime.storage().initialize_room_authorization_root(&topic, &bootstrap, &state)?;
+    runtime.join_room_with_peers(*topic.as_bytes(), Vec::new()).await?;
     runtime.storage().add_room_membership(&topic)?;
-    let ticket = ManagedRoomInvitation { version: 1, ticket: Ticket::new(topic, vec![]), bootstrap }.encode()?;
+    let ticket = ManagedRoomInvitation { version: 1, ticket: Ticket::new(topic, vec![runtime.endpoint().addr()]), bootstrap }.encode()?;
     Ok((topic, ticket))
 }
 

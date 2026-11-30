@@ -1083,6 +1083,14 @@ impl DesktopRuntime {
         self.room_directory.clone()
     }
 
+    /// Make the runtime read the directory cache already maintained by its discovery service.
+    pub fn share_room_directory(
+        &mut self,
+        directory: std::sync::Arc<std::sync::Mutex<crate::room_directory::RoomDirectory>>,
+    ) {
+        self.room_directory = directory;
+    }
+
     /// Apply one verified public-room advertisement to the live directory.
     ///
     /// This is the single ingestion seam between control-plane traffic and

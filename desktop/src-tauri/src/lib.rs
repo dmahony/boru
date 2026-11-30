@@ -10,6 +10,7 @@ mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
+mod room_actions;
 
 use std::{
     collections::HashMap,
@@ -99,6 +100,7 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
     runtime: Arc<Mutex<Option<DesktopRuntime>>>,
+    discovery_service: Arc<Mutex<Option<boru_core::discovery_service::DiscoveryService>>>,
     pub(crate) tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
     pub(crate) whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
     pub(crate) whisper_events_rx: Arc<Mutex<Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<boru_core::whisper::WhisperEvent>>>>>>,
@@ -132,7 +134,9 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         list_rooms,
         send_message,
         mark_read,
-        commands::open_room::open_room
+        commands::open_room::open_room,
+        room_actions::create_room, room_actions::join_room, room_actions::leave_room,
+        room_actions::accept_invitation, room_actions::list_directory
     ]
 }
 
@@ -573,6 +577,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
+            discovery_service: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
             whisper_handle: Arc::new(Mutex::new(None)),
             whisper_events_rx: Arc::new(Mutex::new(None)),
@@ -582,7 +587,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, room_actions::create_room, room_actions::join_room, room_actions::leave_room, room_actions::accept_invitation, room_actions::list_directory, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -601,8 +606,13 @@ pub fn run() {
                 let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
                 let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
-                let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
-                { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
+                let (mut runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
+                let discovery = match tauri::async_runtime::block_on(boru_core::discovery_service::DiscoveryService::start(runtime.gossip(), boru_core::discovery_topic::discovery_topic(boru_core::public_room::PublicNetwork::Mainnet), Vec::new(), runtime.endpoint().id(), runtime.secret_key())) {
+                    Ok(service) => Some(service.with_endpoint(runtime.endpoint().clone())),
+                    Err(error) => { eprintln!("Boru: room discovery unavailable: {error}"); None }
+                };
+                if let Some(service) = discovery.as_ref() { runtime.share_room_directory(service.room_directory()); }
+                { let state = app.state::<AppState>(); *state.discovery_service.lock().map_err(|_| anyhow::anyhow!("discovery state lock poisoned"))? = discovery; *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
                 let mut receiver = runtime.subscribe_sequenced_ui_events();
                 *runtime_state.lock().map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
                 let handle = app.handle().clone();
@@ -635,6 +645,8 @@ pub fn run() {
         }
         tauri::RunEvent::Exit => {
             if let Some(geometry) = pending_geometry.take() { persist_window_geometry(handle, geometry); }
+            let discovery = { let state = handle.state::<AppState>(); state.discovery_service.lock().ok().and_then(|mut guard| guard.take()) };
+            if let Some(discovery) = discovery { tauri::async_runtime::block_on(discovery.stop()); }
             let runtime = { let state = handle.state::<AppState>(); state.runtime.lock().ok().and_then(|mut guard| guard.take()) };
             if let Some(mut runtime) = runtime { let _ = tauri::async_runtime::block_on(runtime.stop()); }
         }

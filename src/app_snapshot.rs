@@ -215,7 +215,22 @@ impl SnapshotSource for crate::desktop_runtime::DesktopRuntime {
 
     fn rooms(&self) -> Vec<RoomSnapshot> {
         let conversations = self.conversations();
-        project_rooms(conversations.iter(), &self.room_members())
+        let members = self.room_members();
+        let mut rooms = project_rooms(conversations.iter(), &members);
+        let mut known: std::collections::HashSet<String> = rooms.iter().map(|room| room.id.clone()).collect();
+        match self.storage().room_memberships() {
+            Ok(topics) => for topic in topics {
+                let id = topic.to_string();
+                if known.insert(id.clone()) {
+                    rooms.push(RoomSnapshot { id: id.clone(), name: id, topic: None,
+                        participant_count: members.get(&topic).map(|peers| peers.len() as u32),
+                        last_activity_at_ms: None });
+                }
+            },
+            Err(error) => tracing::error!("failed to reload persisted room memberships: {error}"),
+        }
+        rooms.sort_by(|a, b| b.last_activity_at_ms.cmp(&a.last_activity_at_ms).then_with(|| a.id.cmp(&b.id)));
+        rooms
     }
 
     fn direct_messages(&self) -> Vec<DirectMessageSnapshot> {
