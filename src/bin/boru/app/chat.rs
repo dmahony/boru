@@ -3112,7 +3112,10 @@ impl IcedChat {
                     .spacing(SPACE_2)
                     .align_x(Alignment::Start),
                 )
-                .on_press(AppMessage::CopyToClipboard(entry.body.clone()))
+                .on_press(AppMessage::RevealChatSearchResult {
+                    index: *idx,
+                    message_hash: entry.message_hash,
+                })
                 .padding([SPACE_4, SPACE_6])
                 .style(BUTTON_GHOST_BG)
                 .width(Length::Fill)
@@ -7602,6 +7605,31 @@ impl IcedChat {
                     );
                 }
                 iced::Task::none()
+            }
+
+            AppMessage::RevealChatSearchResult { index, message_hash } => {
+                self.show_chat_search = false;
+                let index = message_hash
+                    .and_then(|hash| {
+                        self.entries
+                            .iter()
+                            .position(|entry| entry.message_hash == Some(hash))
+                    })
+                    .or_else(|| (index < self.entries.len()).then_some(index));
+                let Some(index) = index else {
+                    self.push_system("That message is no longer available in the loaded conversation.");
+                    return iced::Task::none();
+                };
+                let y = {
+                    let mut cache = self.layout_cache.borrow_mut();
+                    let width = cache.cached_timeline_width;
+                    cache.ensure(&self.entries, self.settings_state.chat_text_size, width);
+                    cache.cum.get(index).copied().unwrap_or(0.0)
+                };
+                iced::widget::operation::scroll_to(
+                    CHAT_LOG,
+                    iced::widget::operation::AbsoluteOffset { x: 0.0, y },
+                )
             }
 
             AppMessage::RevealPinnedMessage(hash) => {

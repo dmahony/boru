@@ -4248,6 +4248,8 @@ pub(crate) enum AppMessage {
     ToggleChatSearch,
     /// Live query text for the in-conversation search panel.
     ChatSearchQueryChanged(String),
+    /// Navigate from a local search result to its original message.
+    RevealChatSearchResult { index: usize, message_hash: Option<MessageHash> },
     /// Clear conversation history from screen and database.
     ClearConversation,
     /// Toggle the right-side details panel.
@@ -8474,6 +8476,7 @@ impl IcedChat {
             AppMessage::ContextCopyImage(_) => "ContextCopyImage",
             AppMessage::PinMessage(_) => "PinMessage",
             AppMessage::UnpinMessage(_) => "UnpinMessage",
+            AppMessage::RevealChatSearchResult { .. } => "RevealChatSearchResult",
             AppMessage::RevealPinnedMessage(_) => "RevealPinnedMessage",
             AppMessage::CloseContextMenu => "CloseContextMenu",
             AppMessage::ToggleVideoCardMenu(_) => "ToggleVideoCardMenu",
@@ -11657,6 +11660,7 @@ impl IcedChat {
             | AppMessage::InviteSendWhisper
             | AppMessage::PinMessage(_)
             | AppMessage::UnpinMessage(_)
+            | AppMessage::RevealChatSearchResult { .. }
             | AppMessage::RevealPinnedMessage(_) => self.update_chat(message),
             // ── Help overlay domain (BORU-APP-002) ──────────────
             // The shell routes ToggleHelp to the domain's update() and applies
@@ -20522,6 +20526,35 @@ mod tests {
         assert_eq!(
             chat_search_matches_in(&entries, "nope"),
             Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn chat_search_result_navigation_identity_tracks_source_and_handles_eviction() {
+        let first_hash = MessageHash::from([1u8; 32]);
+        let second_hash = MessageHash::from([2u8; 32]);
+        let entries = vec![
+            ChatEntry::remote("alice", "unrelated", Some(first_hash), None, None),
+            ChatEntry::remote("bob", "needle source", Some(second_hash), None, None),
+        ];
+        let result_index = chat_search_matches_in(&entries, "needle")[0];
+        let result_hash = entries[result_index].message_hash;
+        assert_eq!(result_index, 1);
+        assert_eq!(result_hash, Some(second_hash));
+        assert_eq!(
+            entries
+                .iter()
+                .position(|entry| entry.message_hash == result_hash),
+            Some(1),
+            "navigation resolves the selected result back to its source entry"
+        );
+        let remaining = &entries[..1];
+        assert_eq!(
+            remaining
+                .iter()
+                .position(|entry| entry.message_hash == result_hash),
+            None,
+            "evicted source is recognized so UI can show the unavailable-message notice"
         );
     }
 
