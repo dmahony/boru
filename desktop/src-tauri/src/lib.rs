@@ -132,12 +132,143 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         list_rooms,
         send_message,
         mark_read,
-        commands::open_room::open_room
+        commands::open_room::open_room,
+        file_offers_list, file_offer_get, select_external_file
     ]
 }
 
 fn db_error(error: impl std::fmt::Display) -> bridge::AppError {
     bridge::AppError::Db(error.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileOfferDto {
+    content_hash: String,
+    metadata_id: String,
+    display_filename: String,
+    description: Option<String>,
+    offered: bool,
+    size: u64,
+    mime_type: String,
+    referenced: bool,
+}
+
+fn to_file_offer(runtime: &DesktopRuntime, row: boru_core::storage::SharedFileRow) -> Result<FileOfferDto, bridge::AppError> {
+    let object = runtime.storage().get_file_object(&row.content_hash).map_err(db_error)?
+        .ok_or_else(|| bridge::AppError::Internal("shared file content record missing".into()))?;
+    Ok(FileOfferDto { content_hash: row.content_hash, metadata_id: row.metadata_id,
+        display_filename: row.display_filename, description: row.description, offered: row.offered,
+        size: object.size, mime_type: object.mime_type, referenced: object.source_path.is_some() })
+}
+
+fn local_profile_id(runtime: &DesktopRuntime) -> String {
+    runtime.endpoint().id().as_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[tauri::command]
+async fn file_offers_list(state: State<'_, AppState>) -> Result<Vec<FileOfferDto>, bridge::AppError> {
+    with_runtime(state, |runtime| runtime.storage().list_shared_files(&local_profile_id(runtime), false)
+        .map_err(db_error)?.into_iter().map(|row| to_file_offer(runtime, row)).collect()).await
+}
+
+#[tauri::command]
+async fn file_offer_get(state: State<'_, AppState>, content_hash: String) -> Result<Option<FileOfferDto>, bridge::AppError> {
+    with_runtime(state, move |runtime| runtime.storage().get_shared_file(&local_profile_id(runtime), &content_hash)
+        .map_err(db_error)?.map(|row| to_file_offer(runtime, row)).transpose()).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExternalFileRequest { path: String, display_filename: String, description: Option<String>, reference: bool }
+
+fn validate_selected_file(path: &std::path::Path, name: &str, description: Option<&str>) -> Result<(std::fs::Metadata, String), bridge::AppError> {
+    let canonical = path.canonicalize().map_err(db_error)?;
+    let metadata = std::fs::metadata(&canonical).map_err(db_error)?;
+    if !metadata.is_file() { return Err(bridge::AppError::InvalidParam { field: "path".into(), reason: "must select a regular file".into() }); }
+    if metadata.len() > 100 * 1024 * 1024 { return Err(bridge::AppError::InvalidParam { field: "path".into(), reason: "file exceeds the 100 MiB limit".into() }); }
+    if name.trim().is_empty() || name.len() > 512 || std::path::Path::new(name).file_name().and_then(|v| v.to_str()) != Some(name) || name.chars().any(char::is_control) {
+        return Err(bridge::AppError::InvalidParam { field: "displayFilename".into(), reason: "must be a plain filename of at most 512 bytes".into() });
+    }
+    if description.is_some_and(|d| d.len() > 4096 || d.chars().any(char::is_control)) { return Err(bridge::AppError::InvalidParam { field: "description".into(), reason: "invalid description".into() }); }
+    Ok((metadata, canonical.to_string_lossy().into_owned()))
+}
+
+#[cfg(test)]
+mod file_offer_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn validates_selected_regular_file_and_rejects_bad_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("payload.bin");
+        std::fs::write(&file, b"small payload").unwrap();
+        assert!(validate_selected_file(&file, "payload.bin", None).is_ok());
+        assert!(matches!(validate_selected_file(&file, "../payload.bin", None), Err(bridge::AppError::InvalidParam { .. })));
+        assert!(matches!(validate_selected_file(dir.path(), "folder", None), Err(bridge::AppError::InvalidParam { .. })));
+    }
+
+    #[test]
+    fn existing_offer_remains_visible_after_storage_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = boru_core::storage::Storage::open(dir.path()).unwrap();
+        let hash = blake3::hash(b"migrated payload").to_hex().to_string();
+        storage.put_file_object(&hash, 15, "application/octet-stream", "legacy.bin", b"migrated payload").unwrap();
+        storage.upsert_shared_file(&hash, "profile", &hash, "legacy.bin", None, true).unwrap();
+        drop(storage);
+
+        let reopened = boru_core::storage::Storage::open(dir.path()).unwrap();
+        let rows = reopened.list_shared_files("profile", false).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content_hash, hash);
+        assert_eq!(reopened.get_shared_file("profile", &hash).unwrap().unwrap().display_filename, "legacy.bin");
+    }
+
+    #[test]
+    fn explicit_reference_and_copy_keep_distinct_storage_semantics() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = boru_core::storage::Storage::open(dir.path()).unwrap();
+        let source = dir.path().join("selected.bin");
+        let bytes = b"external content";
+        std::fs::write(&source, bytes).unwrap();
+        let (metadata, canonical) = validate_selected_file(&source, "selected.bin", None).unwrap();
+        let hash = blake3::hash(bytes).to_hex().to_string();
+
+        storage.put_file_object(&hash, metadata.len(), "application/octet-stream", "selected.bin", &[]).unwrap();
+        storage.set_file_object_source_path(&hash, Some(&canonical)).unwrap();
+        let referenced = storage.get_file_object(&hash).unwrap().unwrap();
+        assert_eq!(referenced.source_path.as_deref(), Some(canonical.as_str()));
+        assert!(referenced.data.as_ref().is_none_or(Vec::is_empty));
+
+        let copy_hash = blake3::hash(b"copied bytes").to_hex().to_string();
+        storage.put_file_object(&copy_hash, 11, "application/octet-stream", "copy.bin", b"copied bytes").unwrap();
+        let copied = storage.get_file_object(&copy_hash).unwrap().unwrap();
+        assert_eq!(copied.source_path, None);
+        assert_eq!(copied.data.as_deref(), Some(&b"copied bytes"[..]));
+    }
+
+}
+
+#[tauri::command]
+async fn select_external_file(state: State<'_, AppState>, request: ExternalFileRequest) -> Result<FileOfferDto, bridge::AppError> {
+    with_runtime(state, move |runtime| {
+        let (metadata, source_path) = validate_selected_file(std::path::Path::new(&request.path), &request.display_filename, request.description.as_deref())?;
+        let bytes = std::fs::read(&source_path).map_err(db_error)?;
+        if bytes.len() as u64 != metadata.len() { return Err(bridge::AppError::Conflict); }
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        let owner = local_profile_id(runtime);
+        let mime = "application/octet-stream";
+        if request.reference {
+            runtime.storage().put_file_object(&hash, metadata.len(), mime, &request.display_filename, &[]).map_err(db_error)?;
+            runtime.storage().set_file_object_source_path(&hash, Some(&source_path)).map_err(db_error)?;
+        } else {
+            runtime.storage().put_file_object(&hash, metadata.len(), mime, &request.display_filename, &bytes).map_err(db_error)?;
+        }
+        runtime.storage().upsert_shared_file(&hash, &owner, &hash, &request.display_filename, request.description.as_deref(), true).map_err(db_error)?;
+        let row = runtime.storage().get_shared_file(&owner, &hash).map_err(db_error)?
+            .ok_or_else(|| bridge::AppError::Internal("offer missing after insert".into()))?;
+        to_file_offer(runtime, row)
+    }).await
 }
 
 struct PageRequestGuard {
