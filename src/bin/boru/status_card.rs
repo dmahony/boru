@@ -165,7 +165,7 @@ pub(crate) fn view_status_card(dep: &StatusCardDependency) -> iced::Element<'sta
 
 pub(crate) fn view_status_card_with_location(
     dep: &StatusCardDependency,
-    info: Option<&crate::home_network_info::Snapshot>,
+    _info: Option<&crate::home_network_info::Snapshot>,
 ) -> iced::Element<'static, AppMessage> {
     let accent = variant_accent(dep.variant);
     let indicator = status_indicator(dep.variant, dep.dark_mode);
@@ -175,22 +175,7 @@ pub(crate) fn view_status_card_with_location(
 
     let heading = status_heading(dep, heading_size);
     let divider = status_divider(accent, dep.sizing);
-    let supporting = if let Some(info) = info {
-        Column::new()
-            .push(network_stats_footer(dep))
-            .push(fonts::type_role_text(TypeRole::SupportingText, info.addresses.clone())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-            .push(fonts::type_role_text(TypeRole::SupportingText, info.location.clone())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-            .push(iced::widget::button(fonts::type_role_text(TypeRole::Metadata, "IP Geolocation by DB-IP · CC BY 4.0 · offline"))
-                .style(iced::widget::button::text)
-                .on_press(AppMessage::OpenUrl("https://db-ip.com/".into())))
-            .spacing(design_tokens::SPACE_8)
-            .width(Length::Fill)
-            .into()
-    } else {
-        network_stats_footer(dep)
-    };
+    let supporting = network_stats_footer(dep);
 
     let footer: iced::Element<'static, AppMessage> = if dep.show_retry || dep.show_details {
         Column::new()
@@ -686,20 +671,34 @@ pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
 /// [`NetworkMapState`]; this widget only formats and lays them out.
 fn network_stats_footer(dep: &StatusCardDependency) -> iced::Element<'static, AppMessage> {
 
-    Row::new()
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("Mesh {}", dep.health_label)).color(variant_accent(dep.variant)))
-        .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} direct", dep.direct_peers)))
-        .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} relayed", dep.relayed_peers)))
-        .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, dep.encryption_status.clone()))
-        .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} neighbours", dep.neighbor_count)))
-        .spacing(design_tokens::SPACE_8)
-        .width(Length::Fill)
-        .wrap()
-        .into()
+    iced::widget::column![
+        Row::new()
+            .push(fonts::type_role_text(
+                TypeRole::SupportingText,
+                format!(
+                    "{} · {} online",
+                    if dep.network_nodes_online == 0 { "Offline" } else { "Online" },
+                    dep.network_nodes_online
+                ),
+            ).color(variant_accent(dep.variant)))
+            .push(fonts::type_role_text(TypeRole::Metadata, "·"))
+            .push(fonts::type_role_text(TypeRole::SupportingText, format!("Mesh {}", dep.health_label)).color(variant_accent(dep.variant)))
+            .push(fonts::type_role_text(TypeRole::Metadata, "·"))
+            .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} direct", dep.direct_peers)))
+            .push(fonts::type_role_text(TypeRole::Metadata, "·"))
+            .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} relayed", dep.relayed_peers)))
+            .push(fonts::type_role_text(TypeRole::Metadata, "·"))
+            .push(fonts::type_role_text(TypeRole::SupportingText, dep.encryption_status.clone()))
+            .push(fonts::type_role_text(TypeRole::Metadata, "·"))
+            .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} neighbours", dep.neighbor_count)))
+            .spacing(design_tokens::SPACE_8)
+            .width(Length::Fill)
+            .wrap(),
+        fonts::type_role_text(TypeRole::Metadata, "Per-peer location freshness is not tracked."),
+    ]
+    .spacing(design_tokens::SPACE_4)
+    .width(Length::Fill)
+    .into()
 }
 
 fn network_stat_text(count: usize, singular: &str, plural: &str) -> String {
@@ -813,13 +812,10 @@ fn network_map(
         .content_fit(iced::ContentFit::Contain)
         .width(Length::Fixed(width))
         .height(Length::Fixed(h));
-    // Keep the raster separate: embedding it inside SVG can overflow the
-    // Windows parser stack. Both layers use the same contain-fitted viewport.
-    let lights = svg(map_lights_handle(dep, width, h))
-        .content_fit(iced::ContentFit::Fill)
-        .width(Length::Fixed(width))
-        .height(Length::Fixed(h));
-    iced::widget::stack![background, lights].into()
+    // Privacy policy: aggregate-only. Keep the world map as a backdrop,
+    // never plotting individual peer coordinates. Counts are derived from
+    // fresh authorized presence records by NetworkMapState.
+    background.into()
 }
 
 fn map_lights_handle(dep: &StatusCardDependency, width: f32, height: f32) -> svg::Handle {

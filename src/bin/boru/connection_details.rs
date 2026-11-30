@@ -102,6 +102,7 @@ impl ConnectionDetailsViewModel {
             ConnectionDetailRow::new("Room or mesh state", self.room_or_mesh_state.clone(), None),
             ConnectionDetailRow::new("Discovery state", self.discovery_state.clone(), None),
             ConnectionDetailRow::new("Transport state", self.transport_state.clone(), None),
+            ConnectionDetailRow::new("NAT type", "Not reported by the transport diagnostics".to_string(), None),
             ConnectionDetailRow::new(
                 "Connected peers",
                 self.connected_peers_display.clone(),
@@ -389,6 +390,14 @@ where
                 connection_detail_row(
                     "Transport state",
                     model.transport_state(),
+                    None,
+                    false,
+                    on_action,
+                    on_value_edit,
+                ),
+                connection_detail_row(
+                    "NAT type",
+                    "Not reported by the transport diagnostics",
                     None,
                     false,
                     on_action,
@@ -720,7 +729,7 @@ mod tests {
         );
 
         let rows = details.rows();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 9);
         assert_eq!(rows[0].label, "Local peer ID");
         assert_eq!(rows[0].copy_text.as_deref(), Some("peer-id-123"));
         assert_eq!(rows[1].label, "Relay URL");
@@ -731,11 +740,14 @@ mod tests {
         assert!(rows[2].copy_text.is_none());
         assert!(rows[3].copy_text.is_none());
         assert!(rows[4].copy_text.is_none());
+        assert_eq!(rows[5].label, "NAT type");
+        assert_eq!(rows[5].value, "Not reported by the transport diagnostics");
         assert!(rows[5].copy_text.is_none());
-        assert!(rows[6].copy_text.is_none()); // Latency
-        assert!(rows[7].copy_text.is_none());
-        assert_eq!(rows[7].label, "Last technical connection error");
-        assert_eq!(rows[7].value, "None");
+        assert!(rows[6].copy_text.is_none()); // Connected peers
+        assert!(rows[7].copy_text.is_none()); // Latency
+        assert!(rows[8].copy_text.is_none());
+        assert_eq!(rows[8].label, "Last technical connection error");
+        assert_eq!(rows[8].value, "None");
     }
 
     #[test]
@@ -784,7 +796,7 @@ mod tests {
         assert!(loading.rows().is_empty());
         assert!(empty.rows().is_empty());
         assert!(error.rows().is_empty());
-        assert_eq!(ready.rows().len(), 8);
+        assert_eq!(ready.rows().len(), 9);
         assert!(ready.can_copy_details());
         assert!(ready
             .support_summary()
@@ -856,13 +868,16 @@ mod tests {
             None,
         );
         let rows = details.rows();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 9);
         assert_eq!(rows[1].value, "Unavailable");
         assert_eq!(rows[1].copy_text, None);
-        assert_eq!(rows[6].value, "Unavailable");
-        assert_eq!(rows[6].copy_text, None);
-        assert_eq!(rows[7].value, "None");
+        assert_eq!(rows[4].copy_text, None);
+        assert_eq!(rows[5].label, "NAT type");
+        assert_eq!(rows[5].value, "Not reported by the transport diagnostics");
+        assert_eq!(rows[7].value, "Unavailable");
         assert_eq!(rows[7].copy_text, None);
+        assert_eq!(rows[8].value, "None");
+        assert_eq!(rows[8].copy_text, None);
     }
 
     #[test]

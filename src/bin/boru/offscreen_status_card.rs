@@ -338,23 +338,23 @@ mod tests {
     }
 
     #[test]
-    fn online_location_light_changes_rendered_pixels_and_clears() {
+    fn individual_location_coordinates_do_not_change_rendered_pixels() {
         let mut state = dep(HomeConnectionVariant::Ready, 1215.0);
-        render_card(&state, 1215.0, 360.0, "map_no_locations");
+        render_card(&state, 1215.0, 360.0, "map_aggregate_only_empty");
         state.network_map_points.push(crate::app::NetworkMapPointSnapshot {
             node_id: iroh_base::SecretKey::from_bytes(&[1; 32]).public(),
             latitude_bits: 0.0f64.to_bits(),
             longitude_bits: 0.0f64.to_bits(),
         });
-        render_card(&state, 1215.0, 360.0, "map_online_location");
+        render_card(&state, 1215.0, 360.0, "map_aggregate_only_with_location");
         state.network_map_points.clear();
-        render_card(&state, 1215.0, 360.0, "map_location_expired");
+        render_card(&state, 1215.0, 360.0, "map_aggregate_only_cleared");
         let read = |name| image::open(format!("{CAPTURE_DIR}/{name}.png")).unwrap().to_rgba8();
-        let empty = read("map_no_locations");
-        let online = read("map_online_location");
-        let expired = read("map_location_expired");
-        assert_ne!(empty, online, "Live coordinates must change actual rendered pixels");
-        assert_eq!(empty, expired, "Expired locations must leave no stale light");
+        let empty = read("map_aggregate_only_empty");
+        let with_location = read("map_aggregate_only_with_location");
+        let cleared = read("map_aggregate_only_cleared");
+        assert_eq!(empty, with_location, "Peer coordinates must not affect the map rendering");
+        assert_eq!(empty, cleared, "Clearing peer coordinates keeps the aggregate map unchanged");
     }
 
     #[test]

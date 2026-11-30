@@ -27,6 +27,8 @@ describe("HomeDashboard", () => {
     expect(screen.getByText("1 rooms · 3 unread")).toBeTruthy();
     expect(screen.getByText("Lin sent a message")).toBeTruthy();
     expect(screen.getByText("Tunnels").parentElement?.textContent).toContain("snapshot unavailable");
+    expect(screen.getByRole("article", { name: "Network diagnostics" }).textContent).toContain("NAT typeNot reported");
+    expect(screen.getByRole("article", { name: "Network diagnostics" }).textContent).toContain("Peer locations and identities are not shown");
     fireEvent.click(screen.getByRole("button", { name: /open conversations/i }));
     fireEvent.click(screen.getByRole("button", { name: /share a file/i }));
     expect(onOpenRoom).toHaveBeenCalledOnce();
@@ -39,5 +41,18 @@ describe("HomeDashboard", () => {
     expect(screen.getByText("Network status unavailable")).toBeTruthy();
     expect(screen.getByText("No recent activity yet.")).toBeTruthy();
     expect(screen.getByText("Waiting for network snapshot")).toBeTruthy();
+  });
+
+  it("distinguishes endpoint readiness from relay and peer-path diagnostics", () => {
+    const snapshot = {
+      ...fixture,
+      network_health: { ready: true, status: "disconnected", connected_peer_count: null, relay_url: null },
+    };
+    render(<HomeDashboard snapshot={snapshot} onOpenRoom={() => {}} onOpenMedia={() => {}} />);
+    const diagnostics = screen.getByRole("article", { name: "Network diagnostics" });
+    expect(diagnostics.textContent).toContain("Endpoint ready · relay not connected");
+    expect(diagnostics.textContent).toContain("Connected peer count unavailable");
+    expect(diagnostics.textContent).toContain("Presence freshness is not available");
+    expect(diagnostics.textContent).not.toContain("0 connected peers");
   });
 });
