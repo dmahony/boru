@@ -28,13 +28,14 @@ pub struct NotificationContext {
 
 /// Decide whether to emit a message notification.
 ///
-/// Matches desktop semantics: focused/visible apps suppress notifications unless
-/// explicitly enabled; an actively visible destination is never notified. Follow
-/// permits a background notification but does not override mute or visibility.
+/// Matches desktop semantics: unfollowed or muted conversations are suppressed;
+/// focused/visible apps suppress notifications unless explicitly enabled. An
+/// actively visible destination is never notified; following never overrides mute or visibility.
 pub const fn should_emit_notification(context: NotificationContext) -> bool {
     context.enabled
         && context.messages_enabled
         && !context.muted
+        && context.followed
         && !context.conversation_visible
         && (!context.window_visible || context.notify_while_visible)
 }
@@ -106,12 +107,15 @@ mod tests {
     use super::*;
     fn context() -> NotificationContext {
         NotificationContext { enabled: true, messages_enabled: true, window_visible: false,
-            notify_while_visible: false, conversation_visible: false, muted: false, followed: false }
+            notify_while_visible: false, conversation_visible: false, muted: false, followed: true }
     }
     #[test]
     fn foreground_background_mute_follow_matrix() {
         let mut c = context();
         assert!(should_emit_notification(c));
+        c.followed = false;
+        assert!(!should_emit_notification(c));
+        c.followed = true;
         c.window_visible = true;
         assert!(!should_emit_notification(c));
         c.notify_while_visible = true;
