@@ -52,6 +52,35 @@ async fn get_bootstrap_smoke_test() {
 const ROOM_ID: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
 #[tokio::test]
+async fn room_ticket_ipc_rejects_empty_and_oversized_input() {
+    let harness = common::Harness::new().await;
+    assert!(harness.invoke("accept_invitation", serde_json::json!({"ticket": "  "})).is_err());
+    assert!(harness.invoke("join_room", serde_json::json!({"request": {"ticket": "x".repeat(16 * 1024 + 1)}})).is_err());
+}
+
+#[tokio::test]
+async fn public_directory_ipc_returns_cached_snapshot_when_discovery_is_unavailable() {
+    let harness = common::Harness::new().await;
+    let directory = harness.invoke("list_directory", serde_json::json!({})).expect("directory snapshot IPC");
+    assert_eq!(directory, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn created_room_is_immediately_projected_from_persisted_membership() {
+    let harness = common::Harness::new().await;
+    let created = harness.invoke("create_room", serde_json::json!({})).expect("create room IPC");
+    let topic = created["topic"].as_array().expect("topic bytes");
+    assert_eq!(topic.len(), 32);
+    let invitation = boru_core::room_ticket::decode_room_ticket(created["ticket"].as_str().expect("ticket")).expect("valid invite ticket");
+    assert_eq!(invitation.invitation.as_managed_v1().unwrap().ticket.peers.len(), 1);
+    let rooms = harness.invoke("list_conversations", serde_json::json!({})).expect("refreshed room list");
+    assert!(rooms.as_array().unwrap().iter().any(|room| room["id"] == topic.iter().map(|byte| format!("{:02x}", byte.as_u64().unwrap())).collect::<String>()));
+    harness.invoke("leave_room", serde_json::json!({"topic": topic})).expect("leave room IPC");
+    let refreshed = harness.invoke("list_conversations", serde_json::json!({})).expect("room list after leave");
+    assert!(!refreshed.as_array().unwrap().iter().any(|room| room["id"] == topic.iter().map(|byte| format!("{:02x}", byte.as_u64().unwrap())).collect::<String>()));
+}
+
+#[tokio::test]
 async fn list_rooms_projects_seeded_snapshot_room() {
     let harness = common::Harness::new().await;
     let rooms = harness.invoke("list_rooms", serde_json::json!({})).unwrap();

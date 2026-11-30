@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "boru-core"
-version = "0.262.0"
+version = "0.263.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -497,6 +497,7 @@ dependencies = [
  "boru-core",
  "bytes",
  "iroh",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",
@@ -504,6 +505,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
