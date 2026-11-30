@@ -443,12 +443,24 @@ impl CompanionLinkManager {
         Ok(invitation)
     }
 
+    /// Set whether new companion links and protocol requests are accepted.
+    pub fn set_enabled(&self, enabled: bool) {
+        *self.enabled.lock().unwrap() = enabled;
+        if !enabled {
+            let mut state = self.state.lock().unwrap();
+            state.active = None;
+            state.claims.clear();
+        }
+    }
+
+    /// Whether companion linking and protocol requests are enabled.
+    pub fn is_enabled(&self) -> bool {
+        *self.enabled.lock().unwrap()
+    }
+
     /// Disable linking and erase all bearer material and pending claims.
     pub fn disable(&self) {
-        *self.enabled.lock().unwrap() = false;
-        let mut state = self.state.lock().unwrap();
-        state.active = None;
-        state.claims.clear();
+        self.set_enabled(false);
     }
 
     /// Erase process-local invitation state, modelling a desktop restart.
@@ -771,6 +783,11 @@ impl ProtocolHandler for CompanionProtocolHandler {
         let policy = self.policy.clone();
         let enabled = self.enabled;
         let link_manager = self.link_manager.clone();
+        let is_enabled = || {
+            link_manager
+                .as_ref()
+                .map_or(enabled, CompanionLinkManager::is_enabled)
+        };
         let remote = connection.remote_id();
         let lifetime = connection.clone();
         policy.register_session(remote, connection.clone());
@@ -778,7 +795,7 @@ impl ProtocolHandler for CompanionProtocolHandler {
             let Ok((mut send, mut recv)) = connection.accept_bi().await else {
                 break;
             };
-            let response = if !enabled {
+            let response = if !is_enabled() {
                 CompanionResponse::Error {
                     code: CompanionErrorCode::Disabled,
                 }
@@ -892,18 +909,30 @@ async fn handle_request(
             device_id,
             grant_revision,
         } => {
-            if !policy.authorize(remote, &registration_id, &device_id, grant_revision).await {
+            if !policy
+                .authorize(remote, &registration_id, &device_id, grant_revision)
+                .await
+            {
                 return CompanionResponse::ApprovalRequired;
             }
             let Some(store) = policy.store.as_ref() else {
-                return CompanionResponse::Error { code: CompanionErrorCode::UnknownMethod };
+                return CompanionResponse::Error {
+                    code: CompanionErrorCode::UnknownMethod,
+                };
             };
-            match store.begin_companion_snapshot(&registration_id, &device_id, grant_revision, unix_now_ms()) {
+            match store.begin_companion_snapshot(
+                &registration_id,
+                &device_id,
+                grant_revision,
+                unix_now_ms(),
+            ) {
                 Ok(token) => CompanionResponse::Result {
                     request_id,
                     value: serde_json::json!({"token": token}),
                 },
-                Err(_) => CompanionResponse::Error { code: CompanionErrorCode::StaleGrant },
+                Err(_) => CompanionResponse::Error {
+                    code: CompanionErrorCode::StaleGrant,
+                },
             }
         }
         CompanionRequest::ChangesResume {
@@ -915,18 +944,25 @@ async fn handle_request(
             after_sequence,
             limit,
         } => {
-            if !policy.authorize(remote, &registration_id, &device_id, grant_revision).await {
+            if !policy
+                .authorize(remote, &registration_id, &device_id, grant_revision)
+                .await
+            {
                 return CompanionResponse::ApprovalRequired;
             }
             let Some(store) = policy.store.as_ref() else {
-                return CompanionResponse::Error { code: CompanionErrorCode::UnknownMethod };
+                return CompanionResponse::Error {
+                    code: CompanionErrorCode::UnknownMethod,
+                };
             };
             match store.resume_companion_changes(&token, after_sequence, limit, unix_now_ms()) {
                 Ok(page) => CompanionResponse::Result {
                     request_id,
                     value: serde_json::json!({"changes": page.changes.into_iter().map(|c| serde_json::json!({"sequence":c.sequence,"change_id":hex::encode(c.change_id),"entity_id":hex::encode(c.entity_id),"entity_revision":c.entity_revision,"kind":c.kind,"tombstone":c.tombstone})).collect::<Vec<_>>(),"next_sequence":page.next_sequence,"end":page.end}),
                 },
-                Err(_) => CompanionResponse::Error { code: CompanionErrorCode::StaleGrant },
+                Err(_) => CompanionResponse::Error {
+                    code: CompanionErrorCode::StaleGrant,
+                },
             }
         }
         CompanionRequest::InvitationClaim {
@@ -966,7 +1002,9 @@ async fn handle_request(
             params,
         } => {
             if request_id.is_empty() || request_id.len() > 256 {
-                return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest };
+                return CompanionResponse::Error {
+                    code: CompanionErrorCode::InvalidRequest,
+                };
             }
             if !policy
                 .authorize(remote, &registration_id, &device_id, grant_revision)
@@ -1001,10 +1039,15 @@ async fn handle_request(
                         .and_then(Value::as_str)
                         .and_then(decode_operation_id)
                     else {
-                        return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest };
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
                     };
                     match store.authorized_operation_result(
-                        &registration_id, &device_id, grant_revision, &operation_id,
+                        &registration_id,
+                        &device_id,
+                        grant_revision,
+                        &operation_id,
                     ) {
                         Ok(Some(cached)) => CompanionResponse::Result {
                             request_id,
@@ -1013,58 +1056,106 @@ async fn handle_request(
                                 "result": serde_json::from_slice::<Value>(&cached.result).unwrap_or(Value::Null),
                             }),
                         },
-                        Ok(None) => CompanionResponse::Error { code: CompanionErrorCode::OperationNotFound },
-                        Err(_) => CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest },
+                        Ok(None) => CompanionResponse::Error {
+                            code: CompanionErrorCode::OperationNotFound,
+                        },
+                        Err(_) => CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        },
                     }
                 }
                 "messages.send" => {
                     let Some(operation_id) = params
-                        .get("operation_id").and_then(Value::as_str).and_then(decode_operation_id)
-                    else { return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest }; };
+                        .get("operation_id")
+                        .and_then(Value::as_str)
+                        .and_then(decode_operation_id)
+                    else {
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
+                    };
                     let Some(conversation_id) = params
-                        .get("conversation_id").and_then(Value::as_str).and_then(decode_id)
-                    else { return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest }; };
+                        .get("conversation_id")
+                        .and_then(Value::as_str)
+                        .and_then(decode_id)
+                    else {
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
+                    };
                     let Some(text) = params.get("text").and_then(Value::as_str) else {
-                        return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest };
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
                     };
                     let text = text.trim();
-                    if text.is_empty() || text.len() > 16 * 1024 || !text.is_char_boundary(text.len()) {
-                        return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest };
+                    if text.is_empty()
+                        || text.len() > 16 * 1024
+                        || !text.is_char_boundary(text.len())
+                    {
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
                     }
-                    if allowed_ids.as_ref().is_some_and(|ids| !ids.contains(&conversation_id)) {
-                        return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest };
+                    if allowed_ids
+                        .as_ref()
+                        .is_some_and(|ids| !ids.contains(&conversation_id))
+                    {
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
                     }
                     let sender: [u8; 32] = match device_id.as_slice().try_into() {
                         Ok(sender) => sender,
-                        Err(_) => return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest },
+                        Err(_) => {
+                            return CompanionResponse::Error {
+                                code: CompanionErrorCode::InvalidRequest,
+                            }
+                        }
                     };
-                    let recipient = params.get("recipient_device_id")
-                        .and_then(Value::as_str).and_then(decode_public_key);
+                    let recipient = params
+                        .get("recipient_device_id")
+                        .and_then(Value::as_str)
+                        .and_then(decode_public_key);
                     if params.get("recipient_device_id").is_some() && recipient.is_none() {
-                        return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest };
+                        return CompanionResponse::Error {
+                            code: CompanionErrorCode::InvalidRequest,
+                        };
                     }
                     let digest = semantic_send_digest(&conversation_id, text, recipient.as_ref());
                     match store.authorized_operation_result(
-                        &registration_id, &device_id, grant_revision, &operation_id,
+                        &registration_id,
+                        &device_id,
+                        grant_revision,
+                        &operation_id,
                     ) {
                         Ok(Some(cached)) => {
                             if cached.request_digest != digest {
-                                return CompanionResponse::Error { code: CompanionErrorCode::OperationIdConflict };
+                                return CompanionResponse::Error {
+                                    code: CompanionErrorCode::OperationIdConflict,
+                                };
                             }
                             return CompanionResponse::Result {
                                 request_id,
-                                value: serde_json::from_slice(&cached.result).unwrap_or(Value::Null),
+                                value: serde_json::from_slice(&cached.result)
+                                    .unwrap_or(Value::Null),
                             };
                         }
                         Ok(None) => {}
-                        Err(_) => return CompanionResponse::Error { code: CompanionErrorCode::InvalidRequest },
+                        Err(_) => {
+                            return CompanionResponse::Error {
+                                code: CompanionErrorCode::InvalidRequest,
+                            }
+                        }
                     }
-                    let mut msg_hasher = blake3::Hasher::new_derive_key("boru companion text message v1");
+                    let mut msg_hasher =
+                        blake3::Hasher::new_derive_key("boru companion text message v1");
                     msg_hasher.update(&conversation_id);
                     msg_hasher.update(sender.as_ref());
                     msg_hasher.update(text.as_bytes());
                     let msg_hash = *msg_hasher.finalize().as_bytes();
-                    let mut change_hasher = blake3::Hasher::new_derive_key("boru companion change v1");
+                    let mut change_hasher =
+                        blake3::Hasher::new_derive_key("boru companion change v1");
                     change_hasher.update(&registration_id);
                     change_hasher.update(&operation_id);
                     let change_id = change_hasher.finalize();
@@ -1076,14 +1167,32 @@ async fn handle_request(
                     });
                     let result_bytes = serde_json::to_vec(&result).unwrap_or_default();
                     match store.commit_companion_mutation(
-                        &registration_id, &device_id, grant_revision, &operation_id, &digest,
-                        &result_bytes, change_id.as_bytes(), &msg_hash, &conversation_id,
-                        &sender, timestamp_ms, text, recipient,
+                        &registration_id,
+                        &device_id,
+                        grant_revision,
+                        &operation_id,
+                        &digest,
+                        &result_bytes,
+                        change_id.as_bytes(),
+                        &msg_hash,
+                        &conversation_id,
+                        &sender,
+                        timestamp_ms,
+                        text,
+                        recipient,
                     ) {
-                        Ok(_) => CompanionResponse::Result { request_id, value: result },
-                        Err(error) if error.to_string().contains("operation id reused") =>
-                            CompanionResponse::Error { code: CompanionErrorCode::OperationIdConflict },
-                        Err(_) => CompanionResponse::Error { code: CompanionErrorCode::StaleGrant },
+                        Ok(_) => CompanionResponse::Result {
+                            request_id,
+                            value: result,
+                        },
+                        Err(error) if error.to_string().contains("operation id reused") => {
+                            CompanionResponse::Error {
+                                code: CompanionErrorCode::OperationIdConflict,
+                            }
+                        }
+                        Err(_) => CompanionResponse::Error {
+                            code: CompanionErrorCode::StaleGrant,
+                        },
                     }
                 }
                 "conversations.list" => {
@@ -1615,12 +1724,161 @@ mod tests {
         store
             .register_device(&invitation.invitation_id, device.as_bytes())
             .unwrap();
-        assert!(store
-            .device_registration(&invitation.invitation_id)
-            .unwrap()
-            .unwrap()
-            .revoked);
+        assert!(
+            store
+                .device_registration(&invitation.invitation_id)
+                .unwrap()
+                .unwrap()
+                .revoked
+        );
         assert!(manager.list_devices().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_endpoint_pairing_registers_authorizes_and_revokes() {
+        let store = MessageStore::memory().unwrap();
+        let manager = CompanionLinkManager::new(Some(store.clone()), true);
+        let server = Endpoint::bind(presets::Minimal).await.unwrap();
+        let policy = CompanionPolicy::new().with_store(store);
+        let router = Router::builder(server.clone())
+            .accept(
+                COMPANION_ALPN,
+                CompanionProtocolHandler::new(policy, true).with_link_manager(manager.clone()),
+            )
+            .spawn();
+        let client = Endpoint::bind(presets::Minimal).await.unwrap();
+        let invitation = manager
+            .create_invitation(server.id().to_string(), vec![], unix_now_ms())
+            .unwrap();
+        let invitation_id = invitation.invitation_id;
+        let pair = round_trip(
+            &client,
+            &router,
+            &CompanionRequest::PairBegin {
+                invitation: invitation.encode().unwrap(),
+                device_name: "test phone".into(),
+            },
+        )
+        .await;
+        assert!(matches!(pair, CompanionResponse::PairStarted { .. }));
+        assert!(manager.approve(invitation_id, true).unwrap());
+        let device = client.id();
+        let listed = manager.list_devices().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].device_id, hex::encode(device.as_bytes()));
+        assert!(!listed[0].revoked);
+        let registration_id = hex::decode(&listed[0].registration_id).unwrap();
+        let request = CompanionRequest::HostStatus {
+            request_id: "authorized".into(),
+            registration_id: registration_id.clone(),
+            device_id: device.as_bytes().to_vec(),
+            grant_revision: listed[0].grant_revision,
+        };
+        assert!(matches!(
+            round_trip(&client, &router, &request).await,
+            CompanionResponse::HostStatus { .. }
+        ));
+        assert!(manager.revoke(&registration_id).unwrap());
+        assert_eq!(
+            round_trip(&client, &router, &request).await,
+            CompanionResponse::ApprovalRequired
+        );
+        client.close().await;
+        server.close().await;
+    }
+
+    #[tokio::test]
+    async fn pairing_registration_and_revocation_survive_sqlite_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.sqlite");
+        let device = iroh::SecretKey::generate().public();
+        {
+            let store = MessageStore::open(&path).unwrap();
+            let manager = CompanionLinkManager::new(Some(store.clone()), true);
+            let invitation = manager
+                .create_invitation("host".into(), vec![], 10)
+                .unwrap();
+            let wire = invitation.encode().unwrap();
+            manager.claim(&wire, device, "phone", 11).unwrap();
+            // Use the invitation id as the durable registration key, matching production.
+            assert!(manager.approve(invitation.invitation_id, true).unwrap());
+            assert!(store
+                .authorize_companion(&invitation.invitation_id, device.as_bytes(), 1)
+                .unwrap()
+                .is_some());
+            assert_eq!(
+                store
+                    .device_registration(&invitation.invitation_id)
+                    .unwrap()
+                    .unwrap()
+                    .device_id,
+                device.as_bytes()
+            );
+        }
+        // The id is captured from the row by listing after reopening; this forces
+        // persistence to be backed by the SQLite file rather than process memory.
+        let store = MessageStore::open(&path).unwrap();
+        let rows = store.list_device_registrations().unwrap();
+        assert_eq!(rows.len(), 1);
+        let registration_id = rows[0].registration_id.clone();
+        assert!(!rows[0].revoked);
+        assert!(store
+            .authorize_companion(&registration_id, device.as_bytes(), rows[0].grant_revision)
+            .unwrap()
+            .is_some());
+        store.revoke_device(&registration_id).unwrap();
+        drop(store);
+        let reopened = MessageStore::open(&path).unwrap();
+        let revoked = reopened
+            .device_registration(&registration_id)
+            .unwrap()
+            .unwrap();
+        assert!(revoked.revoked);
+        assert!(reopened
+            .authorize_companion(&registration_id, device.as_bytes(), revoked.grant_revision)
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn mobile_contract_request_fixtures_match_protocol_parser() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("../docs/mobile-app-contract-fixtures.json"))
+                .expect("contract fixtures must be valid JSON");
+        let valid = fixtures["valid_requests"]
+            .as_array()
+            .expect("valid_requests array");
+        assert!(!valid.is_empty());
+        for envelope in valid {
+            let bytes = serde_json::to_vec(envelope).unwrap();
+            serde_json::from_slice::<CompanionRequest>(&bytes)
+                .unwrap_or_else(|error| panic!("valid request rejected: {envelope}: {error}"));
+        }
+
+        let invalid = fixtures["invalid_or_rejected_examples"]
+            .as_array()
+            .expect("invalid_or_rejected_examples array");
+        assert!(!invalid.is_empty());
+        for envelope in invalid {
+            let bytes = serde_json::to_vec(envelope).unwrap();
+            match serde_json::from_slice::<CompanionRequest>(&bytes) {
+                Err(_) => {}
+                Ok(request) => {
+                    // The fixture deliberately includes semantically rejected request
+                    // shapes as well as malformed envelopes (see its notes).
+                    let remote = iroh::SecretKey::generate().public();
+                    let response =
+                        handle_request(request, remote, &CompanionPolicy::new(), None).await;
+                    assert!(
+                        matches!(
+                            response,
+                            CompanionResponse::Error { .. } | CompanionResponse::ApprovalRequired
+                        ),
+                        "invalid example was not rejected: {envelope} -> {response:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

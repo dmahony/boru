@@ -130,6 +130,7 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         get_app_snapshot,
         replay_ui_events,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
+        companion_ipc::set_companion_enabled,
         companion_ipc::create_companion_invitation,
         companion_ipc::companion_claim_status,
         companion_ipc::approve_companion_claim,

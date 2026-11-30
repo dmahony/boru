@@ -626,6 +626,16 @@ impl DesktopRuntime {
             outbound_item_labels,
         } = parts;
         let runtime_data_dir = data_dir.clone();
+        let companion_enabled = storage
+            .kv_get_read_only("companion_enabled_v1")
+            .ok()
+            .flatten()
+            .and_then(|value| match value.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(COMPANION_DEFAULT_ENABLED);
         let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
         let blobs = FsStore::load(data_dir.join("blobs")).await?;
@@ -687,9 +697,9 @@ impl DesktopRuntime {
         let call_handler = call_builder.protocol_handler();
         let (call_handle, call_events_rx) = call_builder.spawn();
         let companion_link_manager =
-            CompanionLinkManager::new(Some(message_store.clone()), COMPANION_DEFAULT_ENABLED);
+            CompanionLinkManager::new(Some(message_store.clone()), companion_enabled);
         let companion_policy = CompanionPolicy::new().with_store(message_store.clone());
-        let companion = CompanionProtocolHandler::new(companion_policy.clone(), COMPANION_DEFAULT_ENABLED)
+        let companion = CompanionProtocolHandler::new(companion_policy.clone(), companion_enabled)
             .with_link_manager(companion_link_manager.clone());
         #[cfg(feature = "screen-sharing")]
         let screen_share = {

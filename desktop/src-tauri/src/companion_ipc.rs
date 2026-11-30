@@ -100,6 +100,24 @@ fn map_error(error: boru_core::companion_protocol::CompanionLinkError) -> AppErr
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnabledRequest {
+    pub enabled: bool,
+}
+
+#[tauri::command]
+pub fn set_companion_enabled(
+    state: State<'_, AppState>,
+    request: EnabledRequest,
+) -> Result<(), AppError> {
+    let guard = state.runtime.lock().map_err(|_| AppError::Internal("runtime state lock poisoned".into()))?;
+    let runtime = guard.as_ref().ok_or_else(|| AppError::Internal("runtime unavailable".into()))?;
+    runtime.storage().kv_set("companion_enabled_v1", if request.enabled { "true" } else { "false" }).map_err(|_| AppError::Db("could not persist companion setting".into()))?;
+    runtime.companion_link_manager().set_enabled(request.enabled);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn create_companion_invitation(
     state: State<'_, AppState>,
