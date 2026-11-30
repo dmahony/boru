@@ -8,7 +8,8 @@ deterministic simulation, and GUI tests.
 ```
 tests/
 ├── sim.rs                              # Deterministic protocol simulation
-├── room_e2e.rs                         # End-to-end room messaging
+├── room_lifecycle.rs                    # Room create/invite/join/leave/restart lifecycle
+├── room_e2e.rs                           # End-to-end room messaging
 ├── test_three_peer_mesh.rs             # Three-peer mesh connectivity
 ├── test_message_lifecycle.rs           # Full message send/receive/ack lifecycle
 ├── test_message_transfer.rs            # Message transfer between two peers

@@ -30,8 +30,8 @@ use boru_core::room_lifecycle::{create_room, directory_query, join_by_ticket, le
 use boru_core::storage::Storage;
 use boru_core::TopicId;
 use iroh::{
-    address_lookup::memory::MemoryLookup, endpoint::presets, tls::CaTlsConfig, Endpoint,
-    RelayMode, SecretKey,
+    address_lookup::memory::MemoryLookup, endpoint::presets, tls::CaTlsConfig, Endpoint, RelayMode,
+    SecretKey,
 };
 
 /// A started runtime plus the handles that must outlive it.
@@ -41,10 +41,7 @@ struct Peer {
 }
 
 /// Bind a loopback peer endpoint and register a shared address lookup.
-async fn bind_peer(
-    relay_map: iroh::RelayMap,
-    memory: &MemoryLookup,
-) -> (Endpoint, SecretKey) {
+async fn bind_peer(relay_map: iroh::RelayMap, memory: &MemoryLookup) -> (Endpoint, SecretKey) {
     let secret_key = SecretKey::generate();
     let endpoint = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Custom(relay_map))
@@ -62,11 +59,7 @@ async fn bind_peer(
 }
 
 /// Start a headless runtime over an already-bound endpoint and data directory.
-async fn start_peer(
-    data_dir: &std::path::Path,
-    endpoint: Endpoint,
-    secret_key: SecretKey,
-) -> Peer {
+async fn start_peer(data_dir: &std::path::Path, endpoint: Endpoint, secret_key: SecretKey) -> Peer {
     let parts = DesktopRuntimeParts {
         endpoint,
         secret_key,
@@ -150,8 +143,18 @@ async fn room_membership_survives_restart_and_room_stays_joinable() {
     let mut a = start_peer(dir_a.path(), ep_a, key_a.clone()).await;
     let b = start_peer(dir_b.path(), ep_b.clone(), key_b.clone()).await;
 
-    memory.add_endpoint_info(a.runtime.endpoint().addr().with_relay_url(relay_url.clone()));
-    memory.add_endpoint_info(b.runtime.endpoint().addr().with_relay_url(relay_url.clone()));
+    memory.add_endpoint_info(
+        a.runtime
+            .endpoint()
+            .addr()
+            .with_relay_url(relay_url.clone()),
+    );
+    memory.add_endpoint_info(
+        b.runtime
+            .endpoint()
+            .addr()
+            .with_relay_url(relay_url.clone()),
+    );
 
     let a_id = a.runtime.endpoint().id();
     let b_id = b.runtime.endpoint().id();
@@ -178,10 +181,31 @@ async fn room_membership_survives_restart_and_room_stays_joinable() {
         vec![topic],
         "join_by_ticket persists the joining membership"
     );
+    // The same production snapshot projection consumed by the desktop room
+    // list must reflect invite acceptance immediately, for both peers.
+    for (label, runtime) in [("A", &a.runtime), ("B", &b.runtime)] {
+        assert!(
+            runtime
+                .get_app_snapshot()
+                .rooms
+                .iter()
+                .any(|room| room.id == topic.to_string()),
+            "{label}'s room list contains the accepted room"
+        );
+    }
 
     // Deliver one message so the join is proven at the transport level, not
     // just in the membership table.
-    broadcast_until_persisted(&a.runtime, &key_a, &topic, "before restart", &b.runtime, 1, 8).await;
+    broadcast_until_persisted(
+        &a.runtime,
+        &key_a,
+        &topic,
+        "before restart",
+        &b.runtime,
+        1,
+        8,
+    )
+    .await;
 
     // ── Restart B on the same data directory ────────────────────────────
     let mut b = b;
@@ -199,7 +223,10 @@ async fn room_membership_survives_restart_and_room_stays_joinable() {
     );
 
     assert_eq!(
-        b2.runtime.storage().room_memberships().expect("memberships"),
+        b2.runtime
+            .storage()
+            .room_memberships()
+            .expect("memberships"),
         vec![topic],
         "the membership row survives a restart on the same data directory"
     );
@@ -211,7 +238,10 @@ async fn room_membership_survives_restart_and_room_stays_joinable() {
 
     // Membership is idempotent, not duplicated, across the restart.
     assert_eq!(
-        b2.runtime.storage().room_memberships().expect("memberships"),
+        b2.runtime
+            .storage()
+            .room_memberships()
+            .expect("memberships"),
         vec![topic]
     );
 
@@ -234,8 +264,18 @@ async fn leave_room_drops_subscription_and_membership_and_rejoin_works() {
     let mut a = start_peer(dir_a.path(), ep_a, key_a.clone()).await;
     let mut b = start_peer(dir_b.path(), ep_b, key_b.clone()).await;
 
-    memory.add_endpoint_info(a.runtime.endpoint().addr().with_relay_url(relay_url.clone()));
-    memory.add_endpoint_info(b.runtime.endpoint().addr().with_relay_url(relay_url.clone()));
+    memory.add_endpoint_info(
+        a.runtime
+            .endpoint()
+            .addr()
+            .with_relay_url(relay_url.clone()),
+    );
+    memory.add_endpoint_info(
+        b.runtime
+            .endpoint()
+            .addr()
+            .with_relay_url(relay_url.clone()),
+    );
     let a_id = a.runtime.endpoint().id();
     let b_id = b.runtime.endpoint().id();
 
@@ -260,6 +300,22 @@ async fn leave_room_drops_subscription_and_membership_and_rejoin_works() {
             .expect("memberships")
             .is_empty(),
         "leave_room deletes the persisted membership row"
+    );
+    assert!(
+        !b.runtime
+            .get_app_snapshot()
+            .rooms
+            .iter()
+            .any(|room| room.id == topic.to_string()),
+        "B's room list removes the room after leaving"
+    );
+    assert!(
+        a.runtime
+            .get_app_snapshot()
+            .rooms
+            .iter()
+            .any(|room| room.id == topic.to_string()),
+        "A remains a member after B leaves"
     );
 
     // No ghost subscriber: a later broadcast must not reach B's store.
@@ -368,7 +424,10 @@ async fn directory_query_reads_the_runtime_owned_live_directory() {
     let entries = directory_query(&runtime.runtime).expect("directory query");
     assert_eq!(entries.len(), 1, "one advertisement yields one entry");
     let entry = &entries[0];
-    assert_eq!(entry.advert.room_id, lobby_topic, "entry is the lobby topic");
+    assert_eq!(
+        entry.advert.room_id, lobby_topic,
+        "entry is the lobby topic"
+    );
     assert_eq!(entry.advert.room_name, "Boru Lounge");
     assert_eq!(
         entry.advert.approximate_member_count,
