@@ -5548,13 +5548,36 @@ impl IcedChat {
             .align_y(Alignment::Center)
             .padding(Padding::new(self.boru_layout().chat.composer.padding));
 
+        // Keep the thread target visible while composing a `/reply` command.
+        // This is derived from the existing command syntax, so it does not add
+        // state or alter the established wire message format.
+        let composer_content: iced::Element<'_, AppMessage> =
+            if let Some(root_hex) = self.composer_text.strip_prefix("/reply ")
+                .and_then(|rest| rest.split_whitespace().next())
+            {
+                let reply_context = self.entries.iter().find(|entry| {
+                    entry.message_id.is_some_and(|id| hex::encode(id) == root_hex)
+                });
+                let label = reply_context
+                    .map(|entry| format!("Replying to {}: {}", entry.label, boru_core::chat_preview::format_chat_preview(&entry.body)))
+                    .unwrap_or_else(|| format!("Replying in thread {root_hex}"));
+                iced::widget::column![
+                    container(crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, label))
+                        .padding([SPACE_4, SPACE_8])
+                        .width(Length::Fill),
+                    composer_bar,
+                ].into()
+            } else {
+                composer_bar.into()
+            };
+
         // ── Elevated rounded composer container ──
         //  16 px radius surface with a 1 px border and a very subtle shadow
         //  (plan §4: composer elevation ~0 1 2).  While a window file is
         //  dragged over the app the border adopts the accent colour as a
         //  subtle focus treatment (file-drop routes through the same
         //  attachment pipeline).
-        container(composer_bar)
+        container(composer_content)
             .width(Length::Fill)
             .padding(Padding::new(0.0))
             .style(move |t: &iced::Theme| {

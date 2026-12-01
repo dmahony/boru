@@ -544,6 +544,17 @@
         assert!(app.follow_latest);
     }
 
+    #[test]
+    fn legacy_peer_standard_chat_message_fixture_remains_decodable() {
+        // Legacy peers send the original Message::Message enum arm (variant 1,
+        // followed by a postcard string). Adjuncts are separate later variants;
+        // ordinary chat keeps this exact payload shape.
+        let legacy_wire = [1u8, 5, b'h', b'e', b'l', b'l', b'o'];
+        let decoded: Message = postcard::from_bytes(&legacy_wire).unwrap();
+        assert!(matches!(decoded, Message::Message { ref text } if text == "hello"));
+        assert_eq!(postcard::to_stdvec(&decoded).unwrap(), legacy_wire);
+    }
+
     // ── Message serialization tests ──────────────────────────────────────
 
     #[test]
