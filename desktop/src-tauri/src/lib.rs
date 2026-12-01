@@ -90,6 +90,46 @@ pub fn parse_invitation_file(
 ) -> anyhow::Result<boru_core::invitation_ingress::VerifiedInvitation> {
     boru_core::invitation_ingress::parse_invitation_file(extension, bytes, selected_identity)
 }
+
+fn stage_invitation_uri_for_app(app: &tauri::AppHandle, uri: &str) {
+    let Some(identity) = app.state::<IdentityState>().runtime.lock().ok()
+        .and_then(|runtime| runtime.as_ref().map(|runtime| runtime.endpoint().id())) else { return; };
+    let Ok(verified) = parse_invitation_uri(uri, identity) else { return; };
+    let state = app.state::<AppState>();
+    if let Ok(metadata) = stage_invitation(&state, verified) {
+        let _ = app.emit("boru://invitation-staged", metadata);
+    }
+}
+
+fn stage_invitation_file_for_app(app: &tauri::AppHandle, path: &std::path::Path) {
+    if path.extension().and_then(std::ffi::OsStr::to_str) != Some("boru-invite") { return; }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() && metadata.len() <= 64 * 1024 => metadata,
+        _ => return,
+    };
+    let _ = metadata;
+    // Only accept a regular, bounded invitation file; never interpret its bytes as a path.
+    let Ok(file) = std::fs::File::open(path) else { return; };
+    let mut bytes = Vec::new();
+    let mut reader = std::io::Read::take(file, 64 * 1024 + 1);
+    if std::io::Read::read_to_end(&mut reader, &mut bytes).is_err() || bytes.len() > 64 * 1024 { return; }
+    let Some(identity) = app.state::<IdentityState>().runtime.lock().ok()
+        .and_then(|runtime| runtime.as_ref().map(|runtime| runtime.endpoint().id())) else { return; };
+    let Ok(verified) = parse_invitation_file("boru-invite", &bytes, identity) else { return; };
+    let state = app.state::<AppState>();
+    if let Ok(metadata) = stage_invitation(&state, verified) {
+        let _ = app.emit("boru://invitation-staged", metadata);
+    }
+}
+
+fn dispatch_invitation_source(app: &tauri::AppHandle, value: &str) {
+    if value.starts_with("boru://invite?") {
+        stage_invitation_uri_for_app(app, value);
+    } else {
+        let path = std::path::Path::new(value);
+        stage_invitation_file_for_app(app, path);
+    }
+}
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventEnvelope {
@@ -638,6 +678,12 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 pub fn run() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            for argument in argv.iter().skip(1) {
+                dispatch_invitation_source(app, argument);
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
@@ -683,12 +729,34 @@ pub fn run() {
                 });
             }
             restore_window_geometry(app)?;
+            // The deep-link plugin reports cold-start URLs here and warm-start
+            // URLs through the registered callback below.
+            use tauri_plugin_deep_link::DeepLinkExt;
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls { dispatch_invitation_source(app.handle(), url.as_str()); }
+            }
+            let deep_link_handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() { dispatch_invitation_source(&deep_link_handle, url.as_str()); }
+            });
+            // File-open arguments are considered only when they end in the explicit
+            // invitation extension; no file data is ever treated as a path.
+            for argument in std::env::args().skip(1) {
+                if std::path::Path::new(&argument).extension().and_then(std::ffi::OsStr::to_str) == Some("boru-invite") {
+                    stage_invitation_file_for_app(app.handle(), std::path::Path::new(&argument));
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!()).expect("failed to initialize Boru desktop");
     let mut pending_geometry: Option<ui_preferences::WindowGeometry> = None;
     let mut last_flush: Option<std::time::Instant> = None;
     app.run(move |handle, event| match event {
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }), .. } if label == "main" => {
+            for path in paths {
+                stage_invitation_file_for_app(handle, &path);
+            }
+        }
         tauri::RunEvent::WindowEvent { label, event: window_event, .. } if label == "main" => {
             if matches!(window_event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 if let Some(window) = handle.get_webview_window("main") {
