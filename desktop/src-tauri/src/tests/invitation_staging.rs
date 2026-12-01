@@ -51,6 +51,23 @@ fn staging_exposes_safe_metadata_and_consumes_verified_value_once() {
 }
 
 #[test]
+fn cancelling_one_staged_invitation_preserves_other_staged_state() {
+    let (payload, recipient) = signed_invitation();
+    let first = parse_invitation_file("boru-invite", payload.as_bytes(), recipient).unwrap();
+    let second = parse_invitation_file("boru-invite", payload.as_bytes(), recipient).unwrap();
+    let mut staging = InvitationStaging::default();
+    let cancelled = staging.stage(first);
+    let remaining = staging.stage(second);
+
+    // Cancellation consumes only the selected staged token; it has no acceptance effect.
+    assert!(staging.confirm(&cancelled.id).is_some());
+    assert!(staging.confirm(&cancelled.id).is_none());
+    assert_eq!(staging.pending_metadata().len(), 1);
+    assert!(staging.confirm(&remaining.id).is_some());
+    assert!(staging.pending_metadata().is_empty());
+}
+
+#[test]
 fn accepted_uri_and_file_staging_paths_use_shared_ingress() {
     let (payload, recipient) = signed_invitation();
     let uri = format!("boru://invite?ticket={}", payload.replace(':', "%3A"));
