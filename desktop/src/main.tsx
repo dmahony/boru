@@ -70,6 +70,41 @@ export function PreferenceTogglesMount() {
 }
 
 type MediaItem = { handle: string; contentType: string; size: number; name: string; progress?: { done: number; total: number }; error?: string; busy?: boolean; previewUrl?: string };
+
+type CallEvent = { kind: string; callId?: string; peerId?: string; callKind?: "Voice" | "Video"; audioMuted?: boolean; videoEnabled?: boolean; reason?: string };
+function CallsPanel() {
+  const [peerId, setPeerId] = useState("");
+  const [callId, setCallId] = useState("");
+  const [incoming, setIncoming] = useState<CallEvent | null>(null);
+  const [kind, setKind] = useState<"Voice" | "Video">("Voice");
+  const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  useEffect(() => {
+    let live = true;
+    const poll = async () => {
+      try {
+        const event = await invoke<CallEvent | null>("poll_call_event");
+        if (!live || !event) return;
+        if (event.kind === "incoming") { setIncoming(event); setStatus("Incoming call"); }
+        else if (event.kind === "active") { setIncoming(null); setCallId(event.callId ?? ""); setKind(event.callKind ?? "Voice"); setStatus("Call active"); }
+        else if (event.kind === "ended" || event.kind === "failed") { setCallId(""); setIncoming(null); setStatus(event.kind === "ended" ? "Call ended" : "Call failed"); if (event.reason) setError(event.reason); }
+        else if (event.kind === "outgoingRinging" || event.kind === "connecting") setStatus(event.kind === "connecting" ? "Connecting…" : "Ringing…");
+      } catch { /* no identity/runtime yet; retry on the next low-rate poll */ }
+    };
+    const timer = window.setInterval(() => void poll(), 900);
+    return () => { live = false; window.clearInterval(timer); };
+  }, []);
+  async function act(command: string, request: object) { setError(""); try { await invoke(command, { request }); } catch (cause) { setError(`Call action failed: ${String(cause)}`); } }
+  async function start() { if (!peerId.trim()) return; setError(""); try { const result = await invoke<{ callId: string }>("start_call", { request: { peerId: peerId.trim(), kind } }); setCallId(result.callId); setStatus("Ringing…"); } catch (cause) { setError(`Call could not start. Check OS microphone/camera permission and device availability. ${String(cause)}`); } }
+  return <section className="calls-panel" aria-label="Voice and video calls"><h2>Calls</h2>
+    {!callId && !incoming && <div className="call-start"><label>Peer identity <input aria-label="Peer identity" value={peerId} onChange={event => setPeerId(event.target.value)} placeholder="Paste a friend's endpoint ID" /></label><label>Call type <select value={kind} onChange={event => setKind(event.target.value as "Voice" | "Video")}><option value="Voice">Voice</option><option value="Video">Video</option></select></label><button disabled={!peerId.trim()} onClick={() => void start()}>Start call</button></div>}
+    {incoming && <div role="alert"><p>Incoming {incoming.callKind === "Video" ? "video" : "voice"} call from {incoming.peerId}</p><button onClick={() => { if (incoming.callId) void act("accept_call", { callId: incoming.callId }); }}>Accept</button><button onClick={() => { if (incoming.callId) void act("reject_call", { callId: incoming.callId }); setIncoming(null); }}>Reject</button></div>}
+    {callId && <div className="call-controls"><span role="status">{status || "Call in progress"} · {kind}</span><button onClick={() => { const next = !muted; setMuted(next); void act("set_call_muted", { callId, enabled: next }); }}>{muted ? "Unmute" : "Mute"}</button><button onClick={() => { const next = !deafened; setDeafened(next); void act("set_call_deafened", { callId, enabled: next }); }}>{deafened ? "Undeafen" : "Deafen"}</button>{kind === "Video" && <button onClick={() => void act("set_call_camera", { callId, enabled: true })}>Enable camera</button>}<button onClick={() => { void act("stop_call", { callId }); setCallId(""); setStatus("Call ended"); }}>End call</button></div>}
+    {status && !callId && !incoming && <p role="status">{status}</p>}{error && <p className="error" role="alert">{error}</p>}
+  </section>;
+}
 function errorText(cause: unknown): string {
   return cause instanceof MediaTransferError ? `${cause.code}: ${cause.message}` : cause instanceof DOMException && cause.name === "AbortError" ? "Transfer cancelled" : String(cause);
 }
@@ -309,6 +344,7 @@ function WorkspaceApp() {
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
       <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
+        <CallsPanel />
         {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />

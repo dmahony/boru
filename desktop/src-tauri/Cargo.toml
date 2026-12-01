@@ -11,6 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 default = []
 # Opt-in test harness surface. Never enable in distributable builds.
 diagnostics-test = []
+video-calls = []
 
 [build-dependencies]
 tauri-build = { version = "2.5.1", features = [] }
@@ -18,6 +19,7 @@ tauri-build = { version = "2.5.1", features = [] }
 [dependencies]
 blake3 = "1"
 base64 = "0.22"
+hex = "0.4"
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -28,6 +30,10 @@ anyhow = "1"
 iroh = { version = "1", default-features = false }
 # Tauri owns the single production Boru runtime for the selected profile.
 boru-core = { path = "../..", default-features = false, features = ["net", "local-service-scan"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+# Native call capture is supported only on the owner-approved desktop targets.
+boru-core = { path = "../..", default-features = false, features = ["voice-calls", "video-calls"] }
 
 [dev-dependencies]
 boru-core = { path = "../..", default-features = false, features = ["net", "test-seam", "local-service-scan"] }

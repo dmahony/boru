@@ -847,7 +847,8 @@ impl DesktopRuntime {
         runtime.pump_events("friend", handles.friend_events_rx.clone());
         runtime.pump_events("whisper", handles.whisper_events_rx.clone());
         runtime.pump_events("inbox", handles.inbox_events_rx.clone());
-        runtime.pump_events("call", handles.call_events_rx.clone());
+        // Call events carry typed lifecycle state and are consumed by the owning frontend;
+        // do not drain them into the generic protocol-event refresh pump.
         // Runtime construction owns the outbound blob-provider consumer: it
         // projects served transfers into the live store and the durable
         // activity table. Registered as a tracked worker so shutdown cancels
