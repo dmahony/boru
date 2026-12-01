@@ -1999,6 +1999,14 @@ impl IcedChat {
                     .style(|_t, _s| iced::widget::button::Style::default());
                     col = col.push(container(pin_btn).padding(SPACE_2).width(iced::Length::Fill));
                 }
+                let reply_btn = button(crate::fonts::type_role_text(
+                    crate::fonts::TypeRole::ButtonLabel,
+                    crate::i18n::t("chat.context.reply"),
+                ))
+                .on_press(AppMessage::ReplyToMessage(idx))
+                .padding([SPACE_4, SPACE_8])
+                .style(|_t, _s| iced::widget::button::Style::default());
+                col = col.push(container(reply_btn).padding(SPACE_2).width(iced::Length::Fill));
                 let copy_btn = button(
                     crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, crate::i18n::t("common.copy_text")),
                 )
@@ -7549,6 +7557,23 @@ impl IcedChat {
                     let preview = boru_core::chat_preview::format_chat_preview(&entry.body);
                     self.notifications_state.show_toast_message(format!("Copied: {preview}"));
                     return iced::clipboard::write(entry.body.clone());
+                }
+                iced::Task::none()
+            }
+
+            AppMessage::ReplyToMessage(idx) => {
+                self.context_menu = None;
+                if let Some(entry) = self.entries.get(idx) {
+                    let Some(root) = entry.message_id else {
+                        self.notifications_state.show_toast_message(
+                            "This message cannot be replied to in a thread".to_string(),
+                        );
+                        return iced::Task::none();
+                    };
+                    let preview = boru_core::chat_preview::format_chat_preview(&entry.body);
+                    self.composer_text = format!("/reply {} ", hex::encode(root));
+                    self.notifications_state
+                        .show_toast_message(format!("Reply to {}: {preview}", entry.label));
                 }
                 iced::Task::none()
             }
