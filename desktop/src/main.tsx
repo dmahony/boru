@@ -12,6 +12,7 @@ import { runRealMediaBenchmark } from "./media-benchmark";
 import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
 import { HomeDashboard } from "./HomeDashboard";
 import { PrivacyInformation } from "./privacy-onboarding";
+import { CallsPanel } from "./calls";
 import { t } from "./i18n";
 import "./style.css";
 
@@ -309,6 +310,7 @@ function WorkspaceApp() {
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
       <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
+        <CallsPanel />
         {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />

@@ -11,6 +11,7 @@ pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
 mod room_actions;
+mod call_actions;
 
 use std::{
     collections::HashMap,
@@ -136,7 +137,12 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         mark_read,
         commands::open_room::open_room,
         room_actions::create_room, room_actions::join_room, room_actions::leave_room,
-        room_actions::accept_invitation, room_actions::list_directory
+        room_actions::accept_invitation, room_actions::list_directory,
+        call_actions::start_call, call_actions::poll_call_event, call_actions::accept_call,
+        call_actions::reject_call, call_actions::stop_call, call_actions::set_call_muted,
+        call_actions::set_call_deafened,
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        call_actions::set_call_camera
     ]
 }
 
@@ -587,7 +593,13 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, room_actions::create_room, room_actions::join_room, room_actions::leave_room, room_actions::accept_invitation, room_actions::list_directory, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, room_actions::create_room, room_actions::join_room, room_actions::leave_room,            room_actions::accept_invitation, room_actions::list_directory,
+            call_actions::start_call, call_actions::poll_call_event, call_actions::accept_call,
+            call_actions::reject_call, call_actions::stop_call, call_actions::set_call_muted,
+            call_actions::set_call_deafened,
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            call_actions::set_call_camera,
+            media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])

@@ -737,8 +737,22 @@ impl DesktopRuntime {
             )),
         );
         let tunnel = TunnelProtocol::with_service(tunnel_service.clone(), local_public);
-        let call_builder =
-            crate::call::manager::CallBuilder::new(endpoint.clone(), secret_key.clone());
+        // The call protocol accepts only peers in the same durable friend
+        // allow-list used by the Iced frontend. Seed it before registering the
+        // protocol so incoming and outgoing Tauri calls share that policy.
+        let authorized_call_peers = crate::friends::FriendsStore::load_from_sqlite(
+            &storage,
+            &data_dir,
+        )
+        .iter()
+        .filter(|(_, record)| record.relationship.can_message())
+        .filter_map(|(id, _)| id.parse_public_key().ok())
+        .collect::<Vec<_>>();
+        let call_builder = crate::call::manager::CallBuilder::new(
+            endpoint.clone(),
+            secret_key.clone(),
+        )
+        .with_authorized_peers(authorized_call_peers);
         let call_handler = call_builder.protocol_handler();
         let (call_handle, call_events_rx) = call_builder.spawn();
         let companion =
@@ -847,7 +861,8 @@ impl DesktopRuntime {
         runtime.pump_events("friend", handles.friend_events_rx.clone());
         runtime.pump_events("whisper", handles.whisper_events_rx.clone());
         runtime.pump_events("inbox", handles.inbox_events_rx.clone());
-        runtime.pump_events("call", handles.call_events_rx.clone());
+        // Call lifecycle events are consumed by the owning frontend; sending
+        // them to the generic refresh pump would drain and lose state updates.
         // Runtime construction owns the outbound blob-provider consumer: it
         // projects served transfers into the live store and the durable
         // activity table. Registered as a tracked worker so shutdown cancels
