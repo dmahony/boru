@@ -39,14 +39,19 @@ describe("RoomView bridge interactions", () => {
     expect(resync).toHaveBeenCalled();
   });
 
-  it("offers retry only for persisted queued/failed own messages and invokes outbox retry", async () => {
-    const queued: MessageDto = { ...message, id: "42", sender_id: "self", delivery_status: "queued" };
-    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [queued] } : command === "retry_outgoing_message" ? true : undefined);
+  it.each([
+    ["queued", "42"],
+    ["failed", "43"],
+  ] as const)("offers an enabled retry for persisted %s messages and invokes outbox retry once", async (delivery_status, id) => {
+    const persisted: MessageDto = { ...message, id, sender_id: "self", delivery_status };
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [persisted] } : command === "retry_outgoing_message" ? true : undefined);
     render(<RoomView snapshot={snapshot()} />);
     fireEvent.click(screen.getByRole("button", { name: /General/ }));
     const retry = await screen.findByRole("button", { name: "Retry" });
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(retry);
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("retry_outgoing_message", { eventId: 42 }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("retry_outgoing_message", { eventId: Number(id) }));
+    expect(invoke.mock.calls.filter(([command]) => command === "retry_outgoing_message")).toHaveLength(1);
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send" })).toBeTruthy();
   });
