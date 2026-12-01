@@ -28,6 +28,9 @@ pub mod application_service;
 /// Typed UI-independent application command boundary.
 #[cfg(feature = "net")]
 pub mod application_commands;
+/// Validated managed-room invitation ingress and staged confirmation contract.
+#[cfg(feature = "net")]
+pub mod invitation_ingress;
 /// Versioned, read-only application snapshot contract for frontend adapters.
 #[cfg(feature = "net")]
 pub mod snapshot;
