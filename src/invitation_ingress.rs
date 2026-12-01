@@ -51,6 +51,17 @@ impl StagedInvitation {
     pub fn cancel(self) {}
 }
 
+/// Parse and cryptographically verify a raw V2 invitation for the selected identity.
+pub fn stage_invitation_text(
+    input: &str,
+    selected_identity: iroh::PublicKey,
+) -> Result<StagedInvitation> {
+    if input.len() > MAX_INVITATION_URI_LEN {
+        return Err(anyhow!("invitation text is too large"));
+    }
+    stage_payload(input, selected_identity)
+}
+
 /// Parse and cryptographically verify a strict Boru invitation URI for the selected identity.
 pub fn stage_invitation_uri(
     input: &str,

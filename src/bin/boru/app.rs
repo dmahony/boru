@@ -2541,6 +2541,10 @@ pub struct IcedChat {
     pub terminal: Option<TerminalTab>,
     /// Track which image is currently shown in the full-screen lightbox overlay.
     lightbox_image: Option<usize>,
+    /// Verified invitation held privately until explicit confirmation.
+    staged_invitation: Option<boru_core::invitation_ingress::StagedInvitation>,
+    /// One-shot authorization set only by the affirmative confirmation action.
+    confirmed_invitation_join: bool,
     /// Guard counter for the stale-`Scrolled` race when the lightbox closes.
     /// The windowed scrollable is re-created (its tree path changes because
     /// the overlay is a `stack![base, overlay]` wrapper), and the fresh
@@ -3982,6 +3986,8 @@ pub(crate) enum AppMessage {
     },
     /// Join a room from a ticket string.
     JoinFromTicket,
+    ConfirmStagedInvitation,
+    CancelStagedInvitation,
     /// The room switch / join failed.
     RoomJoinFailed {
         error: String,
@@ -6180,6 +6186,8 @@ impl IcedChat {
             main_screen_reconnect_frame: 0,
             reduced_motion: Self::detect_reduced_motion(),
             lightbox_image: None,
+            staged_invitation: None,
+            confirmed_invitation_join: false,
             lightbox_close_snap_guard: 0,
             pending_topic: None,
             room_loading: false,
@@ -8135,6 +8143,8 @@ impl IcedChat {
             AppMessage::CancelRoomSettings => "CancelRoomSettings",
             AppMessage::SetRoomDirectoryVisibility { .. } => "SetRoomDirectoryVisibility",
             AppMessage::JoinFromTicket => "JoinFromTicket",
+            AppMessage::ConfirmStagedInvitation => "ConfirmStagedInvitation",
+            AppMessage::CancelStagedInvitation => "CancelStagedInvitation",
             AppMessage::RoomJoinFailed { .. } => "RoomJoinFailed",
             AppMessage::JoinTicketInputChanged(_) => "JoinTicketInputChanged",
             AppMessage::NewChatCreated => "NewChatCreated",
@@ -11187,7 +11197,31 @@ impl IcedChat {
                 iced::Task::none()
             }
 
+            AppMessage::ConfirmStagedInvitation => {
+                let Some(staged) = self.staged_invitation.take() else {
+                    return iced::Task::none();
+                };
+                let invitation = staged.confirm();
+                self.join_ticket_input = match invitation.encode() {
+                    Ok(encoded) => encoded,
+                    Err(error) => {
+                        self.ticket_join_validation_error(error.to_string());
+                        return iced::Task::none();
+                    }
+                };
+                self.confirmed_invitation_join = true;
+                iced::Task::done(AppMessage::JoinFromTicket)
+            }
+            AppMessage::CancelStagedInvitation => {
+                if let Some(staged) = self.staged_invitation.take() {
+                    staged.cancel();
+                }
+                self.confirmed_invitation_join = false;
+                iced::Task::none()
+            }
             AppMessage::JoinFromTicket => {
+                // Consume one-shot authorization before any early return.
+                let explicitly_confirmed = std::mem::take(&mut self.confirmed_invitation_join);
                 if self.room_loading {
                     return iced::Task::none();
                 }
@@ -11201,6 +11235,17 @@ impl IcedChat {
                     return iced::Task::none();
                 }
                 let managed_invitation_v2 = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitationV2::PREFIX) {
+                    if !explicitly_confirmed {
+                        let staged = match boru_core::invitation_ingress::stage_invitation_text(ticket_input, self.local_public) {
+                            Ok(staged) => staged,
+                            Err(error) => {
+                                self.ticket_join_validation_error(error.to_string());
+                                return iced::Task::none();
+                            }
+                        };
+                        self.staged_invitation = Some(staged);
+                        return iced::Task::none();
+                    }
                     match boru_core::chat_core::protocol::ManagedRoomInvitationV2::parse(ticket_input) {
                         Ok(invitation) => Some(invitation),
                         Err(error) => {
@@ -17226,6 +17271,8 @@ impl IcedChat {
 
         let result = if self.calls_state.incoming_call.is_some() {
             self.view_incoming_call_overlay(base)
+        } else if let Some(staged) = self.staged_invitation.as_ref() {
+            self.view_staged_invitation_dialog(base, staged.details())
         } else if self.connection_details_dialog.is_some() {
             self.view_connection_details_dialog(base)
         } else if self.rooms_state.show_room_settings_dialog {

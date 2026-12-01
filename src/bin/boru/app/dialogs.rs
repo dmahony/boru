@@ -10,6 +10,31 @@
 use super::*;
 
 impl IcedChat {
+    pub(crate) fn view_staged_invitation_dialog<'a>(
+        &'a self,
+        base: iced::widget::Container<'a, AppMessage>,
+        details: &'a boru_core::invitation_ingress::InvitationDetails,
+    ) -> iced::Element<'a, AppMessage> {
+        use iced::widget::{button, column, container, row, text};
+        use iced::{Alignment, Length};
+        let dialogs = crate::theme::BoruTheme::default().dialogs;
+        let card = container(column![
+            text("Join managed room?").size(crate::theme::BoruTheme::default().typography.dialog_title),
+            text(format!("Room: {}", details.room)),
+            text(format!("Owner: {}", details.owner)),
+            text(format!("Invitation for: {}", details.recipient)),
+            text("Joining will apply the owner's verified room membership policy."),
+            row![
+                button(text("Cancel / reject")).on_press(AppMessage::CancelStagedInvitation),
+                button(text("Confirm and join")).on_press(AppMessage::ConfirmStagedInvitation),
+            ].spacing(dialogs.control_spacing)
+        ].spacing(dialogs.spacing).align_x(Alignment::Center))
+            .padding(dialogs.padding);
+        let overlay = container(card).width(Length::Fill).height(Length::Fill)
+            .center_x(Length::Fill).center_y(Length::Fill);
+        iced::widget::stack![base, overlay].into()
+    }
+
     pub(crate) fn view_incoming_call_overlay<'a>(
         &'a self,
         base: iced::widget::Container<'a, AppMessage>,
