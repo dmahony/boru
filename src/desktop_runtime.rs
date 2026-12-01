@@ -95,7 +95,12 @@ pub struct DesktopRuntimeParts {
 #[allow(missing_debug_implementations)]
 #[allow(missing_docs)]
 pub struct DesktopRuntimeHandles {
+    pub endpoint: iroh::Endpoint,
+    pub local_public_key: iroh::PublicKey,
+    pub storage: std::sync::Arc<Storage>,
     pub blobs: iroh_blobs::store::fs::FsStore,
+    /// Cloneable API view of the same durable filesystem blob store.
+    pub blob_api_store: iroh_blobs::api::Store,
     pub file_offer_registry: std::sync::Arc<std::sync::Mutex<crate::file_offer::FileOfferRegistry>>,
     pub transfer_store: std::sync::Arc<crate::transfer_state_projection::TransferStateStore>,
     pub outbound_item_labels:
@@ -755,6 +760,10 @@ impl DesktopRuntime {
             stopped: false,
         };
         let handles = DesktopRuntimeHandles {
+            endpoint: runtime.endpoint().clone(),
+            local_public_key: runtime.secret_key.public(),
+            storage: runtime.storage.clone(),
+            blob_api_store: blobs.clone().into(),
             blobs,
             file_offer_registry,
             transfer_store,
