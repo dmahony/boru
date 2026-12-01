@@ -1998,6 +1998,22 @@ impl super::Storage {
         }
         Ok(())
     }
+
+    /// Make a queued or failed room message immediately eligible for the
+    /// existing DesktopRuntime retry loop. Other delivery states are untouched.
+    pub fn retry_room_outgoing_now(&self, event_id: u64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn
+            .execute(
+                "UPDATE outgoing_messages
+                 SET delivery_state = 'queued', retry_count = 0, updated_at_ms = 0
+                 WHERE event_id = ?1 AND delivery_state IN ('queued', 'failed')",
+                params![event_id as i64],
+            )
+            .std_context("retry room outgoing now")?;
+        Ok(rows > 0)
+    }
+
     /// Return all outgoing messages whose delivery_state is "queued" (ready for retry).
     ///
     /// Room gossip has no recipient delivery receipt: after a broadcast attempt,
