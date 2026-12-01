@@ -11131,15 +11131,7 @@ impl IcedChat {
                 if let Some(storage) = self.storage.as_ref() {
                     match storage.load_reaction_state() {
                         Ok(state) => {
-                            for entry in &mut self.entries {
-                                let Some(hash) = entry.message_hash else { continue; };
-                                entry.reactions = state
-                                    .for_message(&hash)
-                                    .into_iter()
-                                    .map(|(_, emoji)| emoji)
-                                    .collect();
-                                entry.bump_gen();
-                            }
+                            restore_chat_entry_reactions(&mut self.entries, &state);
                             self.layout_cache.borrow_mut().invalidate_all();
                         }
                         Err(error) => warn!(%error, "failed to restore reaction state"),
@@ -15140,6 +15132,21 @@ impl IcedChat {
 }
 
 // ── ChatCallbacks impl for IcedChat ────────────────────────────────────
+
+fn restore_chat_entry_reactions(
+    entries: &mut [ChatEntry],
+    state: &boru_core::reactions::ReactionState,
+) {
+    for entry in entries {
+        let Some(hash) = entry.message_hash else { continue; };
+        entry.reactions = state
+            .for_message(&hash)
+            .into_iter()
+            .map(|(_, emoji)| emoji)
+            .collect();
+        entry.bump_gen();
+    }
+}
 
 impl ChatCallbacks for IcedChat {
     fn local_public(&self) -> PublicKey {
@@ -20565,6 +20572,21 @@ mod tests {
     }
 
     // ── In-conversation search matching (UI-12) ────────────────────────
+
+    #[test]
+    fn iced_room_history_rehydrates_reactions_by_message_hash() {
+        use boru_core::reactions::{ReactionEvent, ReactionState};
+        let target = MessageHash::from([7; 32]);
+        let mut state = ReactionState::default();
+        state.apply(ReactionEvent::add([7; 32], [3; 32], "👍"));
+        let mut entries = vec![
+            ChatEntry::remote("alice", "target", Some(target), None, None),
+            ChatEntry::remote("bob", "different", Some(MessageHash::from([8; 32])), None, None),
+        ];
+        restore_chat_entry_reactions(&mut entries, &state);
+        assert_eq!(entries[0].reactions, vec!["👍"]);
+        assert!(entries[1].reactions.is_empty());
+    }
 
     #[test]
     fn chat_search_empty_query_returns_no_matches() {
