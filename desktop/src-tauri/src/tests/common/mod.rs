@@ -19,6 +19,7 @@ impl Harness {
             page_requests: fixture.state.page_requests.clone(),
             sent_command_ids: fixture.state.sent_command_ids.clone(),
             data_dir: fixture.state.data_dir.clone(),
+            invitations: fixture.state.invitations.clone(),
         };
         let app = tauri::test::mock_builder()
             .manage(state)
