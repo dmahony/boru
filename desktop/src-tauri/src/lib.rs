@@ -12,7 +12,7 @@ pub mod identity;
 mod tunnel_ipc;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     str::FromStr,
     sync::{Arc, Mutex},
@@ -23,6 +23,50 @@ use crate::identity::{IdentityState, StartupState};
 use tauri::{Emitter, Manager, State};
 
 const UI_EVENT: &str = "boru://ui-event";
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedInvitationMetadata {
+    pub id: String,
+    pub room_id: String,
+    pub owner: String,
+}
+
+#[derive(Default)]
+pub struct InvitationStaging {
+    pending: HashMap<String, boru_core::invitation_ingress::VerifiedInvitation>,
+    issued: HashSet<String>,
+}
+
+impl InvitationStaging {
+    /// Retain the opaque verified value; expose only display-safe confirmation metadata.
+    pub fn stage(&mut self, verified: boru_core::invitation_ingress::VerifiedInvitation) -> StagedInvitationMetadata {
+        let invitation = verified.clone().into_invitation();
+        let room_id = invitation.ticket.topic.to_string();
+        let owner = verified.owner.clone();
+        let id = loop {
+            let candidate = iroh::SecretKey::generate().public().to_string();
+            if self.issued.insert(candidate.clone()) { break candidate; }
+        };
+        self.pending.insert(id.clone(), verified);
+        StagedInvitationMetadata { id, room_id, owner }
+    }
+
+    /// Consume a staged value once; consumed identifiers remain reserved.
+    pub fn confirm(&mut self, id: &str) -> Option<boru_core::invitation_ingress::VerifiedInvitation> {
+        self.pending.remove(id)
+    }
+}
+
+pub fn stage_invitation(state: &AppState, verified: boru_core::invitation_ingress::VerifiedInvitation) -> Result<StagedInvitationMetadata, String> {
+    let mut staging = state.invitations.lock().map_err(|_| "invitation staging state lock poisoned".to_owned())?;
+    Ok(staging.stage(verified))
+}
+
+pub fn take_staged_invitation(state: &AppState, id: &str) -> Result<Option<boru_core::invitation_ingress::VerifiedInvitation>, String> {
+    let mut staging = state.invitations.lock().map_err(|_| "invitation staging state lock poisoned".to_owned())?;
+    Ok(staging.confirm(id))
+}
 
 /// Validate an external `boru://invite?ticket=...` URI for the selected identity.
 ///
@@ -129,6 +173,7 @@ pub struct AppState {
     page_requests: Arc<Mutex<HashMap<String, page_cancel::RequestCancel>>>,
     sent_command_ids: Arc<Mutex<std::collections::HashSet<String>>>,
     data_dir: Arc<Mutex<Option<PathBuf>>>,
+    invitations: Arc<Mutex<InvitationStaging>>,
 }
 
 #[cfg(test)]
@@ -603,6 +648,7 @@ pub fn run() {
             page_requests: Arc::new(Mutex::new(HashMap::new())),
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             data_dir: Arc::new(Mutex::new(None)),
+            invitations: Arc::new(Mutex::new(InvitationStaging::default())),
         })
         .manage(MediaState(media_registry))
         .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
