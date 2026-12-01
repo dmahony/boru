@@ -57,7 +57,35 @@ issue.
 | `test-utils` | rand/chacha, humantime-serde | Test helper utilities |
 | `simulator` | tracing-subscriber, toml, clap, rayon, comfy-table | Deterministic simulation binary (includes `test-utils`) |
 | `examples` | net | Setup example |
-| `voice-calls` | cpal, rtrb, opus, rubato | P2P voice/video call audio stack (not yet wired into `gui`) |
+| `voice-calls` | cpal, rtrb, opus, rubato, nnnoiseless | Optional native audio backend; enabled for desktop Linux and Windows targets |
+| `video-calls` | `voice-calls`, nokhwa, openh264 | Optional native camera/H.264 backend; enabled for desktop Linux and Windows targets |
+
+### Platform and frontend boundary
+
+- **Linux:** CPAL uses ALSA; install `libasound2-dev`. `video-calls`
+  additionally requires libclang/clang for nokhwa's V4L2 bindgen and a C++17
+  compiler for OpenH264. `rb check --manifest-path desktop/src-tauri/Cargo.toml`
+  is the Linux Tauri build route; standalone Iced builds can opt in with the
+  command above.
+- **Windows:** CPAL uses WASAPI and nokhwa uses MediaFoundation; OpenH264 needs
+  the native C++ toolchain. The authoritative Windows route is the
+  `windows-latest` release workflow (`gui,terminal,voice-calls,video-calls,
+  screen-sharing`) or the Windows CI runner. The Linux `package-windows.sh`
+  script deliberately builds only `gui`; it is not validation of call media.
+- **Runtime limits:** compilation does not grant OS microphone/camera access or
+  prove a device is present. Permission denial, suspension, and hot-unplug are
+  runtime errors, not reasons to silently switch devices. No Windows runtime
+  device coverage is implied by a Linux build.
+- **IPC boundary:** exchange call commands and low-frequency lifecycle/error
+  snapshots only. Audio samples and video frames remain in the Rust media
+  pipelines and call datagram path; never put them in frequent JSON invokes.
+  Native stream handles are dropped/stopped by the media owner on call teardown.
+
+The Tauri desktop crate (`desktop/src-tauri/Cargo.toml`) activates these
+features through `target_os = "linux"` and `target_os = "windows"` dependency
+entries. Other target OSes keep the feature set disabled; this is deliberate,
+not evidence of backend support. The standalone Iced build remains opt-in:
+`cargo check --features gui,voice-calls,video-calls --bin boru`.
 
 ### Native build requirements (`voice-calls`)
 
