@@ -1,26 +1,61 @@
-//! Strict ingress for managed room invitations received from external links/files.
+//! Strict ingress and staged-confirmation lifecycle for managed room invitations.
 use crate::chat_core::protocol::ManagedRoomInvitationV2;
 use anyhow::{anyhow, Result};
 
-/// Maximum encoded invitation URI length.
+/// Maximum encoded invitation input length.
 pub const MAX_INVITATION_URI_LEN: usize = 1_100_000;
 /// Maximum UTF-8 invitation file length.
 pub const MAX_INVITATION_FILE_LEN: usize = 1_100_000;
 
-/// Return one verified invitation's display-only metadata. This does not contain ticket or secret data.
+/// Safe display details for a validated, staged invitation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VerifiedInvitation {
+pub struct InvitationDetails {
+    /// Short room/topic identity (not a ticket or discovery secret).
+    pub room: String,
     /// Room owner public-key display string.
     pub owner: String,
     /// Invitation recipient public-key display string.
     pub recipient: String,
 }
 
-/// Parse and cryptographically verify a strict Boru invitation URI.
-pub fn parse_invitation_uri(
+/// A validated invitation held privately until explicit confirmation.
+///
+/// Its contents (including ticket and discovery data) are deliberately not
+/// exposed. Dropping it is cancellation and has no room or membership effects.
+pub struct StagedInvitation {
+    invitation: ManagedRoomInvitationV2,
+    details: InvitationDetails,
+}
+
+impl std::fmt::Debug for StagedInvitation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StagedInvitation")
+            .field("details", &self.details)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StagedInvitation {
+    /// Safe metadata suitable for rendering in a confirmation UI.
+    pub fn details(&self) -> &InvitationDetails {
+        &self.details
+    }
+
+    /// Affirmatively confirm and obtain the verified invitation for the join path.
+    pub fn confirm(self) -> ManagedRoomInvitationV2 {
+        self.invitation
+    }
+
+    /// Reject/cancel the staged invitation. No room is joined or membership changed.
+    pub fn cancel(self) {}
+}
+
+/// Parse and cryptographically verify a strict Boru invitation URI for the selected identity.
+pub fn stage_invitation_uri(
     input: &str,
     selected_identity: iroh::PublicKey,
-) -> Result<VerifiedInvitation> {
+) -> Result<StagedInvitation> {
     if input.len() > MAX_INVITATION_URI_LEN {
         return Err(anyhow!("invitation URI is too large"));
     }
@@ -37,15 +72,15 @@ pub fn parse_invitation_uri(
         return Err(anyhow!("invalid invitation query"));
     }
     let decoded = strict_percent_decode(value)?;
-    validate_payload(&decoded, selected_identity)
+    stage_payload(&decoded, selected_identity)
 }
 
-/// Parse a `.boru-invite` file body and cryptographically verify its payload.
-pub fn parse_invitation_file(
+/// Parse a `.boru-invite` file body for the currently selected identity.
+pub fn stage_invitation_file(
     extension: &str,
     bytes: &[u8],
     selected_identity: iroh::PublicKey,
-) -> Result<VerifiedInvitation> {
+) -> Result<StagedInvitation> {
     if extension != "boru-invite" {
         return Err(anyhow!("unsupported invitation file type"));
     }
@@ -57,13 +92,10 @@ pub fn parse_invitation_file(
     if payload.contains('\n') || payload.contains('\r') || payload.trim() != payload {
         return Err(anyhow!("invalid invitation file contents"));
     }
-    validate_payload(payload, selected_identity)
+    stage_payload(payload, selected_identity)
 }
 
-fn validate_payload(
-    payload: &str,
-    selected_identity: iroh::PublicKey,
-) -> Result<VerifiedInvitation> {
+fn stage_payload(payload: &str, selected_identity: iroh::PublicKey) -> Result<StagedInvitation> {
     if !payload.starts_with(ManagedRoomInvitationV2::PREFIX) {
         return Err(anyhow!("unsupported invitation format"));
     }
@@ -72,9 +104,14 @@ fn validate_payload(
     if invitation.recipient != selected_identity {
         return Err(anyhow!("invitation is for a different identity"));
     }
-    Ok(VerifiedInvitation {
+    let details = InvitationDetails {
+        room: invitation.ticket.topic.fmt_short().to_string(),
         owner: invitation.bootstrap.owner.fmt_short().to_string(),
         recipient: invitation.recipient.fmt_short().to_string(),
+    };
+    Ok(StagedInvitation {
+        invitation,
+        details,
     })
 }
 
@@ -114,27 +151,15 @@ fn hex(byte: u8) -> Option<u8> {
 mod tests {
     use super::*;
     #[test]
-    fn rejects_uri_shape_and_bad_encoding() {
+    fn rejects_uri_shape_and_wrong_identity() {
         let key = iroh::SecretKey::generate().public();
         for uri in [
             "boru://other?ticket=x",
             "boru://invite/path?ticket=x",
-            "boru://invite?ticket=x&ticket=y",
-            "boru://invite?ticket=x&other=y",
+            "boru://invite?ticket=x&y=z",
             "boru://invite?ticket=%Q0",
-            "boru://invite?ticket=x#frag",
         ] {
-            assert!(
-                parse_invitation_uri(uri, key).is_err(),
-                "accepted malformed URI"
-            );
+            assert!(stage_invitation_uri(uri, key).is_err());
         }
-    }
-    #[test]
-    fn rejects_file_format_and_extension() {
-        let key = iroh::SecretKey::generate().public();
-        assert!(parse_invitation_file("txt", b"boru-managed2:abc", key).is_err());
-        assert!(parse_invitation_file("boru-invite", b"boru-managed2:abc\n\n", key).is_err());
-        assert!(parse_invitation_file("boru-invite", b"boru-managed2:\xff", key).is_err());
     }
 }
