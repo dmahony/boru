@@ -3,6 +3,66 @@
 use super::*;
 
 #[test]
+fn legacy_download_rows_are_durable_but_not_executable() {
+    let storage = Storage::memory().unwrap();
+    let hash = "11".repeat(32);
+    storage.put_file_object(&hash, 3, "application/octet-stream", "legacy.bin", &[]).unwrap();
+    let id = storage.create_download(&hash, &iroh::SecretKey::from_bytes(&[1; 32]).public().to_string(), 3).unwrap();
+    assert!(storage.get_download(id).unwrap().is_some());
+    assert_eq!(storage.claim_next_executable_download().unwrap(), None);
+    assert!(storage.get_download_execution_descriptor(id).unwrap().is_none());
+}
+
+#[test]
+fn complete_download_descriptor_round_trips_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let hash = "22".repeat(32);
+    let peer = iroh::SecretKey::from_bytes(&[2; 32]).public().to_string();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "stable-catalogue-id".into(),
+        display_name: "data.bin".into(), description: None, mime_type: "application/octet-stream".into(),
+        size_bytes: 3, content_hash: hash.clone(), version_number: 1, updated_at_ms: 123,
+        collection_ids: vec![], children: vec![],
+    };
+    let (id, temp_path, destination) = {
+        let storage = Storage::open(dir.path()).unwrap();
+        storage.put_file_object(&hash, 3, "application/octet-stream", "data.bin", &[]).unwrap();
+        storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+        let output = dir.path().join("downloads/data.bin");
+        let temp = dir.path().join("downloads/.data.bin.part");
+        let id = storage.queue_download_descriptor(&file, &peer, &dir.path().join("downloads"), &temp, &output).unwrap();
+        (id, temp, output)
+    };
+    let reopened = Storage::open(dir.path()).unwrap();
+    let (request, saved_dir, saved_temp, saved_destination) = reopened.get_download_execution_descriptor(id).unwrap().unwrap();
+    assert_eq!(request.filename, "data.bin");
+    assert_eq!(request.shared_file_id, "stable-catalogue-id");
+    assert_eq!(request.expected_version, 1);
+    assert_eq!(request.expected_size, 3);
+    assert_eq!(request.expected_content_hash, [0x22; 32]);
+    assert_eq!(saved_dir, dir.path().join("downloads"));
+    assert_eq!(saved_temp, temp_path);
+    assert_eq!(saved_destination, destination);
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+}
+
+#[test]
+fn queue_rejects_catalogue_descriptor_not_matching_verified_row() {
+    let storage = Storage::memory().unwrap();
+    let hash = "33".repeat(32);
+    storage.put_file_object(&hash, 3, "application/octet-stream", "safe.bin", &[]).unwrap();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "not-the-row-id".into(), display_name: "safe.bin".into(), description: None,
+        mime_type: "application/octet-stream".into(), size_bytes: 3, content_hash: hash,
+        version_number: 1, updated_at_ms: 1, collection_ids: vec![], children: vec![],
+    };
+    let result = storage.queue_download_descriptor(&file, "peer", Path::new("/tmp/dl"),
+        Path::new("/tmp/dl/file.part"), Path::new("/tmp/dl/file"));
+    assert!(result.is_err());
+    assert!(storage.list_downloads().unwrap().is_empty());
+}
+
+#[test]
 fn outgoing_admission_allocates_sequential_ids_in_sqlite() {
     let storage = Storage::memory().unwrap();
     let topic = crate::TopicId::from_bytes([7; 32]);
