@@ -212,11 +212,20 @@ impl RoomEventPublisher {
 impl RoomSenderSession {
     /// Subscribe to a room once, retain the sender, and keep the receiver in a pump.
     pub async fn join(&self, conversation_id: [u8; 32]) -> Result<()> {
+        self.join_with_bootstrap(conversation_id, Vec::new()).await
+    }
+
+    /// Join with endpoint IDs taken from an already-validated typed invitation.
+    pub async fn join_with_bootstrap(
+        &self,
+        conversation_id: [u8; 32],
+        bootstrap: Vec<iroh::EndpointId>,
+    ) -> Result<()> {
         let topic = crate::TopicId::from_bytes(conversation_id);
         if self.senders.lock().await.contains_key(&topic) {
             return Ok(());
         }
-        let (sender, receiver) = self.gossip.subscribe(topic, Vec::new()).await?.split();
+        let (sender, receiver) = self.gossip.subscribe(topic, bootstrap).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
         // One pump per topic, spawned with a child token so runtime shutdown
@@ -909,6 +918,13 @@ impl DesktopRuntime {
     /// Access the gossip service while the runtime is active.
     pub fn gossip(&self) -> &Gossip {
         &self.gossip
+    }
+
+    /// Capture the live identity and cloneable handles needed to apply a verified invitation.
+    pub fn invitation_acceptance_context(
+        &self,
+    ) -> (iroh::EndpointId, RoomSenderSession, crate::storage::Storage) {
+        (self.endpoint().id(), self.room_sender_session(), (*self.storage).clone())
     }
 
     /// Return the shared SQLite message store.
