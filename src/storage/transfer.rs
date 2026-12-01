@@ -1307,13 +1307,24 @@ impl super::Storage {
         bytes_downloaded: u64,
         state: &str,
     ) -> Result<()> {
+        const PROGRESS_STATES: &[&str] = &[
+            "queued",
+            "resolving_peer",
+            "requesting_permission",
+            "downloading",
+            "verifying",
+        ];
+        if !PROGRESS_STATES.contains(&state) {
+            return Err(anyhow!("invalid non-terminal download progress state {state}").into());
+        }
+
         let conn = self.conn.lock().unwrap();
         let now = now_ms() as i64;
         let changed = conn
             .execute(
-                "UPDATE downloads SET bytes_downloaded = ?1, state = ?2, updated_at_ms = ?3
-             WHERE id = ?4 AND state != 'paused'",
-                params![bytes_downloaded as i64, state, now, id],
+                "UPDATE downloads SET bytes_downloaded = MIN(?1, total_bytes), state = ?2, updated_at_ms = ?3
+             WHERE id = ?4 AND state NOT IN ('paused', 'cancelled', 'complete', 'completed', 'failed', 'version_mismatch')",
+                params![bytes_downloaded.min(i64::MAX as u64) as i64, state, now, id],
             )
             .std_context("update download progress")?;
         if changed == 0 {
@@ -1328,6 +1339,13 @@ impl super::Storage {
             match state.as_deref() {
                 Some("paused") => {
                     return Err(anyhow!("download is paused; active work must be cancelled").into());
+                }
+                Some("cancelled" | "complete" | "completed" | "failed" | "version_mismatch") => {
+                    return Err(anyhow!(
+                        "download is terminal in state {}",
+                        state.as_deref().unwrap()
+                    )
+                    .into());
                 }
                 Some(_) => return Err(anyhow!("download progress update affected no rows").into()),
                 None => return Err(anyhow!("download not found").into()),
@@ -1348,15 +1366,29 @@ impl super::Storage {
         if batch.is_empty() {
             return Ok(());
         }
+        const PROGRESS_STATES: &[&str] = &[
+            "queued",
+            "resolving_peer",
+            "requesting_permission",
+            "downloading",
+            "verifying",
+        ];
+        if let Some((_, _, state)) = batch
+            .iter()
+            .find(|(_, _, state)| !PROGRESS_STATES.contains(state))
+        {
+            return Err(anyhow!("invalid non-terminal download progress state {state}").into());
+        }
+
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().std_context("start progress batch")?;
         let now = now_ms() as i64;
         for &(id, bytes, state) in batch {
             let changed = tx
                 .execute(
-                    "UPDATE downloads SET bytes_downloaded = ?1, state = ?2, updated_at_ms = ?3
-                     WHERE id = ?4 AND state != 'paused'",
-                    params![bytes as i64, state, now, id],
+                    "UPDATE downloads SET bytes_downloaded = MIN(?1, total_bytes), state = ?2, updated_at_ms = ?3
+                     WHERE id = ?4 AND state NOT IN ('paused', 'cancelled', 'complete', 'completed', 'failed', 'version_mismatch')",
+                    params![bytes.min(i64::MAX as u64) as i64, state, now, id],
                 )
                 .std_context("batch progress update")?;
             if changed == 0 {
@@ -1557,7 +1589,7 @@ impl super::Storage {
                 "UPDATE downloads SET state = 'failed', last_error = ?1,
                     retry_count = retry_count + 1, next_retry_at_ms = ?2,
                     updated_at_ms = ?3
-             WHERE id = ?4 AND state != 'paused'",
+             WHERE id = ?4 AND state NOT IN ('paused', 'cancelled', 'complete', 'completed', 'failed', 'version_mismatch')",
                 params![error, next_retry_at_ms.map(|v| v as i64), now, id,],
             )
             .std_context("fail download")?;
