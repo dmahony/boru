@@ -24,6 +24,29 @@ use tauri::{Emitter, Manager, State};
 
 const UI_EVENT: &str = "boru://ui-event";
 
+/// Validate an external `boru://invite?ticket=...` URI for the selected identity.
+///
+/// This is the desktop ingress seam: callers must retain and pass the returned
+/// opaque verified value onward rather than extracting or reparsing its ticket.
+pub fn parse_invitation_uri(
+    input: &str,
+    selected_identity: iroh::PublicKey,
+) -> anyhow::Result<boru_core::invitation_ingress::VerifiedInvitation> {
+    boru_core::invitation_ingress::parse_invitation_uri(input, selected_identity)
+}
+
+/// Validate `.boru-invite` file bytes for the selected identity.
+///
+/// `extension` is the suffix without a leading dot. File content parsing and
+/// cryptographic/identity verification are delegated to the shared ingress API.
+pub fn parse_invitation_file(
+    extension: &str,
+    bytes: &[u8],
+    selected_identity: iroh::PublicKey,
+) -> anyhow::Result<boru_core::invitation_ingress::VerifiedInvitation> {
+    boru_core::invitation_ingress::parse_invitation_file(extension, bytes, selected_identity)
+}
+
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventEnvelope {
