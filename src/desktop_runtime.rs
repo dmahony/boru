@@ -911,6 +911,20 @@ impl DesktopRuntime {
         &self.gossip
     }
 
+    /// Accept a verified managed-room invitation only for this runtime identity.
+    /// The caller must consume its staged token before invoking this method.
+    pub fn accept_room_invitation(
+        &self,
+        invitation: &crate::chat_core::protocol::ManagedRoomInvitationV2,
+    ) -> Result<()> {
+        let local_id = self.endpoint().id();
+        if invitation.recipient != local_id {
+            anyhow::bail!("invitation recipient does not match the active identity");
+        }
+        self.storage.accept_room_authorization_invitation_v2(invitation)?;
+        Ok(())
+    }
+
     /// Return the shared SQLite message store.
     pub fn message_store(&self) -> crate::store::MessageStore {
         self.message_store.clone()
