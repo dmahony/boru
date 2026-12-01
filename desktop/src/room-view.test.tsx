@@ -39,6 +39,33 @@ describe("RoomView bridge interactions", () => {
     expect(resync).toHaveBeenCalled();
   });
 
+  it("offers retry only for persisted queued/failed own messages and invokes outbox retry", async () => {
+    const queued: MessageDto = { ...message, id: "42", sender_id: "self", delivery_status: "queued" };
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [queued] } : command === "retry_outgoing_message" ? true : undefined);
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("retry_outgoing_message", { eventId: 42 }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeTruthy();
+  });
+
+  it("does not offer retry for null or acknowledged delivery state", async () => {
+    const rows: MessageDto[] = [
+      { ...message, id: "51", sender_id: "self", delivery_status: null },
+      { ...message, id: "52", sender_id: "self", delivery_status: "sent" },
+      { ...message, id: "53", sender_id: "self", delivery_status: "delivered" },
+      { ...message, id: "54", sender_id: "self", delivery_status: "seen" },
+      { ...message, id: "55", sender_id: "peer", delivery_status: "failed" },
+    ];
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: rows } : undefined);
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    await screen.findAllByText("Welcome", { exact: true });
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("sends a message through IPC and clears the draft on success", async () => {
     render(<RoomView snapshot={snapshot([room], [])} />);
     fireEvent.click(screen.getByRole("button", { name: /General/ }));
