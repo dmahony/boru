@@ -153,6 +153,8 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState("");
   const resumed = useRef(false);
   const draftWrite = useRef<number | undefined>(undefined);
   const latestDraft = useRef<{ id: string; text: string } | null>(null);
@@ -200,6 +202,19 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     void loadRoom(selected).catch(cause => { if (current) setError(String(cause)); });
     return () => { current = false; };
   }, [snapshot]);
+  async function retryMessage(message: MessageDto) {
+    if (retrying || (message.delivery_status !== "queued" && message.delivery_status !== "failed")) return;
+    const eventId = Number(message.id);
+    if (!Number.isSafeInteger(eventId) || eventId < 0) { setRetryError("This message has an invalid outbox identifier."); return; }
+    setRetrying(message.id); setRetryError("");
+    try {
+      const eligible = await invoke<boolean>("retry_outgoing_message", { eventId });
+      if (!eligible) { setRetryError("This message is no longer eligible for retry."); return; }
+      if (selected) await loadRoom(selected);
+      appSubscriptions.resync();
+    } catch (cause) { setRetryError(`Retry failed: ${String(cause)}`); }
+    finally { setRetrying(null); }
+  }
   async function send(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim(); if (!text || !selected || sending) return;
@@ -216,7 +231,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small>{message.sender_id === snapshot.identity?.id && (message.delivery_status === "queued" || message.delivery_status === "failed") && <button type="button" disabled={retrying !== null} onClick={() => void retryMessage(message)}>{retrying === message.id ? "Retrying…" : "Retry"}</button>}</article>)}</div>{retryError && <p className="error" role="alert">{retryError}</p>}<form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
