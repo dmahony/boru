@@ -104,4 +104,12 @@ describe("RoomView bridge interactions", () => {
     expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
     expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());
   });
+
+  it("routes notification clicks to the selected room without marking it read", async () => {
+    render(<RoomView snapshot={snapshot()} />);
+    window.dispatchEvent(new CustomEvent("boru-notification-route", { detail: { conversation_id: room.id } }));
+    expect(await screen.findByText("Welcome")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
+    expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());
+  });
 });

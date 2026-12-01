@@ -27,7 +27,7 @@ The Rust inbound consumer subscribes to the runtime's `UiEvent::InboundMessage` 
 
 - `rb test --manifest-path desktop/src-tauri/Cargo.toml --lib`: **39 passed, 0 failed** (Tauri library suite, including persisted unread and inbound-event tests).
 - `rb test --lib notification_policy`: **4 passed, 0 failed** (privacy payload, foreground/background, mute/follow, and read-transition policy).
-- In `desktop/`, `pnpm exec tsc --noEmit && pnpm test -- --run src/room-view.test.tsx`: **TypeScript passed; 12 test files / 41 tests passed**.
+- In `desktop/`, `pnpm exec tsc --noEmit && pnpm test -- --run src/room-view.test.tsx`: **TypeScript passed; 12 test files / 42 tests passed**, including a notification-route test that asserts the correct room opens without `mark_read`.
 - `git diff --check`: passed.
 - `rb check --features gui --bin boru` and a subsequent combined core policy test invocation exited 255 without a Cargo diagnostic after initial dependency output; these are not counted as passes. The Iced GUI check therefore remains unverified in this run.
 - No native OS notification daemon display/click round-trip was exercised. Test it manually on each target desktop OS, checking hidden/foreground, muted/unfollowed, preview disabled/enabled, and that unread count remains unchanged immediately after notification click.
