@@ -139,11 +139,6 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         file_library::file_library_filter,
         file_library::file_library_import,
         file_library::file_library_reference,
-        file_library::file_library_shared_offers,
-        file_library::file_library_local_permissions,
-        file_library::file_library_grant_permission,
-        file_library::file_library_revoke_permission,
-        file_library::file_library_unshare,
         file_offers_list, file_offer_get, select_external_file
     ]
 }
@@ -750,8 +745,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-file_library::file_library_reference, file_library::file_library_shared_offers, file_library::file_library_local_permissions, file_library::file_library_grant_permission, file_library::file_library_revoke_permission, file_library::file_library_unshare, file_offers_list, file_offer_get, select_external_file, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
->>>>>>> af6966161 (feat(desktop): complete file offer bridge contract)
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, file_library::file_library_catalogue, file_library::file_library_detail, file_library::file_library_filter, file_library::file_library_import, file_library::file_library_reference, file_offers_list, file_offer_get, select_external_file, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
