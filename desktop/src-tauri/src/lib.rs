@@ -68,6 +68,21 @@ pub fn take_staged_invitation(state: &AppState, id: &str) -> Result<Option<boru_
     Ok(staging.confirm(id))
 }
 
+/// Consume an invitation token before validating the live runtime identity or applying storage effects.
+pub fn accept_staged_invitation(state: &AppState, id: &str) -> Result<(), String> {
+    let verified = take_staged_invitation(state, id)?
+        .ok_or_else(|| "invitation is stale or already consumed".to_owned())?;
+    let invitation = verified.into_invitation();
+    let runtime = state.runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+    let runtime = runtime.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+    runtime.accept_room_invitation(&invitation).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn accept_room_invitation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    accept_staged_invitation(state.inner(), &id)
+}
+
 /// Validate an external `boru://invite?ticket=...` URI for the selected identity.
 ///
 /// This is the desktop ingress seam: callers must retain and pass the returned
@@ -238,6 +253,7 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
+        accept_room_invitation,
         mark_read,
         commands::open_room::open_room
     ]
