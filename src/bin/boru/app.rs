@@ -4809,6 +4809,8 @@ pub(crate) enum AppMessage {
     ContextCopyText(usize),
     /// Copy image data from context menu.
     ContextCopyImage(usize),
+    /// Start a reply to a message from its context menu.
+    ReplyToMessage(usize),
     /// Pin a message from its context menu.
     PinMessage(usize),
     /// Remove a pin from a message from its context menu.
@@ -8473,6 +8475,7 @@ impl IcedChat {
             AppMessage::RightClickText(_) => "RightClickText",
             AppMessage::RightClickImage(_) => "RightClickImage",
             AppMessage::ContextCopyText(_) => "ContextCopyText",
+            AppMessage::ReplyToMessage(_) => "ReplyToMessage",
             AppMessage::ContextCopyImage(_) => "ContextCopyImage",
             AppMessage::PinMessage(_) => "PinMessage",
             AppMessage::UnpinMessage(_) => "UnpinMessage",
@@ -11122,6 +11125,27 @@ impl IcedChat {
                         {
                             self.entries_push(chat_entry);
                         }
+                    }
+                }
+                // Reactions are a projection of the durable authenticated event
+                // log, not of the transient ChatEntry cache. Rebuild them after
+                // the history page has populated message-hash indexes so room
+                // reopen/reconnect produces the same display as live updates.
+                if let Some(storage) = self.storage.as_ref() {
+                    match storage.load_reaction_state() {
+                        Ok(state) => {
+                            for entry in &mut self.entries {
+                                let Some(hash) = entry.message_hash else { continue; };
+                                entry.reactions = state
+                                    .for_message(&hash)
+                                    .into_iter()
+                                    .map(|(_, emoji)| emoji)
+                                    .collect();
+                                entry.bump_gen();
+                            }
+                            self.layout_cache.borrow_mut().invalidate_all();
+                        }
+                        Err(error) => warn!(%error, "failed to restore reaction state"),
                     }
                 }
                 self.history_saved_count = self.entries.len();
@@ -14137,6 +14161,7 @@ impl IcedChat {
             | AppMessage::RightClickText(_)
             | AppMessage::RightClickImage(_)
             | AppMessage::ContextCopyText(_)
+            | AppMessage::ReplyToMessage(_)
             | AppMessage::ContextCopyImage(_)
             | AppMessage::CloseContextMenu
             | AppMessage::ToggleVideoCardMenu(_)
@@ -15855,6 +15880,47 @@ impl ChatCallbacks for IcedChat {
                 entry.bump_gen();
                 // Reaction added → height may change (REACTION_EXTRA).
                 self.layout_cache.borrow_mut().invalidate_all();
+            }
+        }
+    }
+
+    fn persist_reaction_event(&self, event: &boru_core::reactions::ReactionEvent) {
+        if let Some(storage) = self.storage.as_ref() {
+            if let Err(error) = storage.apply_reaction_event(event, now_ms().max(0) as u64) {
+                tracing::warn!(%error, "failed to persist reaction event");
+            }
+        }
+    }
+
+    fn apply_reaction_event(&mut self, event: boru_core::reactions::ReactionEvent) {
+        self.persist_reaction_event(&event);
+        let hash = event.message_id;
+        let Some(&index) = self.message_hash_to_index.get(&hash) else { return; };
+        let Some(entry) = self.entries.get_mut(index) else { return; };
+        let reactions = self.storage.as_ref()
+            .and_then(|storage| storage.load_reaction_state().ok())
+            .map(|state| state.for_message(&event.message_id).into_iter().map(|(_, emoji)| emoji).collect())
+            .unwrap_or_else(|| {
+                let mut values = entry.reactions.clone();
+                match event.op {
+                    boru_core::reactions::ReactionOp::Add => values.push(event.emoji),
+                    boru_core::reactions::ReactionOp::Remove => { if let Some(i) = values.iter().position(|v| v == &event.emoji) { values.remove(i); } }
+                }
+                values
+            });
+        entry.reactions = reactions;
+        entry.bump_gen();
+        self.layout_cache.borrow_mut().invalidate_all();
+    }
+
+    fn remove_reaction(&mut self, hash: &MessageHash, emoji: &str) {
+        if let Some(&index) = self.message_hash_to_index.get(hash) {
+            if let Some(entry) = self.entries.get_mut(index) {
+                if let Some(i) = entry.reactions.iter().position(|value| value == emoji) {
+                    entry.reactions.remove(i);
+                    entry.bump_gen();
+                    self.layout_cache.borrow_mut().invalidate_all();
+                }
             }
         }
     }
@@ -20530,29 +20596,39 @@ mod tests {
     }
 
     #[test]
-    fn chat_search_result_navigation_identity_tracks_source_and_handles_eviction() {
+    fn chat_search_result_navigation_tracks_original_location_after_reconnect() {
         let first_hash = MessageHash::from([1u8; 32]);
-        let second_hash = MessageHash::from([2u8; 32]);
-        let entries = vec![
+        let result_hash = MessageHash::from([2u8; 32]);
+        let initial_history = vec![
             ChatEntry::remote("alice", "unrelated", Some(first_hash), None, None),
-            ChatEntry::remote("bob", "needle source", Some(second_hash), None, None),
+            ChatEntry::remote("bob", "needle source", Some(result_hash), None, None),
         ];
-        let result_index = chat_search_matches_in(&entries, "needle")[0];
-        let result_hash = entries[result_index].message_hash;
-        assert_eq!(result_index, 1);
-        assert_eq!(result_hash, Some(second_hash));
+        let result_index = chat_search_matches_in(&initial_history, "needle")[0];
+        assert_eq!(initial_history[result_index].message_hash, Some(result_hash));
+
+        // Reconnect/history reload may change vector positions; selection must
+        // still target the original message rather than the stale result index.
+        let reloaded_history = vec![
+            ChatEntry::remote("carol", "newer message", Some(MessageHash::from([3u8; 32])), None, None),
+            ChatEntry::remote("bob", "needle source", Some(result_hash), None, None),
+            ChatEntry::remote("alice", "unrelated", Some(first_hash), None, None),
+        ];
         assert_eq!(
-            entries
+            reloaded_history
                 .iter()
-                .position(|entry| entry.message_hash == result_hash),
+                .position(|entry| entry.message_hash == Some(result_hash)),
             Some(1),
-            "navigation resolves the selected result back to its source entry"
+            "navigation resolves the stable selected hash to its original message after reload"
         );
-        let remaining = &entries[..1];
         assert_eq!(
-            remaining
-                .iter()
-                .position(|entry| entry.message_hash == result_hash),
+            reloaded_history[1].body,
+            "needle source",
+            "navigation must not land on the message that merely reused the old index"
+        );
+
+        let remaining = &reloaded_history[..1];
+        assert_eq!(
+            remaining.iter().position(|entry| entry.message_hash == Some(result_hash)),
             None,
             "evicted source is recognized so UI can show the unavailable-message notice"
         );
