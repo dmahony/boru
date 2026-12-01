@@ -5,6 +5,8 @@ use super::*;
 #[test]
 
 
+
+
 fn legacy_download_rows_are_durable_but_not_executable() {
     let storage = Storage::memory().unwrap();
     let hash = "11".repeat(32);
@@ -46,6 +48,7 @@ fn complete_download_descriptor_round_trips_after_reopen() {
     assert_eq!(saved_temp, temp_path);
     assert_eq!(saved_destination, destination);
     assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+
     assert_eq!(reopened.claim_next_executable_download().unwrap(), None);
     reopened.fail_download(id, "test transient failure", None).unwrap();
     reopened.requeue_download_for_retry(id).unwrap();
@@ -126,6 +129,7 @@ fn restart_recovery_publishes_verified_staging_lease() {
     assert_eq!(row.state, "complete");
     assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
     assert!(crate::download::same_file_identity(&temp, &destination).unwrap());
+
 }
 
 #[test]
