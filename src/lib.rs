@@ -68,6 +68,9 @@ pub mod discovery_bootstrap;
 /// net-gated discovery loops (public/private room trackers, bootstrap).
 #[cfg(feature = "net")]
 pub mod discovery_cadence;
+/// Typed Rust projections for peer discovery, connectivity and presence.
+#[cfg(feature = "net")]
+pub mod discovery_presence_projection;
 #[cfg(feature = "net")]
 pub mod discovery_record;
 #[cfg(feature = "net")]
