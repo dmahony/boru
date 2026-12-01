@@ -804,6 +804,56 @@ impl DesktopRuntime {
                 Some(cancel),
             )
         });
+        let worker_storage = runtime.storage.clone();
+        let worker_endpoint = runtime.endpoint.as_ref().expect("endpoint installed").clone();
+        let worker_blobs: iroh_blobs::api::Store = handles.blobs.clone().into();
+        let worker_local = local_public;
+        runtime.spawn_worker(move |cancel| async move {
+            let limiter = crate::download_limits::DownloadLimiter::new(
+                crate::download_limits::DownloadLimitsConfig::default(),
+            );
+            loop {
+                if cancel.is_cancelled() { break; }
+                let claimed = match worker_storage.claim_next_executable_download() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        tracing::warn!(%error, "durable download queue claim failed");
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        continue;
+                    }
+                };
+                let Some(download_id) = claimed else {
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
+                    }
+                    continue;
+                };
+                let result = async {
+                    let row = worker_storage.get_download(download_id)?
+                        .ok_or_else(|| anyhow::anyhow!("claimed download row disappeared"))?;
+                    let peer: iroh::PublicKey = row.remote_peer.parse()
+                        .context("invalid persisted download peer")?;
+                    let (request, _download_dir, temp_path, destination_path) = worker_storage
+                        .get_download_execution_descriptor(download_id)?
+                        .ok_or_else(|| anyhow::anyhow!("download descriptor or paths are unsupported"))?;
+                    crate::download_manager::execute_download(
+                        &worker_storage, &worker_endpoint, &worker_blobs, &worker_local,
+                        download_id, request, vec![peer], temp_path, destination_path,
+                        &limiter, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                        crate::blob_transfer::BlobTransferConfig::default(), |_| {},
+                    ).await
+                }.await;
+                if let Err(error) = result {
+                    tracing::warn!(download_id, %error, "durable download execution failed");
+                    if let Ok(Some(row)) = worker_storage.get_download(download_id) {
+                        if row.state != "failed" && row.state != "complete" && row.state != "cancelled" {
+                            let _ = worker_storage.fail_download(download_id, &format!("{error:#}"), None);
+                        }
+                    }
+                }
+            }
+        });
         Ok((runtime, handles))
     }
 
@@ -986,6 +1036,24 @@ impl DesktopRuntime {
                 sequenced_tx: self.sequenced_event_tx.clone(),
             },
         }
+    }
+
+    /// Admit a catalogue download using caller-selected, already-reserved paths.
+    /// The queue row is written only when the descriptor still matches the
+    /// verified catalogue row persisted by the runtime's storage layer.
+    pub fn queue_file_download(
+        &self,
+        file: &crate::catalogue_model::RemoteSharedFile,
+        peer: iroh::PublicKey,
+        download_dir: &Path,
+        temp_path: &Path,
+        destination_path: &Path,
+    ) -> Result<i64> {
+        file.validate().context("validate remote catalogue file")?;
+        anyhow::ensure!(!file.is_folder(), "folder downloads are not supported by the single-file executor");
+        self.storage.queue_download_descriptor(
+            file, &peer.to_string(), download_dir, temp_path, destination_path,
+        ).map_err(|e| anyhow::anyhow!("admit durable download: {e}"))
     }
 
     /// Access the shared SQLite store.

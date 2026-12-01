@@ -6,6 +6,8 @@
 //! connection; no format or protocol changes live here (structural split
 //! only, BORU-CORE-001).
 
+use std::path::PathBuf;
+
 use super::*;
 
 impl super::Storage {
@@ -1162,6 +1164,61 @@ impl super::Storage {
             .execute("DELETE FROM transfer_activity", [])
             .std_context("clear transfer activity")?)
     }
+    /// Admit a download only when its complete catalogue descriptor and
+    /// already-reserved output paths are available. Legacy `create_download`
+    /// rows remain deliberately non-executable.
+    pub fn queue_download_descriptor(
+        &self,
+        file: &RemoteSharedFile,
+        remote_peer: &str,
+        download_dir: &Path,
+        temp_path: &Path,
+        destination_path: &Path,
+    ) -> Result<i64> {
+        file.validate().map_err(|e| anyhow!("invalid remote file descriptor: {e}"))?;
+        if file.is_folder() || file.shared_file_id.trim().is_empty() || file.display_name.trim().is_empty() {
+            return Err(anyhow!("download descriptor is incomplete or not a single file").into());
+        }
+        let hash = hex::decode(&file.content_hash).map_err(|e| anyhow!("invalid catalogue content hash: {e}"))?;
+        let _: [u8; 32] = hash.try_into().map_err(|_| anyhow!("catalogue content hash must be 32 bytes"))?;
+        if file.version_number == 0 || file.size_bytes > i64::MAX as u64 {
+            return Err(anyhow!("catalogue version or size is not persistable").into());
+        }
+        if temp_path == destination_path || !download_dir.is_absolute()
+            || !destination_path.is_absolute() || !temp_path.is_absolute()
+            || destination_path.parent() != Some(download_dir)
+            || temp_path.parent() != Some(download_dir)
+        {
+            return Err(anyhow!("download paths must be absolute siblings inside the selected directory").into());
+        }
+        remote_peer.parse::<iroh::PublicKey>()
+            .map_err(|e| anyhow!("invalid remote peer key: {e}"))?;
+        let conn = self.conn.lock().unwrap();
+        let now = now_ms() as i64;
+        let changed = conn.execute(
+            "INSERT INTO downloads
+                (content_hash, remote_peer, state, bytes_downloaded, total_bytes,
+                 created_at_ms, updated_at_ms, temp_path, destination_path,
+                 shared_file_id, request_filename, expected_version, descriptor_size,
+                 descriptor_hash, download_dir)
+             SELECT ?1, ?2, 'queued', 0, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?3, ?1, ?10
+             WHERE EXISTS (
+                SELECT 1 FROM shared_files sf
+                JOIN file_objects fo ON fo.content_hash = sf.content_hash
+                WHERE sf.content_hash = ?1 AND sf.offered = 1 AND sf.version = ?9
+                  AND sf.metadata_id = ?7 AND sf.display_filename = ?8
+                  AND fo.size = ?3 AND fo.mime_type = ?11
+             )",
+            params![file.content_hash, remote_peer, file.size_bytes as i64, now,
+                temp_path.to_string_lossy().as_ref(), destination_path.to_string_lossy().as_ref(),
+                file.shared_file_id, file.display_name, file.version_number, download_dir.to_string_lossy().as_ref(), file.mime_type],
+        ).std_context("queue complete download descriptor")?;
+        if changed == 0 {
+            return Err(anyhow!("catalogue descriptor does not match a verified stored catalogue row").into());
+        }
+        Ok(conn.last_insert_rowid())
+    }
+
     /// Create a download entry (queued state).
     pub fn create_download(
         &self,
@@ -1631,6 +1688,71 @@ impl super::Storage {
         }
         Ok(())
     }
+    /// Atomically claim the oldest row with a complete durable descriptor.
+    /// Legacy rows are left untouched and never enter resolving_peer.
+    pub fn claim_next_executable_download(&self) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_ms() as i64;
+        let id: Option<i64> = conn.query_row(
+            "SELECT id FROM downloads WHERE state = 'queued'
+               AND shared_file_id IS NOT NULL AND request_filename IS NOT NULL
+               AND expected_version IS NOT NULL AND descriptor_size IS NOT NULL
+               AND descriptor_hash = content_hash AND temp_path IS NOT NULL
+               AND destination_path IS NOT NULL
+             ORDER BY created_at_ms, id LIMIT 1",
+            [], |row| row.get(0),
+        ).optional().std_context("find executable queued download")?;
+        let Some(id) = id else { return Ok(None); };
+        let updated = conn.execute(
+            "UPDATE downloads SET state = 'resolving_peer', updated_at_ms = ?1
+             WHERE id = ?2 AND state = 'queued' AND shared_file_id IS NOT NULL
+               AND request_filename IS NOT NULL AND expected_version IS NOT NULL
+               AND descriptor_size IS NOT NULL AND descriptor_hash = content_hash
+               AND temp_path IS NOT NULL AND destination_path IS NOT NULL",
+            params![now, id],
+        ).std_context("claim executable queued download")?;
+        Ok((updated == 1).then_some(id))
+    }
+
+    /// Reconstruct a fresh unsigned request and persisted paths. Rows from
+    /// before schema v30 deliberately return `None` and cannot be executed.
+    pub fn get_download_execution_descriptor(
+        &self,
+        id: i64,
+    ) -> Result<Option<(crate::file_access_protocol::FileAccessRequest, PathBuf, PathBuf, PathBuf)>> {
+        let conn = self.conn.lock().unwrap();
+        let value: Option<(String, String, i64, i64, String, String, String)> = conn
+            .query_row(
+                "SELECT d.content_hash, d.request_filename, d.descriptor_size,
+                        d.expected_version, d.shared_file_id, d.download_dir,
+                        d.temp_path, d.destination_path
+                 FROM downloads d
+                 WHERE d.id = ?1 AND d.shared_file_id IS NOT NULL
+                   AND d.request_filename IS NOT NULL AND d.expected_version IS NOT NULL
+                   AND d.descriptor_size IS NOT NULL AND d.descriptor_hash = d.content_hash
+                   AND d.temp_path IS NOT NULL AND d.destination_path IS NOT NULL",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+            )
+            .optional()
+            .std_context("load durable download descriptor")?;
+        let Some((hash, filename, size, version, shared_file_id, directory, temp)) = value else {
+            return Ok(None);
+        };
+        let hash: [u8; 32] = hex::decode(hash).map_err(|e| anyhow!("invalid persisted descriptor hash: {e}"))?
+            .try_into().map_err(|_| anyhow!("persisted descriptor hash must be 32 bytes"))?;
+        if size < 0 || version <= 0 || version > u32::MAX as i64 {
+            return Err(anyhow!("invalid persisted descriptor size or version").into());
+        }
+        let request = crate::file_access_protocol::FileAccessRequest {
+            filename, expected_size: size as u64, shared_file_id, expected_content_hash: hash,
+            expected_version: version as u64,
+        };
+        let destination: String = conn.query_row("SELECT destination_path FROM downloads WHERE id = ?1", params![id], |row| row.get(0))
+            .std_context("load download destination")?;
+        Ok(Some((request, PathBuf::from(directory), PathBuf::from(temp), PathBuf::from(destination))))
+    }
+
     /// Get a download by id.
     pub fn get_download(&self, id: i64) -> Result<Option<Download>> {
         let conn = self.conn.lock().unwrap();
