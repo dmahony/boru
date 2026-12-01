@@ -908,6 +908,15 @@ impl IcedChat {
         .into()
     }
 
+    /// Release call-owned media state after a terminal call transition.
+    /// Screen sharing is independent and must remain untouched.
+    fn stop_call_media(&mut self) {
+        self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+        self.calls_state.call_audio_muted = false;
+        self.calls_state.call_audio_deafened = false;
+        self.calls_state.call_camera_enabled = false;
+    }
+
     /// State-layer update for call screens (BORU-AUDIT-22 spec step 5).
     ///
     /// Handles every AppMessage variant owned by the calls feature: starting
@@ -1113,7 +1122,7 @@ impl IcedChat {
                                 self.record_call_history(peer, kind, outcome, duration);
                             }
                             self.calls_state.active_call_id = None;
-                            self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                            self.stop_call_media();
                             self.calls_state.outgoing_call_peer = None;
                             self.calls_state.outgoing_call_status = None;
                             self.calls_state.call_started_at = None;
@@ -1150,7 +1159,7 @@ impl IcedChat {
                                     }
                                 }
                                 self.calls_state.active_call_id = None;
-                                self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                                self.stop_call_media();
                                 self.calls_state.outgoing_call_status = Some(match reason {
                                     boru_core::call::manager::CallError::Rejected => {
                                         OutgoingCallStatus::Declined
@@ -1229,7 +1238,7 @@ impl IcedChat {
                         self.record_call_history(peer, kind, outcome, duration);
                     }
                     self.calls_state.active_call_id = None;
-                    self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                    self.stop_call_media();
                     self.calls_state.outgoing_call_peer = None;
                     self.calls_state.outgoing_call_status = None;
                     self.calls_state.call_started_at = None;
