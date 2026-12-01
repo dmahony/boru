@@ -34,7 +34,7 @@ pub struct StagedInvitationMetadata {
 
 #[derive(Default)]
 pub struct InvitationStaging {
-    pending: HashMap<String, boru_core::invitation_ingress::VerifiedInvitation>,
+    pending: HashMap<String, (boru_core::invitation_ingress::VerifiedInvitation, StagedInvitationMetadata)>,
     issued: HashSet<String>,
 }
 
@@ -48,13 +48,18 @@ impl InvitationStaging {
             let candidate = iroh::SecretKey::generate().public().to_string();
             if self.issued.insert(candidate.clone()) { break candidate; }
         };
-        self.pending.insert(id.clone(), verified);
-        StagedInvitationMetadata { id, room_id, owner }
+        let metadata = StagedInvitationMetadata { id: id.clone(), room_id, owner };
+        self.pending.insert(id, (verified, metadata.clone()));
+        metadata
     }
 
     /// Consume a staged value once; consumed identifiers remain reserved.
     pub fn confirm(&mut self, id: &str) -> Option<boru_core::invitation_ingress::VerifiedInvitation> {
-        self.pending.remove(id)
+        self.pending.remove(id).map(|(verified, _)| verified)
+    }
+
+    pub fn pending_metadata(&self) -> Vec<StagedInvitationMetadata> {
+        self.pending.values().map(|(_, metadata)| metadata.clone()).collect()
     }
 }
 
@@ -69,18 +74,43 @@ pub fn take_staged_invitation(state: &AppState, id: &str) -> Result<Option<boru_
 }
 
 /// Consume an invitation token before validating the live runtime identity or applying storage effects.
-pub fn accept_staged_invitation(state: &AppState, id: &str) -> Result<(), String> {
+pub async fn accept_staged_invitation(state: &AppState, id: &str) -> Result<(), String> {
     let verified = take_staged_invitation(state, id)?
         .ok_or_else(|| "invitation is stale or already consumed".to_owned())?;
     let invitation = verified.into_invitation();
-    let runtime = state.runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
-    let runtime = runtime.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
-    runtime.accept_room_invitation(&invitation).map_err(|error| error.to_string())
+    let (local_id, session, storage) = {
+        let runtime = state.runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+        let runtime = runtime.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+        runtime.invitation_acceptance_context()
+    };
+    if invitation.recipient != local_id {
+        return Err("invitation recipient does not match the active identity".to_owned());
+    }
+    let peers = invitation.ticket.peers.iter().map(|peer| peer.id).collect();
+    session.join_with_bootstrap(*invitation.ticket.topic.as_bytes(), peers).await
+        .map_err(|error| error.to_string())?;
+    storage.accept_room_authorization_invitation_v2(&invitation)
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
-fn accept_room_invitation(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    accept_staged_invitation(state.inner(), &id)
+async fn accept_room_invitation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    accept_staged_invitation(state.inner(), &id).await
+}
+
+#[tauri::command]
+fn cancel_room_invitation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    take_staged_invitation(state.inner(), &id)?
+        .ok_or_else(|| "invitation is stale or already consumed".to_owned())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_staged_room_invitations(state: State<'_, AppState>) -> Result<Vec<StagedInvitationMetadata>, String> {
+    state.invitations.lock()
+        .map(|staging| staging.pending_metadata())
+        .map_err(|_| "invitation staging state lock poisoned".to_owned())
 }
 
 /// Validate an external `boru://invite?ticket=...` URI for the selected identity.
@@ -254,6 +284,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         list_rooms,
         send_message,
         accept_room_invitation,
+        cancel_room_invitation,
+        list_staged_room_invitations,
         mark_read,
         commands::open_room::open_room
     ]
@@ -712,7 +744,7 @@ pub fn run() {
             invitations: Arc::new(Mutex::new(InvitationStaging::default())),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, accept_room_invitation, cancel_room_invitation, list_staged_room_invitations, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
