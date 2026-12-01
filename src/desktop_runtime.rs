@@ -1863,6 +1863,37 @@ mod tests {
         assert_eq!(members.lock().unwrap().get(&topic).map(|peers| peers.len()), None);
     }
 
+    #[tokio::test]
+    async fn peer_update_subscriber_receives_production_room_transitions() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.expect("runtime starts");
+        let mut updates = runtime.subscribe_peer_updates();
+        let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
+        let topic = crate::TopicId::from_bytes([213; 32]);
+        let event = crate::api::Event::NeighborUp(peer);
+
+        update_room_members(&runtime.room_members, &runtime.peer_update_tx, topic, &event);
+        let online = tokio::time::timeout(Duration::from_secs(1), updates.recv())
+            .await.expect("online update arrives").expect("subscriber remains open");
+        assert_eq!(online.peer_id, peer);
+        assert_eq!(online.status, PeerStatus::Online);
+        assert_eq!(online.path, None);
+        assert_eq!(online.latency_ms, None);
+
+        let event = crate::api::Event::NeighborDown(peer);
+        update_room_members(&runtime.room_members, &runtime.peer_update_tx, topic, &event);
+        let offline = tokio::time::timeout(Duration::from_secs(1), updates.recv())
+            .await.expect("offline update arrives").expect("subscriber remains open");
+        assert_eq!(offline.peer_id, peer);
+        assert_eq!(offline.status, PeerStatus::Offline);
+        assert_eq!(offline.path, None);
+        assert_eq!(offline.latency_ms, None);
+
+        runtime.stop().await.unwrap();
+    }
+
     #[test]
     fn room_members_room_close_clears_topic_set() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
