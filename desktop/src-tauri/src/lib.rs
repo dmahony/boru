@@ -23,6 +23,7 @@ use crate::identity::{IdentityState, StartupState};
 use tauri::{Emitter, Manager, State};
 
 const UI_EVENT: &str = "boru://ui-event";
+const PEER_UPDATE_EVENT: &str = "boru://peer-update";
 
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -604,7 +605,18 @@ pub fn run() {
                 let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
                 { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
                 let mut receiver = runtime.subscribe_sequenced_ui_events();
+                let mut peer_updates = runtime.subscribe_peer_updates();
                 *runtime_state.lock().map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
+                let peer_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        match peer_updates.recv().await {
+                            Ok(update) => { let _ = peer_handle.emit(PEER_UPDATE_EVENT, update); }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                });
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     loop { match receiver.recv().await {

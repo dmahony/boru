@@ -215,6 +215,7 @@ pub struct RoomSenderSession {
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    peer_update_tx: broadcast::Sender<PeerUpdate>,
     message_store: crate::store::MessageStore,
     local_user_id: [u8; 32],
     cancellation: CancellationToken,
@@ -262,6 +263,7 @@ impl RoomSenderSession {
                 self.publisher.clone(),
                 topic,
                 self.members.clone(),
+                self.peer_update_tx.clone(),
                 self.cancellation.child_token(),
             ));
             pumps.insert(topic, handle);
@@ -351,21 +353,54 @@ fn update_room_members(
     members: &std::sync::Mutex<
         std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
     >,
+    updates: &broadcast::Sender<PeerUpdate>,
     topic: crate::TopicId,
     event: &crate::api::Event,
 ) {
-    let mut members = members.lock().unwrap();
-    match event {
-        crate::api::Event::NeighborUp(peer) => {
-            members.entry(topic).or_default().insert(*peer);
-        }
-        crate::api::Event::NeighborDown(peer) => {
-            if let Some(peers) = members.get_mut(&topic) {
-                peers.remove(peer);
+    let transition = {
+        let mut members = members.lock().unwrap();
+        match event {
+            crate::api::Event::NeighborUp(peer) => {
+                let was_online = members.values().any(|peers| peers.contains(peer));
+                let inserted = members.entry(topic).or_default().insert(*peer);
+                (!was_online && inserted).then_some((*peer, PeerStatus::Online))
             }
+            crate::api::Event::NeighborDown(peer) => {
+                let removed = members
+                    .get_mut(&topic)
+                    .is_some_and(|peers| peers.remove(peer));
+                let still_online = members.values().any(|peers| peers.contains(peer));
+                (removed && !still_online).then_some((*peer, PeerStatus::Offline))
+            }
+            _ => None,
         }
-        _ => {}
+    };
+    if let Some((peer_id, status)) = transition {
+        publish_peer_update(updates, peer_id, status);
     }
+}
+
+fn clear_room_members(
+    members: &std::sync::Mutex<
+        std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
+    >,
+    updates: &broadcast::Sender<PeerUpdate>,
+    topic: crate::TopicId,
+) {
+    let offline = {
+        let mut members = members.lock().unwrap();
+        let removed = members.remove(&topic).unwrap_or_default();
+        removed.into_iter().filter(|peer| !members.values().any(|peers| peers.contains(peer))).collect::<Vec<_>>()
+    };
+    for peer in offline {
+        publish_peer_update(updates, peer, PeerStatus::Offline);
+    }
+}
+
+fn publish_peer_update(updates: &broadcast::Sender<PeerUpdate>, peer_id: iroh::EndpointId, status: PeerStatus) {
+    let last_seen = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis() as u64;
+    let _ = updates.send(PeerUpdate { peer_id, status, path: None, last_seen, latency_ms: None });
 }
 
 /// Persist one room's traffic and publish exactly-once UI events.
@@ -381,6 +416,7 @@ async fn pump_room_events(
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    peer_updates: broadcast::Sender<PeerUpdate>,
     cancel: CancellationToken,
 ) {
     use n0_future::StreamExt as _;
@@ -391,7 +427,7 @@ async fn pump_room_events(
         };
         let Some(Ok(event)) = next else { break };
         if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
-            update_room_members(&members, topic, &event);
+            update_room_members(&members, &peer_updates, topic, &event);
             continue;
         }
         let message = match event {
@@ -407,7 +443,7 @@ async fn pump_room_events(
             &publisher,
         );
     }
-    members.lock().unwrap().remove(&topic);
+    clear_room_members(&members, &peer_updates, topic);
 }
 
 /// Persist one room frame and publish its exactly-once UI events.
@@ -762,9 +798,9 @@ impl DesktopRuntime {
             screen_share.0.clone(),
         );
         let router = router_builder.spawn();
-        let (peer_update_tx, _) = broadcast::channel(256);
-        let (ui_event_tx, ui_events) = broadcast::channel(256);
-        let (sequenced_event_tx, _) = broadcast::channel(256);
+        let (peer_update_tx, _) = tokio::sync::broadcast::channel(256);
+        let (ui_event_tx, ui_events) = tokio::sync::broadcast::channel(256);
+        let (sequenced_event_tx, _) = tokio::sync::broadcast::channel(256);
         let event_journal = crate::ui_events::UiEventJournal::new(
             format!(
                 "{}:{}",
@@ -924,9 +960,9 @@ impl DesktopRuntime {
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
             .spawn();
-        let (peer_update_tx, _) = broadcast::channel(256);
-        let (ui_event_tx, ui_events) = broadcast::channel(256);
-        let (sequenced_event_tx, _) = broadcast::channel(256);
+        let (peer_update_tx, _) = tokio::sync::broadcast::channel(256);
+        let (ui_event_tx, ui_events) = tokio::sync::broadcast::channel(256);
+        let (sequenced_event_tx, _) = tokio::sync::broadcast::channel(256);
         let event_journal = crate::ui_events::UiEventJournal::new(
             format!(
                 "{}:{}",
@@ -1045,6 +1081,7 @@ impl DesktopRuntime {
             broadcast_recorder: self.broadcast_recorder.clone(),
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
+            peer_update_tx: self.peer_update_tx.clone(),
             message_store: self.message_store.clone(),
             local_user_id: *self.secret_key.public().as_bytes(),
             cancellation: self.cancellation.child_token(),
@@ -1643,7 +1680,7 @@ pub async fn install_inbox_replay_callbacks(
 #[cfg(test)]
 mod tests {
     use super::{
-        update_room_members, DesktopRuntime, DiscoveryService, PeerPath, PeerStatus, PeerUpdate,
+        clear_room_members, update_room_members, DesktopRuntime, DiscoveryService, PeerPath, PeerStatus, PeerUpdate,
     };
 
     #[test]
@@ -1773,25 +1810,45 @@ mod tests {
     #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
     }
 
     #[test]
     fn room_members_neighbor_down_decrements_count_without_underflow() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
         let unseen = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
-        update_room_members(&members, topic, &crate::api::Event::NeighborDown(unseen));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborDown(unseen));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
-        update_room_members(&members, topic, &crate::api::Event::NeighborDown(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborDown(peer));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn room_peer_presence_tracks_overlap_disconnect_and_cleanup() {
+        let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (tx, mut rx) = tokio::sync::broadcast::channel(16);
+        let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
+        let a = crate::TopicId::from_bytes([211; 32]);
+        let b = crate::TopicId::from_bytes([212; 32]);
+        update_room_members(&members, &tx, a, &crate::api::Event::NeighborUp(peer));
+        assert_eq!(rx.try_recv().unwrap().status, PeerStatus::Online);
+        update_room_members(&members, &tx, b, &crate::api::Event::NeighborUp(peer));
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        update_room_members(&members, &tx, a, &crate::api::Event::NeighborDown(peer));
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        clear_room_members(&members, &tx, b);
+        assert_eq!(rx.try_recv().unwrap().status, PeerStatus::Offline);
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
     }
 
     #[test]
@@ -1809,10 +1866,11 @@ mod tests {
     #[test]
     fn room_members_room_close_clears_topic_set() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
-        members.lock().unwrap().remove(&topic);
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        clear_room_members(&members, &updates, topic);
         assert_eq!(members.lock().unwrap().get(&topic), None);
     }
 
