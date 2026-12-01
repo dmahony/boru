@@ -685,3 +685,33 @@ fn restore_window_geometry(app: &mut tauri::App) -> Result<(), Box<dyn std::erro
     window.show()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod directory_command_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn search_public_rooms_returns_offline_contract_result() {
+        let result = search_public_rooms(bridge::dto::DirectoryQuery {
+            name: Some("anything".into()),
+            topic: Some("anything".into()),
+            limit: Some(10),
+            offset: Some(0),
+        })
+        .await;
+
+        assert_eq!(result.availability, bridge::dto::Availability::Offline);
+        assert!(result.rooms.is_empty());
+        assert_eq!(result.total, 0);
+        assert_eq!(result.updated_at_ms, None);
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            serde_json::json!({
+                "rooms": [],
+                "availability": "offline",
+                "updatedAtMs": null,
+                "total": 0,
+            })
+        );
+    }
+}
