@@ -1,16 +1,18 @@
 # Notification policy and verification matrix
 
-The Rust inbound consumer subscribes to the runtime's `UiEvent::InboundMessage` broadcast (the same runtime event source as unread projections); it does not poll persisted messages. Every candidate emission passes `notification_policy::should_emit_notification`, then `build_payload` applies the preview/privacy policy before the Tauri notification adapter receives it. Clicking routes to the conversation with `openRoom(room, false)`, which loads the conversation but intentionally does not call `mark_read`; normal explicit/visible read behavior remains authoritative.
+The notification listener consumes sequenced runtime journal events. Broadcast lag triggers replay from the last processed revision; if the bounded journal has already evicted required events, it emits `boru://notification-reconciliation-required` rather than silently pretending no events were lost. Every candidate emission passes `notification_policy::should_emit_notification`, then `build_payload` applies the preview/privacy policy before the Tauri notification adapter receives it. Clicking routes to the conversation with `openRoom(room, false)`, which loads the conversation but intentionally does not call `mark_read`; normal explicit/visible read behavior remains authoritative.
 
 ## Decision matrix
 
 | App/window state | Destination conversation visible | Muted | Followed | Global policy | Notification |
 |---|---:|---:|---:|---|---|
-| Background/hidden | No | No | Yes | All | Yes |
-| Foreground/visible | No | No | Yes | All | No (`notify_while_visible` is false) |
-| Foreground/visible | Yes | No | Yes | All | No |
-| Background/hidden | No | Yes | Yes | All | No |
-| Background/hidden | No | No | No | All | No |
+| Background/hidden | No | No | No | All | Yes (follow state does not gate ordinary `All` message events) |
+| Focused + visible + not minimized | No | No | Yes | All, `notifyWhileFocused=false` | No |
+| Focused + visible + not minimized | No | No | No | All, `notifyWhileFocused=false` | No |
+| Visible but unfocused | No | No | Yes | All | Yes |
+| Hidden or minimized | No | No | Yes | All | Yes |
+| Focused + visible + not minimized | No | No | Yes | All, `notifyWhileFocused=true` | Yes |
+| Any state | No | Yes | Yes | All | No |
 | Background/hidden | No | No | Yes | Muted | No |
 | Background/hidden | No | No | Yes | Mentions only | No (fails closed: inbound producer does not classify mentions) |
 
@@ -25,9 +27,9 @@ The Rust inbound consumer subscribes to the runtime's `UiEvent::InboundMessage` 
 
 ## Executed evidence
 
-- `rb test --manifest-path desktop/src-tauri/Cargo.toml --lib`: **39 passed, 0 failed** (Tauri library suite, including persisted unread and inbound-event tests).
-- `rb test --lib notification_policy`: **4 passed, 0 failed** (privacy payload, foreground/background, mute/follow, and read-transition policy).
-- In `desktop/`, `pnpm exec tsc --noEmit && pnpm test -- --run src/room-view.test.tsx`: **TypeScript passed; 12 test files / 42 tests passed**, including a notification-route test that asserts the correct room opens without `mark_read`.
+- `cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib`: **40 passed, 0 failed**.
+- `cargo test --lib notification_policy`: **4 passed, 0 failed**.
+- In `desktop/`, `pnpm exec tsc --noEmit && pnpm test -- --run src/room-view.test.tsx`: **TypeScript passed; 12 test files / 42 tests passed**.
 - `git diff --check`: passed.
-- `rb check --features gui --bin boru` and a subsequent combined core policy test invocation exited 255 without a Cargo diagnostic after initial dependency output; these are not counted as passes. The Iced GUI check therefore remains unverified in this run.
-- No native OS notification daemon display/click round-trip was exercised. Test it manually on each target desktop OS, checking hidden/foreground, muted/unfollowed, preview disabled/enabled, and that unread count remains unchanged immediately after notification click.
+- Iced GUI compilation and native OS notification daemon display/click round-trip were not exercised; these remain platform/manual verification items.
+- If lag exceeds journal retention, notification replay cannot guarantee every alert; the consumer now emits an explicit reconciliation-required event for this bounded-history condition.

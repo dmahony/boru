@@ -613,27 +613,54 @@ pub fn run() {
                 let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
                 { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
                 let mut receiver = runtime.subscribe_sequenced_ui_events();
-                let mut inbound = runtime.subscribe_ui_events();
+                let notification_watermark = runtime.event_revision();
+                let mut inbound = runtime.subscribe_sequenced_ui_events();
+                let mut last_notification_revision = notification_watermark;
+                let initial_notification_replay = runtime.replay_ui_events_after(notification_watermark);
                 let notification_handle = app.handle().clone();
                 let notification_runtime = runtime_state.clone();
                 let visibility_state = app.state::<AppState>().window_visible.clone();
                 let focus_state = app.state::<AppState>().window_focused.clone();
                 let preferences_dir = data_dir.join("ui-preferences").join(runtime.endpoint().id().to_string());
                 tauri::async_runtime::spawn(async move {
+                    let mut pending = match initial_notification_replay {
+                        boru_core::ui_events::ReplayResult::Events(events) => events.into(),
+                        boru_core::ui_events::ReplayResult::Resnapshot { current_revision } => {
+                            last_notification_revision = current_revision;
+                            let _ = notification_handle.emit("boru://notification-reconciliation-required", ());
+                            std::collections::VecDeque::new()
+                        }
+                    };
                     loop {
-                        let event = match inbound.recv().await {
-                            Ok(event) => event,
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        let sequenced = if let Some(event) = pending.pop_front() { event } else {
+                            match inbound.recv().await {
+                                Ok(event) => event,
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                    let replay = notification_runtime.lock().ok().and_then(|guard| guard.as_ref().map(|runtime| runtime.replay_ui_events_after(last_notification_revision)));
+                                    match replay {
+                                        Some(boru_core::ui_events::ReplayResult::Events(events)) => pending.extend(events),
+                                        Some(boru_core::ui_events::ReplayResult::Resnapshot { current_revision }) => {
+                                            last_notification_revision = current_revision;
+                                            let _ = notification_handle.emit("boru://notification-reconciliation-required", ());
+                                        }
+                                        None => break,
+                                    }
+                                    continue;
+                                }
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            }
                         };
-                        let boru_core::ui_events::UiEvent::InboundMessage { room_id, message_id, sender, payload, .. } = event else { continue; };
+                        if sequenced.revision <= last_notification_revision { continue; }
+                        last_notification_revision = sequenced.revision;
+                        let boru_core::ui_events::UiEvent::InboundMessage { room_id, message_id, sender, payload, .. } = sequenced.event else { continue; };
                         let preferences = ui_preferences::load(&preferences_dir).unwrap_or_default();
                         let conversation = preferences.notifications.get(&room_id).copied().unwrap_or_default();
-                        let active = preferences.active_conversation_id.as_deref() == Some(room_id.as_str());
-                        let visible = visibility_state.lock().map(|v| *v).unwrap_or(true);
+                        let visible = visibility_state.lock().map(|v| *v).unwrap_or(false);
                         let focused = focus_state.lock().map(|v| *v).unwrap_or(false);
+                        let focused_visible = focused && visible && notification_handle.get_webview_window("main").and_then(|window| window.is_minimized().ok()).map(|minimized| !minimized).unwrap_or(false);
+                        let notify_while_focused = preferences.notify_while_focused;
                         let policy = notification_runtime.lock().ok().and_then(|guard| guard.as_ref().and_then(|runtime| settings_inner(runtime).ok())).map(|s| s.preferences.notification_policy).unwrap_or(settings::NotificationPolicy::Muted);
-                        let context = NotificationContext { enabled: !matches!(policy, settings::NotificationPolicy::Muted), messages_enabled: matches!(policy, settings::NotificationPolicy::All), window_visible: visible || focused, notify_while_visible: false, conversation_visible: active && visible, muted: conversation.muted, followed: conversation.following };
+                        let context = NotificationContext { enabled: !matches!(policy, settings::NotificationPolicy::Muted), messages_enabled: matches!(policy, settings::NotificationPolicy::All), window_visible: focused_visible, notify_while_visible: notify_while_focused, conversation_visible: false, muted: conversation.muted, followed: conversation.following };
                         if !notification_policy::should_emit_notification(context) { continue; }
                         let sender_label = iroh::PublicKey::from_bytes(&sender).map(|key| key.fmt_short().to_string()).unwrap_or_else(|_| "Boru Chat".into());
                         let safe = notification_policy::build_payload(room_id, message_id.to_string(), format!("message-{message_id}"), &sender_label, &payload, !conversation.show_preview);

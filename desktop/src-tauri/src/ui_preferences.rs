@@ -29,6 +29,8 @@ pub struct UiPreferences {
     #[serde(default = "default_true")]
     pub reopen_last_conversation: bool,
     pub notifications: HashMap<String, ConversationNotificationPreference>,
+    /// Match legacy notifier behavior when the focused, visible window is active.
+    pub notify_while_focused: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]

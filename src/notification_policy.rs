@@ -6,8 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Inputs to the notification decision. `conversation_visible` represents the
-/// focused conversation, while `window_visible` includes focused or visible app.
+/// Inputs to the notification decision. `window_visible` means the source
+/// notifier's focused AND visible AND not minimized predicate; it does not mean
+/// merely that a window is visible or that a conversation is persisted selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotificationContext {
     /// Master notification preference.
@@ -35,7 +36,6 @@ pub const fn should_emit_notification(context: NotificationContext) -> bool {
     context.enabled
         && context.messages_enabled
         && !context.muted
-        && context.followed
         && !context.conversation_visible
         && (!context.window_visible || context.notify_while_visible)
 }
@@ -114,15 +114,18 @@ mod tests {
         let mut c = context();
         assert!(should_emit_notification(c));
         c.followed = false;
-        assert!(!should_emit_notification(c));
-        c.followed = true;
+        assert!(should_emit_notification(c), "global All does not suppress an unfollowed room");
         c.window_visible = true;
-        assert!(!should_emit_notification(c));
         c.notify_while_visible = true;
-        assert!(should_emit_notification(c));
+        assert!(should_emit_notification(c), "visible but unfocused permits notification when enabled");
+        c.notify_while_visible = false;
+        assert!(!should_emit_notification(c));
+        c.window_visible = false;
+        c.notify_while_visible = true;
         c.conversation_visible = true;
         assert!(!should_emit_notification(c));
-        c.conversation_visible = false; c.notify_while_visible = false; c.window_visible = false; c.muted = true;
+        c.conversation_visible = false;
+        c.notify_while_visible = false; c.muted = true;
         assert!(!should_emit_notification(c));
         c.muted = false; c.followed = true;
         assert!(is_conversation_followed(c.followed));

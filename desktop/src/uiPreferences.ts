@@ -10,10 +10,11 @@ export interface UiPreferences {
   rememberWindowGeometry: boolean;
   reopenLastConversation: boolean;
   notifications: Record<string, { muted: boolean; following: boolean; showPreview: boolean }>;
+  notifyWhileFocused: boolean;
 }
 export const defaultUiPreferences: UiPreferences = {
   drafts: {}, activeConversationId: null, activeNavigation: null, sidebarWidth: null, window: null,
-  rememberWindowGeometry: true, reopenLastConversation: true, notifications: {},
+  rememberWindowGeometry: true, reopenLastConversation: true, notifications: {}, notifyWhileFocused: false,
 };
 export async function loadUiPreferences(): Promise<UiPreferences> {
   try {
