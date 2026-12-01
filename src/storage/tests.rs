@@ -3,6 +3,33 @@
 use super::*;
 
 #[test]
+fn file_library_conversation_attachment_is_scoped_idempotent_and_cascades() {
+    let storage = Storage::memory().unwrap();
+    let row = crate::file_library::FileLibraryRow {
+        id: "library-row".into(), display_name: "item".into(), description: None,
+        content_hash: "a".repeat(64), size_bytes: 1, mime_type: "text/plain".into(),
+        storage_mode: crate::file_library::StorageMode::Import, source_path: None,
+    };
+    storage.put_file_object(&row.content_hash, 1, "text/plain", "item", b"x").unwrap();
+    storage.put_file_library_row("profile-a", &row).unwrap();
+    // Re-importing identical content is idempotent at the profile/content boundary.
+    storage.put_file_library_row("profile-a", &row).unwrap();
+    assert_eq!(storage.file_library_rows("profile-a", None).unwrap().len(), 1);
+    assert!(storage.attach_file_library_row("profile-b", &row.id, "topic").unwrap() == false);
+    assert!(storage.attach_file_library_row("profile-a", &row.id, "topic").unwrap());
+    assert!(storage.attach_file_library_row("profile-a", &row.id, "topic").unwrap());
+    let conn = storage.conn.lock().unwrap();
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM file_library_conversations", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 1);
+    drop(conn);
+    assert!(storage.delete_file_library_row("profile-a", &row.id).unwrap());
+    assert!(storage.file_library_rows("profile-a", None).unwrap().is_empty());
+    let conn = storage.conn.lock().unwrap();
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM file_library_conversations", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn outgoing_admission_allocates_sequential_ids_in_sqlite() {
     let storage = Storage::memory().unwrap();
     let topic = crate::TopicId::from_bytes([7; 32]);
