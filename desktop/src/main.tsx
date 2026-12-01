@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 import { createRoot } from "react-dom/client";
 import { appSubscriptions, type SnapshotState } from "./subscriptions";
@@ -227,13 +228,58 @@ function BenchmarkPanel() {
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result], { type: "application/json" })); a.download = "media-rendering-linux-webkitgtk.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   return <section aria-label="Benchmark"><h2>WebKitGTK media benchmark (test surface)</h2><button disabled={running} onClick={() => void run()}>{running ? "Benchmark running…" : "Run 5-trial benchmark"}</button>{result && <button onClick={exportJson}>Export raw JSON</button>}<p>One warm-up followed by five trials; media bytes use the real opaque-handle IPC.</p><canvas ref={canvas} width={640} height={360} /><div ref={gallery} className="gallery" /><div ref={video} /><pre id="benchmark-results">{result}</pre></section>;
 }
+type StagedRoomInvitation = { id: string; roomId: string; owner: string };
+
+function RoomInvitationConfirmation({ invitation, queueLength, onCancel, onAccept }: { invitation: StagedRoomInvitation; queueLength: number; onCancel: () => Promise<void>; onAccept: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function accept() {
+    setBusy(true); setError("");
+    try { await onAccept(); }
+    catch { setError("Boru couldn't accept this invitation. It can no longer be used."); }
+    finally { setBusy(false); }
+  }
+  async function cancel() {
+    setBusy(true); setError("");
+    try { await onCancel(); }
+    catch { setError("Boru couldn't dismiss this invitation. Please try again."); }
+    finally { setBusy(false); }
+  }
+  return <div className="identity-confirm-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="invite-title" className="identity-confirm">
+    <h2 id="invite-title">Join this room?</h2><p>Room <code>{invitation.roomId}</code></p><p>Invitation from owner <code>{invitation.owner}</code></p>
+    <p>Only room and owner details are shown here. Accepting will authorize this profile and connect to the room.</p>
+    {queueLength > 1 && <p role="status">{queueLength - 1} more invitation{queueLength === 2 ? "" : "s"} waiting.</p>}
+    {error && <p role="alert">{error}</p>}
+    <button disabled={busy} onClick={() => void accept()}>{busy ? "Joining…" : "Accept invitation"}</button>
+    <button className="secondary" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+  </section></div>;
+}
+
 function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
+  const [invitations, setInvitations] = useState<StagedRoomInvitation[]>([]);
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
   const [uiPreferences, setUiPreferences] = useState<UiPreferences | null>(null);
   const resumedSession = useRef(false);
   const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
+  useEffect(() => {
+    let live = true;
+    const show = (items: StagedRoomInvitation[]) => {
+      if (!live || !Array.isArray(items)) return;
+      setInvitations(current => {
+        const known = new Set(current.map(item => item.id));
+        return [...current, ...items.filter(item => !known.has(item.id))];
+      });
+    };
+    let unlisten: (() => void) | undefined;
+    void listen<StagedRoomInvitation>("boru://invitation-staged", event => show([event.payload])).then(stop => {
+      if (!live) { stop(); return; }
+      unlisten = stop;
+      void invoke<StagedRoomInvitation[]>("list_staged_room_invitations").then(show).catch(() => {});
+    }).catch(() => {});
+    return () => { live = false; unlisten?.(); };
+  }, []);
   useEffect(() => { let live = true; void loadUiPreferences().then(value => { if (live) setUiPreferences(value); }); return () => { live = false; }; }, []);
   useEffect(() => {
     if (!uiPreferences || resumedSession.current) return;
@@ -271,6 +317,15 @@ function WorkspaceApp() {
         <DialogGallery />
       </section>
     </div>
+    {invitations[0] && <RoomInvitationConfirmation key={invitations[0].id} invitation={invitations[0]} queueLength={invitations.length} onCancel={async () => {
+      const id = invitations[0].id;
+      await invoke("cancel_room_invitation", { id });
+      setInvitations(current => current.filter(item => item.id !== id));
+    }} onAccept={async () => {
+      const id = invitations[0].id;
+      try { await invoke("accept_room_invitation", { id }); }
+      finally { setInvitations(current => current.filter(item => item.id !== id)); }
+    }} />}
   </main>;
 }
 
