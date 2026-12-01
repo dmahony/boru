@@ -16,6 +16,7 @@ diagnostics-test = []
 tauri-build = { version = "2.5.1", features = [] }
 
 [dependencies]
+tauri-plugin-notification = "2"
 blake3 = "1"
 base64 = "0.22"
 bytes = "1"

@@ -28,6 +28,18 @@ pub struct UiPreferences {
     pub remember_window_geometry: bool,
     #[serde(default = "default_true")]
     pub reopen_last_conversation: bool,
+    pub notifications: HashMap<String, ConversationNotificationPreference>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConversationNotificationPreference {
+    pub muted: bool,
+    pub following: bool,
+    pub show_preview: bool,
+}
+impl Default for ConversationNotificationPreference {
+    fn default() -> Self { Self { muted: false, following: true, show_preview: false } }
 }
 fn default_true() -> bool { true }
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]

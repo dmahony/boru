@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 import { createRoot } from "react-dom/client";
 import { appSubscriptions, type SnapshotState } from "./subscriptions";
@@ -195,6 +197,15 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     if (room) { resumed.current = true; void openRoom(room, false); }
   }, [rooms, initialConversationId]);
   useEffect(() => {
+    const route = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversation_id?: string }>).detail;
+      const room = rooms.find(candidate => candidate.id === detail?.conversation_id);
+      if (room) { resumed.current = true; void openRoom(room, false); }
+    };
+    window.addEventListener("boru-notification-route", route);
+    return () => window.removeEventListener("boru-notification-route", route);
+  }, [rooms]);
+  useEffect(() => {
     if (!selected) return;
     let current = true;
     void loadRoom(selected).catch(cause => { if (current) setError(String(cause)); });
@@ -330,7 +341,19 @@ export function IdentityGate() {
   {confirmCreate && <div className="identity-confirm-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="confirm-title" className="identity-confirm"><h2 id="confirm-title">Create a new identity?</h2><p>This makes a new local identity and cannot be undone. Your profile name is {displayName.trim() ? `“${displayName.trim()}”` : "not set"}.</p><button disabled={busy} onClick={() => void create()}>Confirm and create</button><button className="secondary" disabled={busy} onClick={() => setConfirmCreate(false)}>Cancel</button></section></div>}
   </main>;
 }
-export function App() { return <BoruErrorBoundary><IdentityGate /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary>; }
+export function App() {
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | undefined;
+    void listen<{ conversation_id: string }>("boru://notification-clicked", ({ payload }) => {
+      if (!payload || typeof payload.conversation_id !== "string") return;
+      window.dispatchEvent(new CustomEvent("boru-notification-route", { detail: payload }));
+      void (async () => { try { const current = getCurrentWindow(); await current.unminimize(); await current.show(); await current.setFocus(); } catch { /* best-effort focus */ } })();
+    }).then(stop => { if (live) unlisten = stop; else stop(); });
+    return () => { live = false; unlisten?.(); };
+  }, []);
+  return <BoruErrorBoundary><IdentityGate /><ErrorToast /><Toaster position="top-right" richColors /></BoruErrorBoundary>;
+}
 
 
 if (document.getElementById("root")) {

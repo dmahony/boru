@@ -9,15 +9,16 @@ export interface UiPreferences {
   window: WindowGeometry | null;
   rememberWindowGeometry: boolean;
   reopenLastConversation: boolean;
+  notifications: Record<string, { muted: boolean; following: boolean; showPreview: boolean }>;
 }
 export const defaultUiPreferences: UiPreferences = {
   drafts: {}, activeConversationId: null, activeNavigation: null, sidebarWidth: null, window: null,
-  rememberWindowGeometry: true, reopenLastConversation: true,
+  rememberWindowGeometry: true, reopenLastConversation: true, notifications: {},
 };
 export async function loadUiPreferences(): Promise<UiPreferences> {
   try {
     const saved = await invoke<Partial<UiPreferences>>("load_ui_preferences");
-    return { ...defaultUiPreferences, ...saved, drafts: saved.drafts && typeof saved.drafts === "object" ? saved.drafts : {} };
+    return { ...defaultUiPreferences, ...saved, drafts: saved.drafts && typeof saved.drafts === "object" ? saved.drafts : {}, notifications: saved.notifications && typeof saved.notifications === "object" ? saved.notifications : {} };
   } catch { return { ...defaultUiPreferences }; }
 }
 export async function saveUiPreferences(preferences: UiPreferences): Promise<void> {

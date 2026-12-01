@@ -18,6 +18,8 @@ pub use net::GOSSIP_ALPN as ALPN;
 
 #[cfg(feature = "net")]
 pub mod api;
+/// Shared notification and unread/read decision policy.
+pub mod notification_policy;
 /// Authoritative room roles, capabilities, signed moderation events, and
 /// versioned authorization-state persistence.
 #[cfg(feature = "net")]
