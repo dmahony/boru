@@ -67,10 +67,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::chat_core::atomic_write::atomic_write_json;
 use n0_error::{Result, StdResultExt};
 use serde::{Deserialize, Serialize};
-use tracing::debug;
 
 const SCHEMA_VERSION: u32 = 1;
 /// Name of the on-disk friend requests file (lives beside `secret_key.txt`).
@@ -299,28 +297,23 @@ impl FriendRequestStore {
     pub fn load(data_dir: impl AsRef<Path>) -> Result<Self> {
         let data_dir = data_dir.as_ref();
         let path = friend_requests_file_path(data_dir);
-        if !path.exists() {
-            return Ok(Self::empty_at(data_dir));
-        }
-
-        let raw = fs::read_to_string(&path).with_std_context(|_| {
-            format!("failed to read friend requests file {}", path.display())
-        })?;
-        let mut store: Self = serde_json::from_str(&raw).with_std_context(|_| {
-            format!("failed to parse friend requests file {}", path.display())
-        })?;
-
-        if !(1..=SCHEMA_VERSION).contains(&store.schema_version) {
-            return Err(n0_error::anyerr!(
-                "unsupported friend requests schema version {} in {}",
-                store.schema_version,
-                path.display()
-            ));
-        }
-        store.schema_version = SCHEMA_VERSION;
-        store.data_dir = data_dir.to_path_buf();
-        store.rebuild_pair_index();
-        Ok(store)
+        let storage = crate::storage::Storage::open(data_dir)?;
+        storage.with_conn(|conn| {
+            let imported: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM friend_request_imports WHERE source=?1)", [FRIEND_REQUESTS_FILE_NAME], |r| r.get(0)).std_context("check legacy friend request import")?;
+            if !imported {
+                let legacy: Self = if path.exists() { let raw = fs::read_to_string(&path).with_std_context(|_| format!("failed to read {}", path.display()))?; serde_json::from_str(&raw).with_std_context(|_| format!("failed to parse {}", path.display()))? } else { Self::default() };
+                conn.execute_batch("BEGIN IMMEDIATE").std_context("begin friend request import")?;
+                for request in legacy.requests.values() { let payload=serde_json::to_string(request).std_context("serialize request")?; conn.execute("INSERT OR IGNORE INTO friend_requests(id,payload) VALUES(?1,?2)",rusqlite::params![request.id,payload]).std_context("import request")?; }
+                for (id,payload) in &legacy.pending_signed_messages { conn.execute("INSERT OR IGNORE INTO friend_request_pending_messages(request_id,payload) VALUES(?1,?2)",rusqlite::params![id,payload]).std_context("import pending message")?; }
+                conn.execute("INSERT INTO friend_request_imports(source,imported_at_ms) VALUES(?1,?2)",rusqlite::params![FRIEND_REQUESTS_FILE_NAME,now_unix_ms() as i64]).std_context("mark request import")?;
+                conn.execute_batch("COMMIT").std_context("commit request import")?;
+            }
+            let mut store=Self::empty_at(data_dir); let mut stmt=conn.prepare("SELECT payload FROM friend_requests ORDER BY id").std_context("prepare request load")?; let rows=stmt.query_map([],|r|r.get::<_,String>(0)).std_context("query requests")?;
+            for row in rows { let request:FriendRequest=serde_json::from_str(&row.std_context("read request")?).std_context("decode request")?; store.requests.insert(request.id.clone(),request); }
+            let mut stmt=conn.prepare("SELECT request_id,payload FROM friend_request_pending_messages").std_context("prepare pending load")?; let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).std_context("query pending")?;
+            for row in rows { let (id,payload)=row.std_context("read pending")?; store.pending_signed_messages.insert(id,payload); }
+            store.rebuild_pair_index(); Ok(store)
+        })
     }
 
     /// Load a store, logging and falling back to an empty store on failure.
@@ -347,13 +340,15 @@ impl FriendRequestStore {
         let data_dir = self.data_dir();
         if data_dir.as_os_str().is_empty() {
             return Err(n0_error::anyerr!(
-                "friend request store has no data directory bound to it",
+                "friend request store has no data directory bound to it"
             ));
         }
-        let path = self.file_path();
-        atomic_write_json(&path, self, "friend request store")?;
-        debug!(path = %path.display(), "friend request store saved");
-        Ok(path)
+        let storage = crate::storage::Storage::open(data_dir)?;
+        storage.with_conn(|conn| { conn.execute_batch("BEGIN IMMEDIATE; DELETE FROM friend_requests WHERE 1=1; DELETE FROM friend_request_pending_messages WHERE 1=1;").std_context("begin friend request save")?;
+            for request in self.requests.values(){let payload=serde_json::to_string(request).std_context("serialize request")?;conn.execute("INSERT INTO friend_requests(id,payload) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",rusqlite::params![request.id,payload]).std_context("save request")?;}
+            for (id,payload) in &self.pending_signed_messages{conn.execute("INSERT INTO friend_request_pending_messages(request_id,payload) VALUES(?1,?2) ON CONFLICT(request_id) DO UPDATE SET payload=excluded.payload",rusqlite::params![id,payload]).std_context("save pending message")?;}
+            conn.execute_batch("COMMIT").std_context("commit friend request save")?;Ok(())})?;
+        Ok(data_dir.join(crate::storage::DB_FILE_NAME))
     }
 
     /// Number of requests in the store.
@@ -764,6 +759,37 @@ mod tests {
 
     fn random_peer() -> String {
         iroh::SecretKey::generate().public().to_string()
+    }
+
+    #[test]
+    fn legacy_import_is_one_shot_and_preserves_source() {
+        let dir = temp_dir("one-shot-import");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut legacy = FriendRequestStore::default();
+        let request = legacy
+            .send_request("alice", "bob", Some("hello".into()))
+            .unwrap();
+        legacy.store_pending_signed_message(request.id.clone(), vec![1, 2, 3]);
+        let raw = serde_json::to_vec(&legacy).unwrap();
+        let path = friend_requests_file_path(&dir);
+        fs::write(&path, &raw).unwrap();
+
+        let first = FriendRequestStore::load(&dir).unwrap();
+        let second = FriendRequestStore::load(&dir).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second.get(&request.id), Some(&request));
+        assert!(second.has_pending_signed_message(&request.id));
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        let storage = crate::storage::Storage::open(&dir).unwrap();
+        let rows: i64 = storage
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM friend_requests", [], |row| row.get(0))
+                    .std_context("count imported friend requests")
+            })
+            .unwrap();
+        assert_eq!(rows, 1);
+        let _ = fs::remove_dir_all(dir);
     }
 
     // ── Data model tests ─────────────────────────────────────────────────
