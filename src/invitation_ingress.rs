@@ -185,12 +185,25 @@ mod tests {
             "boru://invite?ticket=x&other=y",
             "boru://invite?ticket=%Q0",
             "boru://invite?ticket=x#frag",
+            "boru://invite?ticket=x=extra",
+            "boru://invite?ticket=%",
+            "boru://invite?ticket=%00",
+            "boru://invite?ticket=x&",
+            "boru://invite?ticket=x&ticket=y",
         ] {
             assert!(
                 parse_invitation_uri(uri, key).is_err(),
-                "accepted malformed URI"
+                "accepted malformed URI: {uri}"
             );
         }
+        assert!(parse_invitation_uri(
+            &format!(
+                "boru://invite?ticket={}",
+                "A".repeat(MAX_INVITATION_URI_LEN)
+            ),
+            key
+        )
+        .is_err());
     }
     #[test]
     fn rejects_file_format_and_extension() {
@@ -198,5 +211,16 @@ mod tests {
         assert!(parse_invitation_file("txt", b"boru-managed2:abc", key).is_err());
         assert!(parse_invitation_file("boru-invite", b"boru-managed2:abc\n\n", key).is_err());
         assert!(parse_invitation_file("boru-invite", b"boru-managed2:\xff", key).is_err());
+        assert!(parse_invitation_file("boru-invite", b" boru-managed2:abc", key).is_err());
+        assert!(parse_invitation_file("boru-invite", b"boru-managed2:abc\r\n", key).is_err());
+        assert!(
+            parse_invitation_file("boru-invite", b"boru-managed2:a\nboru-managed2:b", key).is_err()
+        );
+        assert!(parse_invitation_file(
+            "boru-invite",
+            &vec![b'A'; MAX_INVITATION_FILE_LEN + 1],
+            key
+        )
+        .is_err());
     }
 }
