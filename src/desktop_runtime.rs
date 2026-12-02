@@ -1103,6 +1103,11 @@ impl DesktopRuntime {
         &self.storage
     }
 
+    /// Profile directory used by durable friend request imports.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     /// Subscribe directly to discovery's typed Seen/Advertised/Expired updates.
     pub fn subscribe_discovery_updates(
         &self,

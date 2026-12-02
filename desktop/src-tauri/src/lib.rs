@@ -200,6 +200,7 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         send_message,
         mark_read,
         commands::open_room::open_room
+        , friend_request, accept_friend_request, decline_friend_request, block_friend
     ]
 }
 
@@ -252,6 +253,63 @@ struct SendMessageResponse { event_id: u64, message_hash: String }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MarkReadRequest { conversation_id: Vec<u8> }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRequestArgs { peer_id: String, message: Option<String> }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRequestIdArgs { request_id: String }
+
+fn relationship_command(state: State<'_, AppState>, operation: &'static str, peer: String, request_id: Option<String>, message: Option<String>) -> impl std::future::Future<Output=Result<String, bridge::AppError>> + Send + 'static {
+    let runtime = state.runtime.clone();
+    async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = runtime.lock().map_err(db_error)?;
+            let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+            let local = runtime.endpoint().id().to_string();
+            let target = if operation == "accept" || operation == "decline" { None } else {
+                let parsed = iroh::EndpointId::from_str(&peer).map_err(|_| bridge::AppError::InvalidIdentity("peerId is not a valid endpoint identity".into()))?;
+                let target = parsed.to_string();
+                if target == local { return Err(bridge::AppError::InvalidIdentity("cannot target local identity".into())); }
+                Some(target)
+            };
+            let mut friends = boru_core::friends::FriendsStore::load_from_sqlite(runtime.storage(), runtime.data_dir());
+            if target.as_ref().is_some_and(|target| friends.get(&boru_core::friends::FriendId::new(target)).is_some_and(|f| f.relationship == boru_core::friends::FriendRelationship::Blocked)) {
+                return Err(bridge::AppError::BlockedPeer);
+            }
+            let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir()).map_err(db_error)?;
+            if let Some(request_id) = request_id.as_deref() {
+                let request = requests.get(request_id).ok_or_else(|| bridge::AppError::InvalidState("friend request does not exist".into()))?;
+                if friends.get(&boru_core::friends::FriendId::new(&request.requester)).is_some_and(|friend| friend.relationship == boru_core::friends::FriendRelationship::Blocked) {
+                    return Err(bridge::AppError::BlockedPeer);
+                }
+            }
+            let mut transitions = boru_core::relationship_transitions::RelationshipTransitions::new(runtime.storage(), &mut friends, &mut requests, local.clone());
+            let result = match operation {
+                "request" => transitions.create(&local, target.as_deref().unwrap(), message).map(|(r,_)|r.id),
+                "accept" => transitions.accept(request_id.as_deref().unwrap_or_default(), &local).map(|_| request_id.unwrap_or_default()),
+                "decline" => transitions.decline(request_id.as_deref().unwrap_or_default(), &local).map(|_| request_id.unwrap_or_default()),
+                "block" => transitions.block(target.as_deref().unwrap(), &local).map(|_| target.unwrap()),
+                _ => unreachable!(),
+            };
+            result.map_err(|error| {
+                let message = error.to_string();
+                if message.contains("blocked") { bridge::AppError::BlockedPeer }
+                else { bridge::AppError::InvalidState(message) }
+            })
+        }).await.map_err(db_error)?
+    }
+}
+
+#[tauri::command]
+async fn friend_request(state: State<'_, AppState>, args: FriendRequestArgs) -> Result<String, bridge::AppError> { relationship_command(state, "request", args.peer_id, None, args.message).await }
+#[tauri::command]
+async fn accept_friend_request(state: State<'_, AppState>, args: FriendRequestIdArgs) -> Result<String, bridge::AppError> { relationship_command(state, "accept", args.request_id.clone(), Some(args.request_id), None).await }
+#[tauri::command]
+async fn decline_friend_request(state: State<'_, AppState>, args: FriendRequestIdArgs) -> Result<String, bridge::AppError> { relationship_command(state, "decline", args.request_id.clone(), Some(args.request_id), None).await }
+#[tauri::command]
+async fn block_friend(state: State<'_, AppState>, args: FriendRequestArgs) -> Result<String, bridge::AppError> { relationship_command(state, "block", args.peer_id, None, None).await }
 
 #[tauri::command]
 async fn send_message(state: State<'_, AppState>, args: SendMessageArgs) -> Result<SendMessageResponse, bridge::AppError> {

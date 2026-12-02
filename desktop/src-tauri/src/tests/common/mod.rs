@@ -11,6 +11,7 @@ impl Harness {
     pub(crate) async fn new() -> Self {
         let fixture = test_fixture::test_app_state().await;
         let state = AppState {
+            peer_projections: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
             runtime: fixture.state.runtime.clone(),
             peer_projections: fixture.state.peer_projections.clone(),
             tunnel_service: fixture.state.tunnel_service.clone(),

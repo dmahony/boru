@@ -68,6 +68,12 @@ pub struct SettingsSummary {
 /// Error returned by bridge operations in a stable, frontend-friendly shape.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    #[error("Invalid identity: {0}")]
+    InvalidIdentity(String),
+    #[error("Invalid relationship state: {0}")]
+    InvalidState(String),
+    #[error("Peer is blocked")]
+    BlockedPeer,
     #[error("Request conflicts with an existing command")]
     Conflict,
     #[error("Invalid parameter {field}: {reason}")]
@@ -94,6 +100,9 @@ impl AppError {
     /// Produce the stable JSON envelope consumed by React command wrappers.
     pub fn to_json(&self) -> String {
         let (code, message, field) = match self {
+            Self::InvalidIdentity(message) => ("INVALID_IDENTITY", format!("Invalid identity: {message}"), None),
+            Self::InvalidState(message) => ("INVALID_STATE", format!("Invalid relationship state: {message}"), None),
+            Self::BlockedPeer => ("BLOCKED_PEER", "Peer is blocked".into(), None),
             Self::Conflict => ("CONFLICT", "Request conflicts with an existing command".into(), None),
             Self::InvalidParam { field, reason } => (
                 "INVALID_PARAM",
