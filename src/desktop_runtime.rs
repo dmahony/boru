@@ -54,8 +54,10 @@ pub struct DesktopRuntime {
     room_senders: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, crate::api::GossipSender>>,
     >,
-    #[cfg(any(test, feature = "test-seam"))]
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
     broadcast_recorder: std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>>,
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+    test_bootstrap_peers: std::sync::Arc<std::sync::Mutex<Vec<iroh::EndpointId>>>,
     room_pumps: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, tokio::task::JoinHandle<()>>>,
     >,
@@ -174,7 +176,7 @@ pub struct RoomSenderSession {
     senders: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, crate::api::GossipSender>>,
     >,
-    #[cfg(any(test, feature = "test-seam"))]
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
     broadcast_recorder: std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>>,
     pumps: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, tokio::task::JoinHandle<()>>>,
@@ -188,6 +190,8 @@ pub struct RoomSenderSession {
     local_user_id: [u8; 32],
     cancellation: CancellationToken,
     publisher: RoomEventPublisher,
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+    test_bootstrap_peers: std::sync::Arc<std::sync::Mutex<Vec<iroh::EndpointId>>>,
 }
 
 /// Publishes core UI events from room pumps without holding the runtime mutex.
@@ -216,7 +220,11 @@ impl RoomSenderSession {
         if self.senders.lock().await.contains_key(&topic) {
             return Ok(());
         }
-        let (sender, receiver) = self.gossip.subscribe(topic, Vec::new()).await?.split();
+        #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+        let peers = self.test_bootstrap_peers.lock().unwrap().clone();
+        #[cfg(not(any(test, feature = "test-seam", feature = "gui")))]
+        let peers = Vec::new();
+        let (sender, receiver) = self.gossip.subscribe(topic, peers).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
         // One pump per topic, spawned with a child token so runtime shutdown
@@ -236,6 +244,12 @@ impl RoomSenderSession {
             pumps.insert(topic, handle);
         }
         Ok(())
+    }
+
+    /// Set gossip bootstrap peers for deterministic runtime integration fixtures.
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+    pub fn set_bootstrap_peers_for_test(&self, peers: Vec<iroh::EndpointId>) {
+        *self.test_bootstrap_peers.lock().unwrap() = peers;
     }
 
     /// Whether the subscribed room currently has at least one remote neighbor.
@@ -258,7 +272,7 @@ impl RoomSenderSession {
         let Some(sender) = sender else {
             return Err(n0_error::anyerr!("room sender missing after join").into());
         };
-        #[cfg(any(test, feature = "test-seam"))]
+        #[cfg(any(test, feature = "test-seam", feature = "gui"))]
         self.broadcast_recorder
             .lock()
             .expect("broadcast recorder poisoned")
@@ -268,7 +282,7 @@ impl RoomSenderSession {
     }
 
     /// Clone the shared test recorder containing topic IDs and encoded payloads.
-    #[cfg(any(test, feature = "test-seam"))]
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
     pub fn recorded_broadcasts(
         &self,
     ) -> std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>> {
@@ -276,7 +290,7 @@ impl RoomSenderSession {
     }
 
     /// Remove all captured broadcasts from the shared test recorder.
-    #[cfg(any(test, feature = "test-seam"))]
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
     pub fn clear_recorded_broadcasts(&self) {
         self.broadcast_recorder
             .lock()
@@ -289,7 +303,7 @@ impl RoomSenderSession {
     /// The pump itself needs a live `GossipReceiver`, so tests that assert
     /// exactly-once persistence and event publication drive this instead of
     /// standing up two gossip nodes.
-    #[cfg(any(test, feature = "test-seam"))]
+    #[cfg(any(test, feature = "test-seam", feature = "gui"))]
     pub fn ingest_room_frame_for_test(
         &self,
         conversation_id: [u8; 32],
@@ -752,8 +766,10 @@ impl DesktopRuntime {
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
-            #[cfg(any(test, feature = "test-seam"))]
+            #[cfg(any(test, feature = "test-seam", feature = "gui"))]
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+            test_bootstrap_peers: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
@@ -902,8 +918,10 @@ impl DesktopRuntime {
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
-            #[cfg(any(test, feature = "test-seam"))]
+            #[cfg(any(test, feature = "test-seam", feature = "gui"))]
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+            test_bootstrap_peers: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
@@ -994,7 +1012,7 @@ impl DesktopRuntime {
         RoomSenderSession {
             gossip: self.gossip.clone(),
             senders: self.room_senders.clone(),
-            #[cfg(any(test, feature = "test-seam"))]
+            #[cfg(any(test, feature = "test-seam", feature = "gui"))]
             broadcast_recorder: self.broadcast_recorder.clone(),
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
@@ -1006,6 +1024,8 @@ impl DesktopRuntime {
                 journal: self.event_journal.clone(),
                 sequenced_tx: self.sequenced_event_tx.clone(),
             },
+            #[cfg(any(test, feature = "test-seam", feature = "gui"))]
+            test_bootstrap_peers: self.test_bootstrap_peers.clone(),
         }
     }
 
@@ -1729,6 +1749,171 @@ mod tests {
             .expect("second broadcast succeeds");
         session.clear_recorded_broadcasts();
         assert!(recorder.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn room_outbox_crash_restart_replays_without_losing_pending_message() {
+        use iroh::{address_lookup::memory::MemoryLookup, endpoint::presets, Endpoint, RelayMode};
+
+        async fn build_runtime_for_test(
+            dir: &std::path::Path,
+            secret_key: iroh::SecretKey,
+            lookup: MemoryLookup,
+        ) -> (DesktopRuntime, super::DesktopRuntimeHandles) {
+            let endpoint = Endpoint::builder(presets::Minimal)
+                .secret_key(secret_key.clone())
+                .relay_mode(RelayMode::Disabled)
+                .bind_addr("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap())
+                .unwrap()
+                .bind()
+                .await
+                .unwrap();
+            endpoint.address_lookup().unwrap().add(lookup.clone());
+            lookup.set_endpoint_info(endpoint.addr());
+            let storage = std::sync::Arc::new(crate::storage::Storage::open(dir).unwrap());
+            let parts = super::DesktopRuntimeParts {
+                endpoint,
+                secret_key,
+                storage,
+                data_dir: dir.to_path_buf(),
+                friends: crate::friends::FriendsStore::empty_at(dir),
+                file_offer_registry: std::sync::Arc::new(std::sync::Mutex::new(
+                    crate::file_offer::FileOfferRegistry::new(),
+                )),
+                transfer_store: std::sync::Arc::new(
+                    crate::transfer_state_projection::TransferStateStore::new(16),
+                ),
+                outbound_item_labels: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
+            };
+            DesktopRuntime::start_with(parts).await.unwrap()
+        }
+
+        let sender_dir = tempfile::tempdir().unwrap();
+        let recipient_dir = tempfile::tempdir().unwrap();
+        let sender_key = iroh::SecretKey::from_bytes(&[0x41; 32]);
+        let recipient_key = iroh::SecretKey::from_bytes(&[0x42; 32]);
+        let lookup = MemoryLookup::new();
+        let conversation = [84u8; 32];
+        let topic = crate::TopicId::from_bytes(conversation);
+
+        let (mut recipient, _recipient_handles) =
+            build_runtime_for_test(recipient_dir.path(), recipient_key.clone(), lookup.clone())
+                .await;
+        let recipient_peer_id = recipient.endpoint().id();
+        recipient.join_room(conversation).await.unwrap();
+
+        let (row_id, expected_bytes, expected_hash) = {
+            let (mut sender, _sender_handles) =
+                build_runtime_for_test(sender_dir.path(), sender_key.clone(), lookup.clone()).await;
+            let outcome = sender.application_commands().send_message(
+                crate::application_commands::SendMessage {
+                    idempotency_key: "crash-replay".into(),
+                    conversation_id: conversation,
+                    text: "survive restart".into(),
+                    thread_target: None,
+                },
+            );
+            let crate::application_commands::CommandOutcome::Applied(message) = outcome else {
+                panic!("message admission should succeed");
+            };
+            let rows = sender.storage().list_outgoing_for_topic(&topic).unwrap();
+            assert_eq!(rows.len(), 1);
+            let bytes = rows[0].signed_bytes.clone();
+            let hash = *blake3::hash(&bytes).as_bytes();
+            sender.stop().await.unwrap();
+            (message.event_id, bytes, hash)
+        };
+
+        let mut recipient_events = recipient.subscribe_ui_events();
+        let (mut sender, _sender_handles) =
+            build_runtime_for_test(sender_dir.path(), sender_key.clone(), lookup.clone()).await;
+        sender
+            .room_sender_session()
+            .set_bootstrap_peers_for_test(vec![recipient_peer_id]);
+
+        let rows = sender.storage().list_outgoing_for_topic(&topic).unwrap();
+        assert_eq!(rows.len(), 1, "restart must not silently lose the queued row");
+        assert_eq!(rows[0].event_id, row_id);
+        assert_eq!(rows[0].signed_bytes, expected_bytes);
+        assert_eq!(rows[0].delivery_state, "queued");
+
+        let recorder = sender.room_sender_session().recorded_broadcasts();
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            loop {
+                let has_neighbor = sender
+                    .room_members()
+                    .get(&topic)
+                    .map(|peers| peers.contains(&recipient_peer_id))
+                    .unwrap_or(false);
+                let broadcast_seen =
+                    recorder.lock().unwrap().iter().any(|(recorded_topic, bytes)| {
+                        *recorded_topic == topic && bytes == &expected_bytes
+                    });
+                let recipient_row = recipient
+                    .message_store()
+                    .find_message_by_hash(&expected_hash)
+                    .unwrap();
+                if has_neighbor && broadcast_seen && recipient_row.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("restarted sender must join neighbor, replay payload, and persist on recipient");
+
+        let mut inbound_seen = false;
+        while let Ok(ev) = recipient_events.try_recv() {
+            if let crate::ui_events::UiEvent::InboundMessage { payload, .. } = ev {
+                if payload == "survive restart" {
+                    inbound_seen = true;
+                }
+            }
+        }
+        assert!(inbound_seen, "recipient must publish InboundMessage UI event");
+
+        // Trigger a second replay pass over live gossip to verify recipient canonical SQLite deduplication.
+        sender
+            .broadcast_room(conversation, expected_bytes.clone())
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+
+        let recipient_messages = recipient
+            .message_store()
+            .get_messages_for_topic(&conversation, 10, 0)
+            .unwrap();
+        assert_eq!(
+            recipient_messages.len(),
+            1,
+            "duplicate replay must not insert duplicate recipient rows"
+        );
+        assert_eq!(recipient_messages[0].body, "survive restart");
+
+        let rows_after = sender.storage().list_outgoing_for_topic(&topic).unwrap();
+        assert_eq!(rows_after.len(), 1);
+        assert_eq!(
+            rows_after[0].delivery_state, "queued",
+            "room gossip has no recipient ACK, so state must remain queued/unconfirmed"
+        );
+        assert!(
+            rows_after[0].retry_count >= 1,
+            "retry loop must increment retry_count after connected-neighbor broadcast"
+        );
+        let sender_chat_row = sender
+            .message_store()
+            .find_message_by_hash(&expected_hash)
+            .unwrap()
+            .unwrap();
+        assert_ne!(
+            sender_chat_row.delivery_state, "delivered",
+            "sender must never fabricate Delivered state without recipient ACK"
+        );
+
+        sender.stop().await.unwrap();
+        recipient.stop().await.unwrap();
     }
 
     #[tokio::test]
