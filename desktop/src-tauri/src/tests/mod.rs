@@ -353,14 +353,50 @@ async fn friend_lifecycle_commands_enforce_blocking_and_typed_errors() {
 
     let accepted = harness.invoke(
         "accept_friend_request",
-        serde_json::json!({"args":{"requestId":incoming_accept_id}}),
+        serde_json::json!({"args":{"requestId":incoming_accept_id.clone()}}),
     );
     assert!(accepted.is_ok(), "valid incoming request should be accepted: {accepted:?}");
     let declined = harness.invoke(
         "decline_friend_request",
-        serde_json::json!({"args":{"requestId":incoming_decline_id}}),
+        serde_json::json!({"args":{"requestId":incoming_decline_id.clone()}}),
     );
     assert!(declined.is_ok(), "valid incoming request should be declined: {declined:?}");
+
+    {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        let requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir())
+            .expect("reload persisted friend requests");
+        assert_eq!(
+            requests.get(&incoming_accept_id).unwrap().status,
+            boru_core::friend_request::FriendRequestStatus::Accepted
+        );
+        assert_eq!(
+            requests.get(&incoming_decline_id).unwrap().status,
+            boru_core::friend_request::FriendRequestStatus::Declined
+        );
+        let friends = boru_core::friends::FriendsStore::try_load_from_sqlite(
+            runtime.storage(),
+            runtime.data_dir(),
+        )
+        .expect("reload persisted relationships");
+        let accepted_peer = iroh::SecretKey::from_bytes(&[0xC5; 32]).public().to_string();
+        let declined_peer = iroh::SecretKey::from_bytes(&[0xC6; 32]).public().to_string();
+        assert_eq!(
+            friends
+                .get(&boru_core::friends::FriendId::new(accepted_peer))
+                .unwrap()
+                .relationship,
+            boru_core::friends::FriendRelationship::Friends
+        );
+        assert_eq!(
+            friends
+                .get(&boru_core::friends::FriendId::new(declined_peer))
+                .unwrap()
+                .relationship,
+            boru_core::friends::FriendRelationship::NotFriend
+        );
+    }
 
     let request = harness.invoke(
         "friend_request",
@@ -394,4 +430,24 @@ async fn friend_lifecycle_commands_enforce_blocking_and_typed_errors() {
     );
     let error = invalid_state.expect_err("missing request must be rejected");
     assert!(error.contains("INVALID_STATE"), "expected INVALID_STATE, got {error}");
+
+    let corrupt_peer = iroh::SecretKey::from_bytes(&[0xC7; 32]).public().to_string();
+    {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        runtime
+            .storage()
+            .kv_set("friends", "not valid friends JSON")
+            .expect("corrupt the authorization record for this isolated fixture");
+    }
+    let corrupt_store_request = harness.invoke(
+        "friend_request",
+        serde_json::json!({"args":{"peerId":corrupt_peer,"message":"must fail closed"}}),
+    );
+    let error = corrupt_store_request
+        .expect_err("corrupt SQLite authorization state must fail closed");
+    assert!(
+        error.contains("DB_ERROR"),
+        "expected typed DB_ERROR, got {error}"
+    );
 }

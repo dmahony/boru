@@ -274,7 +274,11 @@ fn relationship_command(state: State<'_, AppState>, operation: &'static str, pee
                 if target == local { return Err(bridge::AppError::InvalidIdentity("cannot target local identity".into())); }
                 Some(target)
             };
-            let mut friends = boru_core::friends::FriendsStore::load_from_sqlite(runtime.storage(), runtime.data_dir());
+            let mut friends = boru_core::friends::FriendsStore::try_load_from_sqlite(
+                runtime.storage(),
+                runtime.data_dir(),
+            )
+            .map_err(db_error)?;
             if target.as_ref().is_some_and(|target| friends.get(&boru_core::friends::FriendId::new(target)).is_some_and(|f| f.relationship == boru_core::friends::FriendRelationship::Blocked)) {
                 return Err(bridge::AppError::BlockedPeer);
             }
