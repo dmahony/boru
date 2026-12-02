@@ -31,6 +31,21 @@ fn dm_thread_and_ordered_messages_restore_after_storage_reopen() {
 }
 
 #[test]
+fn local_profile_text_authorization_and_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = SecretKey::generate().public();
+    let other = SecretKey::generate().public();
+    {
+        let storage = Storage::open(dir.path()).unwrap();
+        assert!(storage.save_local_profile_text(&owner, &owner, "Ada", "hello").unwrap());
+        assert!(!storage.save_local_profile_text(&owner, &other, "Mallory", "bad").unwrap());
+    }
+    let storage = Storage::open(dir.path()).unwrap();
+    assert_eq!(storage.load_profile_text(&owner).unwrap(), Some(("Ada".into(), "hello".into())));
+    assert_eq!(storage.load_profile_text(&other).unwrap(), None);
+}
+
+#[test]
 fn outgoing_admission_allocates_sequential_ids_in_sqlite() {
     let storage = Storage::memory().unwrap();
     let topic = crate::TopicId::from_bytes([7; 32]);

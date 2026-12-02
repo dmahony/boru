@@ -5812,6 +5812,26 @@ async fn generate_shared_by_me_thumbnail(
 
 
 
+fn load_profile_store(
+    data_dir: &std::path::Path,
+    local_public: PublicKey,
+    storage: Option<&Storage>,
+) -> UserProfileStore {
+    let mut profile_store = UserProfileStore::empty_at(data_dir, local_public);
+    if let Some(storage) = storage {
+        match storage.load_profile_text(&local_public) {
+            Ok(Some((display_name, bio))) => {
+                let profile = profile_store.profile_mut();
+                profile.display_name = display_name;
+                profile.bio = bio;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "failed to load local profile text"),
+        }
+    }
+    profile_store
+}
+
 impl IcedChat {
     /// Detect OS reduced-motion preference.
     ///
@@ -6170,6 +6190,7 @@ impl IcedChat {
             boru_downloads_dir,
             file_indexer,
         );
+        let profile_store = load_profile_store(&data_dir, local_public, storage.as_ref());
         Self {
             screen: Screen::ChatList,
             keep_running: app_settings.keep_running,
@@ -6464,7 +6485,7 @@ impl IcedChat {
             files_state,
 
             profile_cache: HashMap::new(),
-            profile_store: UserProfileStore::empty_at(&data_dir, local_public),
+            profile_store,
             settings_state: settings::SettingsState::new(
                 &app_settings,
                 profile_image_handle,
@@ -12048,7 +12069,15 @@ impl IcedChat {
             | AppMessage::DownloadFailed(_)
             | AppMessage::DownloadProgress(_) => self.update_files(message),
             AppMessage::SaveProfile => {
-                // Profile persistence is disabled.
+                let profile = self.profile_store.profile();
+                if let Some(storage) = self.storage.as_ref() {
+                    if let Err(error) = storage.save_local_profile_text(
+                        &self.local_public, &profile.user_id,
+                        &profile.display_name, &profile.bio,
+                    ) {
+                        tracing::error!(%error, "failed to persist local profile text");
+                    }
+                }
                 iced::Task::none()
             }
             // ── Inline video playback (state layer) ───────────
@@ -18518,6 +18547,19 @@ fn format_file_size(bytes: u64) -> String {
 mod tests {
     use super::*;
     use boru_core::call::manager::{CallEndReason, CallError};
+
+    #[test]
+    fn local_profile_store_hydrates_editable_text_from_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let local_public = SecretKey::generate().public();
+        let storage = Storage::open(dir.path()).unwrap();
+        assert!(storage.save_local_profile_text(&local_public, &local_public, "Ada", "hello").unwrap());
+        let profile_store = load_profile_store(dir.path(), local_public, Some(&storage));
+        assert_eq!(profile_store.profile().user_id, local_public);
+        assert_eq!(profile_store.profile().display_name, "Ada");
+        assert_eq!(profile_store.profile().bio, "hello");
+        assert!(!profile_store.profile().file_sharing_enabled);
+    }
 
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
     #[test]
