@@ -3,7 +3,7 @@ use serde_json::Value;
 
 /// One isolated mock app and database-backed runtime per test.
 pub(crate) struct Harness {
-    _fixture: test_fixture::TestApp,
+    pub(crate) _fixture: test_fixture::TestApp,
     window: tauri::WebviewWindow<tauri::test::MockRuntime>,
 }
 
