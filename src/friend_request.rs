@@ -813,6 +813,27 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn sqlite_requests_and_pending_messages_survive_reopen() {
+        let dir = temp_dir("sqlite-reopen");
+        let mut store = FriendRequestStore::empty_at(&dir);
+        let request = store.send_request("alice", "bob", Some("hello".into())).unwrap();
+        store.store_pending_signed_message(request.id.clone(), vec![4, 5, 6]);
+        store.save().unwrap();
+
+        let mut reopened = FriendRequestStore::load(&dir).unwrap();
+        assert_eq!(reopened.get(&request.id), Some(&request));
+        assert_eq!(reopened.take_pending_signed_message(&request.id), Some(vec![4, 5, 6]));
+        reopened.accept_request(&request.id, "bob").unwrap();
+        reopened.store_pending_signed_message(request.id.clone(), vec![7, 8]);
+        reopened.save().unwrap();
+
+        let final_store = FriendRequestStore::load(&dir).unwrap();
+        assert_eq!(final_store.get(&request.id).unwrap().status, FriendRequestStatus::Accepted);
+        assert!(final_store.has_pending_signed_message(&request.id));
+        let _ = fs::remove_dir_all(dir);
+    }
+
     // ── Data model tests ─────────────────────────────────────────────────
 
     #[test]
