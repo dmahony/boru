@@ -1093,6 +1093,11 @@ impl DesktopRuntime {
         }
     }
 
+    /// Return this runtime's profile data directory.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     /// Access the shared SQLite store.
     pub fn storage(&self) -> &std::sync::Arc<Storage> {
         &self.storage
