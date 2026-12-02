@@ -1166,6 +1166,7 @@ impl DesktopRuntime {
     }
 }
 
+#[cfg(test)]
 fn room_outbox_retry_delay(retry_count: u32, base_backoff_ms: u64, max_backoff_ms: u64) -> u64 {
     base_backoff_ms
         .saturating_mul(1u64 << retry_count.min(20))
@@ -1180,13 +1181,26 @@ async fn room_outbox_retry_loop(
     session: RoomSenderSession,
     cancel: CancellationToken,
 ) {
-    room_outbox_retry_loop_with_policy(
+    room_outbox_retry_loop_impl(
         storage, session, cancel,
         std::time::Duration::from_secs(1), 2_000, 300_000, 10,
     ).await;
 }
 
+#[cfg(test)]
 async fn room_outbox_retry_loop_with_policy(
+    storage: std::sync::Arc<Storage>,
+    session: RoomSenderSession,
+    cancel: CancellationToken,
+    poll: std::time::Duration,
+    base_backoff_ms: u64,
+    max_backoff_ms: u64,
+    max_attempts: u32,
+) {
+    room_outbox_retry_loop_impl(storage, session, cancel, poll, base_backoff_ms, max_backoff_ms, max_attempts).await;
+}
+
+async fn room_outbox_retry_loop_impl(
     storage: std::sync::Arc<Storage>,
     session: RoomSenderSession,
     cancel: CancellationToken,
@@ -1215,7 +1229,9 @@ async fn room_outbox_retry_loop_with_policy(
             .as_millis() as u64;
         for row in rows {
             // updated_at_ms persists the backoff schedule across sleep/restart.
-            let delay = room_outbox_retry_delay(row.retry_count, base_backoff_ms, max_backoff_ms);
+            let delay = base_backoff_ms
+                .saturating_mul(1u64 << row.retry_count.min(20))
+                .min(max_backoff_ms);
             if row.retry_count > 0 && now.saturating_sub(row.updated_at_ms) < delay {
                 continue;
             }
@@ -1778,7 +1794,12 @@ mod tests {
         sender_dir: &std::path::Path,
         recipient_dir: &std::path::Path,
         conversation: [u8; 32],
-    ) -> (DesktopRuntime, DesktopRuntime, iroh::PublicKey) {
+    ) -> (
+        DesktopRuntime,
+        DesktopRuntime,
+        iroh::PublicKey,
+        iroh::address_lookup::memory::MemoryLookup,
+    ) {
         use iroh::{address_lookup::memory::MemoryLookup, endpoint::presets, Endpoint, RelayMode};
         async fn build(dir: &std::path::Path, key: iroh::SecretKey, lookup: MemoryLookup) -> DesktopRuntime {
             let endpoint = Endpoint::builder(presets::Minimal).secret_key(key.clone())
@@ -1799,9 +1820,9 @@ mod tests {
         let mut recipient = build(recipient_dir, iroh::SecretKey::from_bytes(&[0x52;32]), lookup.clone()).await;
         let peer = recipient.endpoint().id();
         recipient.join_room(conversation).await.unwrap();
-        let mut sender = build(sender_dir, iroh::SecretKey::from_bytes(&[0x51;32]), lookup).await;
+        let mut sender = build(sender_dir, iroh::SecretKey::from_bytes(&[0x51;32]), lookup.clone()).await;
         sender.room_sender_session().set_bootstrap_peers_for_test(vec![peer]);
-        (sender, recipient, peer)
+        (sender, recipient, peer, lookup)
     }
 
     #[tokio::test]
@@ -1809,7 +1830,7 @@ mod tests {
         let sender_dir = tempfile::tempdir().unwrap();
         let recipient_dir = tempfile::tempdir().unwrap();
         let conversation = [85u8; 32];
-        let (mut sender, mut recipient, _) = connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
+        let (mut sender, mut recipient, peer, lookup) = connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
         let topic = crate::TopicId::from_bytes(conversation);
         sender.application_commands().send_message(crate::application_commands::SendMessage {
             idempotency_key: "retry-regression".into(), conversation_id: conversation,
@@ -1826,13 +1847,38 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await.expect("worker retries connected pending row");
-        let pending = sender.storage().list_outgoing_for_topic(&topic).unwrap();
+        let first_retry = sender.storage().list_outgoing_for_topic(&topic).unwrap()[0].retry_count;
+        assert!(first_retry > 0);
+        recipient.stop().await.unwrap();
+        let disconnected = sender.storage().list_outgoing_for_topic(&topic).unwrap()[0].updated_at_ms;
+        tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+        assert_eq!(sender.storage().list_outgoing_for_topic(&topic).unwrap()[0].retry_count, first_retry,
+            "retry is held during exponential backoff while recipient is disconnected");
+        cancel.cancel();
+        worker.await.unwrap();
+        sender.stop().await.unwrap();
+        let (mut restarted_sender, mut restarted_recipient, restarted_peer, _lookup) =
+            connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
+        let retry_cancel = tokio_util::sync::CancellationToken::new();
+        let retry_worker = tokio::spawn(super::room_outbox_retry_loop_with_policy(
+            std::sync::Arc::new(crate::storage::Storage::open(sender_dir.path()).unwrap()),
+            restarted_sender.room_sender_session(), retry_cancel.clone(),
+            std::time::Duration::from_millis(10), 50, 50, 10));
+        restarted_sender.room_sender_session().set_bootstrap_peers_for_test(vec![restarted_peer]);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if restarted_sender.storage().list_outgoing_for_topic(&topic).unwrap()[0].retry_count > first_retry { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("worker retries pending row after genuine recipient reconnect");
+        assert!(restarted_sender.storage().list_outgoing_for_topic(&topic).unwrap()[0].updated_at_ms >= disconnected);
+        let pending = restarted_sender.storage().list_outgoing_for_topic(&topic).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].event_id, row.event_id);
         assert_eq!(pending[0].delivery_state, "queued");
-        assert_ne!(sender.message_store().find_message_by_hash(&blake3::hash(&row.signed_bytes).into()).unwrap().unwrap().delivery_state, "delivered");
-        cancel.cancel(); worker.await.unwrap();
-        sender.stop().await.unwrap(); recipient.stop().await.unwrap();
+        assert_ne!(restarted_sender.message_store().find_message_by_hash(&blake3::hash(&row.signed_bytes).into()).unwrap().unwrap().delivery_state, "delivered");
+        retry_cancel.cancel(); retry_worker.await.unwrap();
+        restarted_sender.stop().await.unwrap(); restarted_recipient.stop().await.unwrap();
     }
 
     #[tokio::test]
@@ -1840,7 +1886,7 @@ mod tests {
         let sender_dir = tempfile::tempdir().unwrap();
         let recipient_dir = tempfile::tempdir().unwrap();
         let conversation = [86u8; 32];
-        let (mut sender, mut recipient, _) = connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
+        let (mut sender, mut recipient, _, _) = connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
         let topic = crate::TopicId::from_bytes(conversation);
         sender.application_commands().send_message(crate::application_commands::SendMessage {
             idempotency_key: "failure-regression".into(), conversation_id: conversation,
@@ -1849,7 +1895,7 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         let worker = tokio::spawn(super::room_outbox_retry_loop_with_policy(
             std::sync::Arc::new(crate::storage::Storage::open(sender_dir.path()).unwrap()),
-            sender.room_sender_session(), cancel.clone(), std::time::Duration::from_millis(10), 0, 0, 0));
+            sender.room_sender_session(), cancel.clone(), std::time::Duration::from_millis(10), 1, 1, 10));
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 let rows = sender.storage().list_outgoing_for_topic(&topic).unwrap();
@@ -1859,6 +1905,7 @@ mod tests {
         }).await.expect("worker marks row Failed at attempt ceiling");
         let row = sender.storage().list_outgoing_for_topic(&topic).unwrap().remove(0);
         assert_eq!(row.delivery_state, "failed");
+        assert_eq!(row.retry_count, 10);
         cancel.cancel(); worker.await.unwrap();
         sender.stop().await.unwrap(); recipient.stop().await.unwrap();
     }
