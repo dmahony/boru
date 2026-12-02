@@ -112,6 +112,7 @@ pub(crate) async fn test_app_state() -> TestApp {
             page_requests: Arc::new(Mutex::new(HashMap::new())),
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             data_dir: Arc::new(Mutex::new(Some(data_dir))),
+            invitations: Arc::new(Mutex::new(crate::InvitationStaging::default())),
         },
     }
 }

@@ -253,12 +253,7 @@ impl RoomSenderSession {
         self.join_with_peers(conversation_id, Vec::new()).await
     }
 
-    /// Subscribe to a room and seed the topic with ticket-advertised peers.
-    ///
-    /// A ticket carries the endpoints that already know the room, so a join that
-    /// subscribes without them builds a sender whose neighbour set is empty and
-    /// accepts broadcasts that reach nobody. Joining an already-subscribed room
-    /// adds the peers retroactively through `join_peers`.
+    /// Subscribe to a room and seed with endpoints from a validated invitation.
     pub async fn join_with_peers(
         &self,
         conversation_id: [u8; 32],
@@ -271,10 +266,7 @@ impl RoomSenderSession {
             }
             return Ok(());
         }
-        let (sender, receiver) = self.gossip.subscribe(topic, Vec::new()).await?.split();
-        if !peers.is_empty() {
-            sender.join_peers(peers).await?;
-        }
+        let (sender, receiver) = self.gossip.subscribe(topic, peers).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
         // One pump per topic, spawned with a child token so runtime shutdown
@@ -973,6 +965,13 @@ impl DesktopRuntime {
     /// Access the gossip service while the runtime is active.
     pub fn gossip(&self) -> &Gossip {
         &self.gossip
+    }
+
+    /// Capture the live identity and cloneable handles needed to apply a verified invitation.
+    pub fn invitation_acceptance_context(
+        &self,
+    ) -> (iroh::EndpointId, RoomSenderSession, crate::storage::Storage) {
+        (self.endpoint().id(), self.room_sender_session(), (*self.storage).clone())
     }
 
     /// Return the shared SQLite message store.

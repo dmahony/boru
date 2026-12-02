@@ -1,4 +1,5 @@
 pub(crate) mod common;
+mod invitation_staging;
 mod ui_preferences_contract;
 mod bridge_events_inbound_unread;
 

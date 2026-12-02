@@ -13,7 +13,7 @@ mod tunnel_ipc;
 mod room_actions;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     str::FromStr,
     sync::{Arc, Mutex},
@@ -25,6 +25,157 @@ use tauri::{Emitter, Manager, State};
 
 const UI_EVENT: &str = "boru://ui-event";
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedInvitationMetadata {
+    pub id: String,
+    pub room_id: String,
+    pub owner: String,
+}
+
+#[derive(Default)]
+pub struct InvitationStaging {
+    pending: HashMap<String, (boru_core::invitation_ingress::VerifiedInvitation, StagedInvitationMetadata)>,
+    issued: HashSet<String>,
+}
+
+impl InvitationStaging {
+    /// Retain the opaque verified value; expose only display-safe confirmation metadata.
+    pub fn stage(&mut self, verified: boru_core::invitation_ingress::VerifiedInvitation) -> StagedInvitationMetadata {
+        let invitation = verified.clone().into_invitation();
+        let room_id = invitation.ticket.topic.to_string();
+        let owner = verified.owner.clone();
+        let id = loop {
+            let candidate = iroh::SecretKey::generate().public().to_string();
+            if self.issued.insert(candidate.clone()) { break candidate; }
+        };
+        let metadata = StagedInvitationMetadata { id: id.clone(), room_id, owner };
+        self.pending.insert(id, (verified, metadata.clone()));
+        metadata
+    }
+
+    /// Consume a staged value once; consumed identifiers remain reserved.
+    pub fn confirm(&mut self, id: &str) -> Option<boru_core::invitation_ingress::VerifiedInvitation> {
+        self.pending.remove(id).map(|(verified, _)| verified)
+    }
+
+    pub fn pending_metadata(&self) -> Vec<StagedInvitationMetadata> {
+        self.pending.values().map(|(_, metadata)| metadata.clone()).collect()
+    }
+}
+
+pub fn stage_invitation(state: &AppState, verified: boru_core::invitation_ingress::VerifiedInvitation) -> Result<StagedInvitationMetadata, String> {
+    let mut staging = state.invitations.lock().map_err(|_| "invitation staging state lock poisoned".to_owned())?;
+    Ok(staging.stage(verified))
+}
+
+pub fn take_staged_invitation(state: &AppState, id: &str) -> Result<Option<boru_core::invitation_ingress::VerifiedInvitation>, String> {
+    let mut staging = state.invitations.lock().map_err(|_| "invitation staging state lock poisoned".to_owned())?;
+    Ok(staging.confirm(id))
+}
+
+/// Consume an invitation token before validating the live runtime identity or applying storage effects.
+pub async fn accept_staged_invitation(state: &AppState, id: &str) -> Result<(), String> {
+    let verified = take_staged_invitation(state, id)?
+        .ok_or_else(|| "invitation is stale or already consumed".to_owned())?;
+    let invitation = verified.into_invitation();
+    let (local_id, session, storage) = {
+        let runtime = state.runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+        let runtime = runtime.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+        runtime.invitation_acceptance_context()
+    };
+    if invitation.recipient != local_id {
+        return Err("invitation recipient does not match the active identity".to_owned());
+    }
+    let peers = invitation.ticket.peers.iter().map(|peer| peer.id).collect();
+    session.join_with_peers(*invitation.ticket.topic.as_bytes(), peers).await
+        .map_err(|error| error.to_string())?;
+    storage.accept_room_authorization_invitation_v2(&invitation)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn accept_room_invitation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    accept_staged_invitation(state.inner(), &id).await
+}
+
+#[tauri::command]
+fn cancel_room_invitation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    take_staged_invitation(state.inner(), &id)?
+        .ok_or_else(|| "invitation is stale or already consumed".to_owned())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn list_staged_room_invitations(state: State<'_, AppState>) -> Result<Vec<StagedInvitationMetadata>, String> {
+    state.invitations.lock()
+        .map(|staging| staging.pending_metadata())
+        .map_err(|_| "invitation staging state lock poisoned".to_owned())
+}
+
+/// Validate an external `boru://invite?ticket=...` URI for the selected identity.
+///
+/// This is the desktop ingress seam: callers must retain and pass the returned
+/// opaque verified value onward rather than extracting or reparsing its ticket.
+pub fn parse_invitation_uri(
+    input: &str,
+    selected_identity: iroh::PublicKey,
+) -> anyhow::Result<boru_core::invitation_ingress::VerifiedInvitation> {
+    boru_core::invitation_ingress::parse_invitation_uri(input, selected_identity)
+}
+
+/// Validate `.boru-invite` file bytes for the selected identity.
+///
+/// `extension` is the suffix without a leading dot. File content parsing and
+/// cryptographic/identity verification are delegated to the shared ingress API.
+pub fn parse_invitation_file(
+    extension: &str,
+    bytes: &[u8],
+    selected_identity: iroh::PublicKey,
+) -> anyhow::Result<boru_core::invitation_ingress::VerifiedInvitation> {
+    boru_core::invitation_ingress::parse_invitation_file(extension, bytes, selected_identity)
+}
+
+fn stage_invitation_uri_for_app(app: &tauri::AppHandle, uri: &str) {
+    let Some(identity) = app.state::<IdentityState>().runtime.lock().ok()
+        .and_then(|runtime| runtime.as_ref().map(|runtime| runtime.endpoint().id())) else { return; };
+    let Ok(verified) = parse_invitation_uri(uri, identity) else { return; };
+    let state = app.state::<AppState>();
+    if let Ok(metadata) = stage_invitation(&state, verified) {
+        let _ = app.emit("boru://invitation-staged", metadata);
+    }
+}
+
+fn stage_invitation_file_for_app(app: &tauri::AppHandle, path: &std::path::Path) {
+    if path.extension().and_then(std::ffi::OsStr::to_str) != Some("boru-invite") { return; }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() && metadata.len() <= 64 * 1024 => metadata,
+        _ => return,
+    };
+    let _ = metadata;
+    // Only accept a regular, bounded invitation file; never interpret its bytes as a path.
+    let Ok(file) = std::fs::File::open(path) else { return; };
+    let mut bytes = Vec::new();
+    let mut reader = std::io::Read::take(file, 64 * 1024 + 1);
+    if std::io::Read::read_to_end(&mut reader, &mut bytes).is_err() || bytes.len() > 64 * 1024 { return; }
+    let Some(identity) = app.state::<IdentityState>().runtime.lock().ok()
+        .and_then(|runtime| runtime.as_ref().map(|runtime| runtime.endpoint().id())) else { return; };
+    let Ok(verified) = parse_invitation_file("boru-invite", &bytes, identity) else { return; };
+    let state = app.state::<AppState>();
+    if let Ok(metadata) = stage_invitation(&state, verified) {
+        let _ = app.emit("boru://invitation-staged", metadata);
+    }
+}
+
+fn dispatch_invitation_source(app: &tauri::AppHandle, value: &str) {
+    if value.starts_with("boru://invite?") {
+        stage_invitation_uri_for_app(app, value);
+    } else {
+        let path = std::path::Path::new(value);
+        stage_invitation_file_for_app(app, path);
+    }
+}
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventEnvelope {
@@ -108,6 +259,7 @@ pub struct AppState {
     page_requests: Arc<Mutex<HashMap<String, page_cancel::RequestCancel>>>,
     sent_command_ids: Arc<Mutex<std::collections::HashSet<String>>>,
     data_dir: Arc<Mutex<Option<PathBuf>>>,
+    invitations: Arc<Mutex<InvitationStaging>>,
 }
 
 #[cfg(test)]
@@ -133,6 +285,9 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
+        accept_room_invitation,
+        cancel_room_invitation,
+        list_staged_room_invitations,
         mark_read,
         commands::open_room::open_room,
         room_actions::create_room, room_actions::join_room, room_actions::leave_room,
@@ -575,6 +730,12 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 pub fn run() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            for argument in argv.iter().skip(1) {
+                dispatch_invitation_source(app, argument);
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             discovery_service: Arc::new(Mutex::new(None)),
@@ -585,9 +746,10 @@ pub fn run() {
             page_requests: Arc::new(Mutex::new(HashMap::new())),
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             data_dir: Arc::new(Mutex::new(None)),
+            invitations: Arc::new(Mutex::new(InvitationStaging::default())),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, room_actions::create_room, room_actions::join_room, room_actions::leave_room, room_actions::accept_invitation, room_actions::list_directory, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, accept_room_invitation, cancel_room_invitation, list_staged_room_invitations, mark_read, commands::open_room::open_room, room_actions::create_room, room_actions::join_room, room_actions::leave_room, room_actions::accept_invitation, room_actions::list_directory, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -625,12 +787,34 @@ pub fn run() {
                 });
             }
             restore_window_geometry(app)?;
+            // The deep-link plugin reports cold-start URLs here and warm-start
+            // URLs through the registered callback below.
+            use tauri_plugin_deep_link::DeepLinkExt;
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls { dispatch_invitation_source(app.handle(), url.as_str()); }
+            }
+            let deep_link_handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() { dispatch_invitation_source(&deep_link_handle, url.as_str()); }
+            });
+            // File-open arguments are considered only when they end in the explicit
+            // invitation extension; no file data is ever treated as a path.
+            for argument in std::env::args().skip(1) {
+                if std::path::Path::new(&argument).extension().and_then(std::ffi::OsStr::to_str) == Some("boru-invite") {
+                    stage_invitation_file_for_app(app.handle(), std::path::Path::new(&argument));
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!()).expect("failed to initialize Boru desktop");
     let mut pending_geometry: Option<ui_preferences::WindowGeometry> = None;
     let mut last_flush: Option<std::time::Instant> = None;
     app.run(move |handle, event| match event {
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }), .. } if label == "main" => {
+            for path in paths {
+                stage_invitation_file_for_app(handle, &path);
+            }
+        }
         tauri::RunEvent::WindowEvent { label, event: window_event, .. } if label == "main" => {
             if matches!(window_event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 if let Some(window) = handle.get_webview_window("main") {
