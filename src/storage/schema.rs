@@ -276,6 +276,7 @@ impl super::Storage {
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
                 30 => self.migrate_v30(&tx)?,
+                31 => self.migrate_v31(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1039,6 +1040,19 @@ impl super::Storage {
         .std_context("migrate v30 friend requests")?;
         Ok(())
     }
+    /// v31 stores locally editable profile text separately from identity.
+    fn migrate_v31(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS local_profile_text (
+                user_id BLOB PRIMARY KEY NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                bio TEXT NOT NULL DEFAULT ''
+            );",
+        )
+        .std_context("migrate v31 local profile text")?;
+        Ok(())
+    }
+
     /// during repeat sync requests.  Every message id served via SyncResponse
     /// is recorded in sync_dedup.  The query_pending_outbound_for_recipient
     /// method filters out already-served ids so that subsequent sync requests
