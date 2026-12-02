@@ -683,6 +683,19 @@ impl Storage {
         f(&conn)
     }
 
+    /// Run a group of SQLite writes as one commit. The closure's error rolls
+       /// the transaction back; callers must publish in-memory state afterwards.
+    pub fn with_transaction<F, T>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
+    {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction().std_context("begin shared storage transaction")?;
+        let value = f(&tx)?;
+        tx.commit().std_context("commit shared storage transaction")?;
+        Ok(value)
+    }
+
     /// Persist an explicitly accepted, owner-pinned bootstrap for a managed room.
     /// The invitation acceptance supplies the independently pinned owner key;
     /// no network advertisement or first-seen peer is trusted here.

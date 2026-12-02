@@ -444,6 +444,20 @@ impl FriendsStore {
         storage.kv_set("friends", &value)
     }
 
+    pub(crate) fn persist_in_transaction(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        let value = serde_json::to_string(self)
+            .with_std_context(|_| "serialise friends store for SQLite")?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at_ms INTEGER NOT NULL);")
+            .std_context("ensure friends kv table in relationship transaction")?;
+        let updated_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        tx.execute("INSERT INTO kv_store(key,value,updated_at_ms) VALUES('friends',?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at_ms=excluded.updated_at_ms", rusqlite::params![value, updated_at_ms])
+            .std_context("persist friends in relationship transaction")?;
+        Ok(())
+    }
+
     /// Load the friends store from SQLite, falling back to empty if not found.
     pub fn load_from_sqlite(storage: &Storage, data_dir: impl Into<PathBuf>) -> Self {
         let data_dir = data_dir.into();

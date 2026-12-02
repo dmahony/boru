@@ -411,6 +411,8 @@ pub mod chat_history;
 /// friend requests between peers.
 #[cfg(feature = "net")]
 pub mod friend_request;
+#[cfg(feature = "net")]
+pub mod relationship_transitions;
 
 /// Versioned peer invitations used to initiate pairing.
 #[cfg(feature = "net")]

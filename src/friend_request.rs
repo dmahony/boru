@@ -413,6 +413,27 @@ impl FriendRequestStore {
         }
     }
 
+    pub(crate) fn persist_in_transaction(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        tx.execute("DELETE FROM friend_requests", []).std_context("replace friend requests in relationship transaction")?;
+        tx.execute("DELETE FROM friend_request_pending_messages", []).std_context("replace pending messages in relationship transaction")?;
+        for request in self.requests.values() {
+            let payload = serde_json::to_string(request).std_context("serialize relationship request")?;
+            tx.execute("INSERT INTO friend_requests(id,payload) VALUES(?1,?2)", rusqlite::params![request.id, payload]).std_context("persist relationship request")?;
+        }
+        for (id, payload) in &self.pending_signed_messages {
+            tx.execute("INSERT INTO friend_request_pending_messages(request_id,payload) VALUES(?1,?2)", rusqlite::params![id, payload]).std_context("persist pending signed request")?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn close_pending_with(&mut self, left: &str, right: &str, status: FriendRequestStatus) {
+        let ids: Vec<String> = self.requests.values().filter(|r| r.status == FriendRequestStatus::Pending && ((r.requester == left && r.recipient == right) || (r.requester == right && r.recipient == left))).map(|r| r.id.clone()).collect();
+        for id in ids {
+            if let Some(old) = self.requests.get(&id).cloned() { self.remove_from_index(&old); }
+            if let Some(request) = self.requests.get_mut(&id) { request.status = status; request.updated_at_unix_ms = now_unix_ms(); }
+        }
+    }
+
     fn add_to_index(&mut self, request: &FriendRequest) {
         if request.status == FriendRequestStatus::Pending {
             let key = Self::pair_key(&request.requester, &request.recipient);
