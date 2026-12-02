@@ -275,6 +275,7 @@ impl super::Storage {
                 27 => self.migrate_v27(&tx)?,
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
+                30 => self.migrate_v30(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1026,6 +1027,16 @@ impl super::Storage {
                 SELECT topic, 'failed', 0 FROM room_authorization_events;",
         )
         .std_context("migrate v29 room authorization and text send commands")?;
+        Ok(())
+    }
+    /// v30 stores friend requests and their retry payloads in SQLite.
+    fn migrate_v30(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE friend_requests (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL);
+             CREATE TABLE friend_request_pending_messages (request_id TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL);
+             CREATE TABLE friend_request_imports (source TEXT PRIMARY KEY NOT NULL, imported_at_ms INTEGER NOT NULL);",
+        )
+        .std_context("migrate v30 friend requests")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse
