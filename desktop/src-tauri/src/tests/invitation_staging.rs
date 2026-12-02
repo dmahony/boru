@@ -51,6 +51,24 @@ fn staging_exposes_safe_metadata_and_consumes_verified_value_once() {
 }
 
 #[test]
+fn stale_and_mismatched_ids_fail_closed_without_consuming_other_invites() {
+    let mut staging = InvitationStaging::default();
+    let first = staging.stage(sensitive_verified_value());
+    let second = staging.stage(sensitive_verified_value());
+
+    assert!(staging.confirm("stale-or-unknown-id").is_none(), "unknown IDs must fail closed");
+    assert!(staging.confirm(&format!("{}-mismatch", first.id)).is_none(), "mismatched IDs must fail closed");
+    let pending = staging.pending_metadata();
+    assert_eq!(pending.len(), 2, "failed ID lookups must not consume any staged invite");
+    assert!(pending.iter().any(|item| item.id == first.id));
+    assert!(pending.iter().any(|item| item.id == second.id));
+
+    assert!(staging.confirm(&first.id).is_some());
+    assert!(staging.confirm(&first.id).is_none(), "a consumed identifier cannot be reused");
+    assert!(staging.confirm(&second.id).is_some(), "a different valid identifier remains usable");
+}
+
+#[test]
 fn accepted_uri_and_file_staging_paths_use_shared_ingress() {
     let (payload, recipient) = signed_invitation();
     let uri = format!("boru://invite?ticket={}", payload.replace(':', "%3A"));
