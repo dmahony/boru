@@ -1,4 +1,4 @@
-use crate::{parse_invitation_file, parse_invitation_uri, InvitationStaging};
+use crate::{accept_staged_invitation, parse_invitation_file, parse_invitation_uri, AppState, InvitationStaging};
 use boru_core::invitation_ingress::VerifiedInvitation;
 use serde_json::Value;
 
@@ -62,4 +62,24 @@ fn accepted_uri_and_file_staging_paths_use_shared_ingress() {
     assert_ne!(uri_meta.id, file_meta.id);
     assert!(staging.confirm(&uri_meta.id).is_some());
     assert!(staging.confirm(&file_meta.id).is_some());
+}
+
+#[tokio::test]
+async fn confirmation_consumes_invitation_before_runtime_side_effects() {
+    let state = AppState {
+        runtime: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        tunnel_service: Default::default(),
+        whisper_handle: Default::default(),
+        whisper_events_rx: Default::default(),
+        runtime_handles: Default::default(),
+        page_requests: Default::default(),
+        sent_command_ids: Default::default(),
+        data_dir: Default::default(),
+        invitations: Default::default(),
+    };
+    let metadata = crate::stage_invitation(&state, sensitive_verified_value()).expect("stage verified invitation");
+
+    let error = accept_staged_invitation(&state, &metadata.id).await.expect_err("runtime is unavailable");
+    assert_eq!(error, "runtime unavailable");
+    assert!(crate::take_staged_invitation(&state, &metadata.id).expect("staging lock").is_none(), "failed confirmation must still consume token");
 }
