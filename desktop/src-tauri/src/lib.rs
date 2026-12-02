@@ -41,10 +41,27 @@ struct PeerProfileResponse { peer_id: String, relationship: String, projection: 
 #[serde(rename_all = "camelCase")]
 struct PeerCommandRequest { peer_id: String }
 
+fn authorize_direct_message(relationship: boru_core::friends::FriendRelationship) -> Result<(), bridge::AppError> {
+    if relationship == boru_core::friends::FriendRelationship::Friends {
+        Ok(())
+    } else {
+        Err(bridge::AppError::Conflict)
+    }
+}
+
 fn resolve_peer_command(runtime: &DesktopRuntime, peer_id: &str) -> Result<(iroh::PublicKey, boru_core::friends::FriendRelationship), bridge::AppError> {
     let peer = iroh::PublicKey::from_str(peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "invalid public key".into() })?;
     if peer.as_bytes() == runtime.endpoint().id().as_bytes() { return Err(bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "cannot target the local identity".into() }); }
-    let friends = boru_core::friends::FriendsStore::load_from_sqlite(runtime.storage(), runtime.data_dir());
+    // Do not use FriendsStore::load_from_sqlite here: its recovery behavior
+    // intentionally falls back to an empty store, which is unsafe for an
+    // authorization decision. Missing data means no relationship; read/parse
+    // errors must fail closed as a typed database error.
+    let value = runtime.storage().kv_get("friends").map_err(db_error)?;
+    let friends = match value {
+        Some(value) => serde_json::from_str::<boru_core::friends::FriendsStore>(&value)
+            .map_err(|error| bridge::AppError::Db(format!("invalid friends store: {error}")))?,
+        None => boru_core::friends::FriendsStore::empty_at(runtime.data_dir()),
+    };
     let id = boru_core::friends::FriendId::from_public_key(peer);
     let relationship = friends.get(&id).map(|r| r.relationship).unwrap_or_default();
     if relationship == boru_core::friends::FriendRelationship::Blocked { return Err(bridge::AppError::Conflict); }
@@ -65,7 +82,7 @@ async fn get_peer_profile(state: State<'_, AppState>, request: PeerCommandReques
 async fn start_direct_message(state: State<'_, AppState>, request: PeerCommandRequest) -> Result<String, bridge::AppError> {
     with_runtime(state, move |runtime| {
         let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
-        if relationship != boru_core::friends::FriendRelationship::Friends { return Err(bridge::AppError::Conflict); }
+        authorize_direct_message(relationship)?;
         Ok(boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer).to_string())
     }).await
 }
@@ -779,4 +796,30 @@ fn restore_window_geometry(app: &mut tauri::App) -> Result<(), Box<dyn std::erro
     }
     window.show()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod peer_command_tests {
+    use super::*;
+
+    #[test]
+    fn direct_message_requires_mutual_friendship() {
+        assert!(authorize_direct_message(boru_core::friends::FriendRelationship::Friends).is_ok());
+        for relationship in [
+            boru_core::friends::FriendRelationship::NotFriend,
+            boru_core::friends::FriendRelationship::Blocked,
+        ] {
+            assert!(matches!(authorize_direct_message(relationship), Err(bridge::AppError::Conflict)));
+        }
+    }
+
+    #[test]
+    fn invalid_peer_identity_is_a_typed_error() {
+        assert!(iroh::PublicKey::from_str("not-a-public-key").is_err());
+        let error = bridge::AppError::InvalidParam {
+            field: "peer_id".into(),
+            reason: "invalid public key".into(),
+        };
+        assert!(error.to_json().contains("INVALID_PARAM"));
+    }
 }
