@@ -33,7 +33,59 @@ type PeerProjectionStore = Arc<Mutex<boru_core::discovery_presence_projection::D
 fn list_peer_projections(state: State<'_, AppState>) -> Result<Vec<boru_core::discovery_presence_projection::PeerProjection>, String> {
     state.peer_projections.lock().map(|p| p.list()).map_err(|_| "peer projection lock poisoned".to_owned())
 }
->>>>>>> 52fc64605 (feat(desktop): project discovery and peer presence)
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerProfileResponse { peer_id: String, relationship: String, projection: Option<boru_core::discovery_presence_projection::PeerProjection> }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerCommandRequest { peer_id: String }
+
+fn authorize_direct_message(relationship: boru_core::friends::FriendRelationship) -> Result<(), bridge::AppError> {
+    if relationship == boru_core::friends::FriendRelationship::Friends {
+        Ok(())
+    } else {
+        Err(bridge::AppError::Conflict)
+    }
+}
+
+fn resolve_peer_command(runtime: &DesktopRuntime, peer_id: &str) -> Result<(iroh::PublicKey, boru_core::friends::FriendRelationship), bridge::AppError> {
+    let peer = iroh::PublicKey::from_str(peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "invalid public key".into() })?;
+    if peer.as_bytes() == runtime.endpoint().id().as_bytes() { return Err(bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "cannot target the local identity".into() }); }
+    // Do not use FriendsStore::load_from_sqlite here: its recovery behavior
+    // intentionally falls back to an empty store, which is unsafe for an
+    // authorization decision. Missing data means no relationship; read/parse
+    // errors must fail closed as a typed database error.
+    let value = runtime.storage().kv_get("friends").map_err(db_error)?;
+    let friends = match value {
+        Some(value) => serde_json::from_str::<boru_core::friends::FriendsStore>(&value)
+            .map_err(|error| bridge::AppError::Db(format!("invalid friends store: {error}")))?,
+        None => boru_core::friends::FriendsStore::empty_at(runtime.data_dir()),
+    };
+    let id = boru_core::friends::FriendId::from_public_key(peer);
+    let relationship = friends.get(&id).map(|r| r.relationship).unwrap_or_default();
+    if relationship == boru_core::friends::FriendRelationship::Blocked { return Err(bridge::AppError::Conflict); }
+    Ok((peer, relationship))
+}
+
+#[tauri::command]
+async fn get_peer_profile(state: State<'_, AppState>, request: PeerCommandRequest) -> Result<PeerProfileResponse, bridge::AppError> {
+    let projections = state.peer_projections.clone();
+    with_runtime(state, move |runtime| {
+        let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
+        let projection = projections.lock().map_err(db_error)?.get(&peer.to_string());
+        Ok(PeerProfileResponse { peer_id: peer.to_string(), relationship: format!("{relationship:?}").to_lowercase(), projection })
+    }).await
+}
+
+#[tauri::command]
+async fn start_direct_message(state: State<'_, AppState>, request: PeerCommandRequest) -> Result<String, bridge::AppError> {
+    with_runtime(state, move |runtime| {
+        let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
+        authorize_direct_message(relationship)?;
+        Ok(boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer).to_string())
+    }).await
+}
 
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,11 +193,14 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         get_app_snapshot,
         replay_ui_events,
         list_peer_projections,
+        get_peer_profile,
+        start_direct_message,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
         mark_read,
         commands::open_room::open_room
+        , friend_request, accept_friend_request, decline_friend_request, block_friend
     ]
 }
 
@@ -198,6 +253,67 @@ struct SendMessageResponse { event_id: u64, message_hash: String }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MarkReadRequest { conversation_id: Vec<u8> }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRequestArgs { peer_id: String, message: Option<String> }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRequestIdArgs { request_id: String }
+
+fn relationship_command(state: State<'_, AppState>, operation: &'static str, peer: String, request_id: Option<String>, message: Option<String>) -> impl std::future::Future<Output=Result<String, bridge::AppError>> + Send + 'static {
+    let runtime = state.runtime.clone();
+    async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = runtime.lock().map_err(db_error)?;
+            let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+            let local = runtime.endpoint().id().to_string();
+            let target = if operation == "accept" || operation == "decline" { None } else {
+                let parsed = iroh::EndpointId::from_str(&peer).map_err(|_| bridge::AppError::InvalidIdentity("peerId is not a valid endpoint identity".into()))?;
+                let target = parsed.to_string();
+                if target == local { return Err(bridge::AppError::InvalidIdentity("cannot target local identity".into())); }
+                Some(target)
+            };
+            let mut friends = boru_core::friends::FriendsStore::try_load_from_sqlite(
+                runtime.storage(),
+                runtime.data_dir(),
+            )
+            .map_err(db_error)?;
+            if target.as_ref().is_some_and(|target| friends.get(&boru_core::friends::FriendId::new(target)).is_some_and(|f| f.relationship == boru_core::friends::FriendRelationship::Blocked)) {
+                return Err(bridge::AppError::BlockedPeer);
+            }
+            let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir()).map_err(db_error)?;
+            if let Some(request_id) = request_id.as_deref() {
+                let request = requests.get(request_id).ok_or_else(|| bridge::AppError::InvalidState("friend request does not exist".into()))?;
+                if friends.get(&boru_core::friends::FriendId::new(&request.requester)).is_some_and(|friend| friend.relationship == boru_core::friends::FriendRelationship::Blocked) {
+                    return Err(bridge::AppError::BlockedPeer);
+                }
+            }
+            let mut transitions = boru_core::relationship_transitions::RelationshipTransitions::new(runtime.storage(), &mut friends, &mut requests, local.clone());
+            let result = match operation {
+                "request" => transitions.create(&local, target.as_deref().unwrap(), message).map(|(r,_)|r.id),
+                "accept" => transitions.accept(request_id.as_deref().unwrap_or_default(), &local).map(|_| request_id.unwrap_or_default()),
+                "decline" => transitions.decline(request_id.as_deref().unwrap_or_default(), &local).map(|_| request_id.unwrap_or_default()),
+                "block" => transitions.block(target.as_deref().unwrap(), &local).map(|_| target.unwrap()),
+                _ => unreachable!(),
+            };
+            result.map_err(|error| {
+                let message = error.to_string();
+                if message.contains("blocked") { bridge::AppError::BlockedPeer }
+                else { bridge::AppError::InvalidState(message) }
+            })
+        }).await.map_err(db_error)?
+    }
+}
+
+#[tauri::command]
+async fn friend_request(state: State<'_, AppState>, args: FriendRequestArgs) -> Result<String, bridge::AppError> { relationship_command(state, "request", args.peer_id, None, args.message).await }
+#[tauri::command]
+async fn accept_friend_request(state: State<'_, AppState>, args: FriendRequestIdArgs) -> Result<String, bridge::AppError> { relationship_command(state, "accept", args.request_id.clone(), Some(args.request_id), None).await }
+#[tauri::command]
+async fn decline_friend_request(state: State<'_, AppState>, args: FriendRequestIdArgs) -> Result<String, bridge::AppError> { relationship_command(state, "decline", args.request_id.clone(), Some(args.request_id), None).await }
+#[tauri::command]
+async fn block_friend(state: State<'_, AppState>, args: FriendRequestArgs) -> Result<String, bridge::AppError> { relationship_command(state, "block", args.peer_id, None, None).await }
 
 #[tauri::command]
 async fn send_message(state: State<'_, AppState>, args: SendMessageArgs) -> Result<SendMessageResponse, bridge::AppError> {
@@ -596,7 +712,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_peer_projections, get_peer_profile, start_direct_message, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -670,7 +786,6 @@ pub fn run() {
                         }
                     });
                 }
->>>>>>> 52fc64605 (feat(desktop): project discovery and peer presence)
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     loop { match receiver.recv().await {
@@ -743,4 +858,30 @@ fn restore_window_geometry(app: &mut tauri::App) -> Result<(), Box<dyn std::erro
     }
     window.show()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod peer_command_tests {
+    use super::*;
+
+    #[test]
+    fn direct_message_requires_mutual_friendship() {
+        assert!(authorize_direct_message(boru_core::friends::FriendRelationship::Friends).is_ok());
+        for relationship in [
+            boru_core::friends::FriendRelationship::NotFriend,
+            boru_core::friends::FriendRelationship::Blocked,
+        ] {
+            assert!(matches!(authorize_direct_message(relationship), Err(bridge::AppError::Conflict)));
+        }
+    }
+
+    #[test]
+    fn invalid_peer_identity_is_a_typed_error() {
+        assert!(iroh::PublicKey::from_str("not-a-public-key").is_err());
+        let error = bridge::AppError::InvalidParam {
+            field: "peer_id".into(),
+            reason: "invalid public key".into(),
+        };
+        assert!(error.to_json().contains("INVALID_PARAM"));
+    }
 }
