@@ -1166,6 +1166,12 @@ impl DesktopRuntime {
     }
 }
 
+fn room_outbox_retry_delay(retry_count: u32, base_backoff_ms: u64, max_backoff_ms: u64) -> u64 {
+    base_backoff_ms
+        .saturating_mul(1u64 << retry_count.min(20))
+        .min(max_backoff_ms)
+}
+
 /// Retry topic-level room broadcasts persisted in `outgoing_messages`.
 /// Gossip has no recipient ACK, so successful transport publication remains
 /// queued/unconfirmed and must never be projected as `Delivered`.
@@ -1174,11 +1180,22 @@ async fn room_outbox_retry_loop(
     session: RoomSenderSession,
     cancel: CancellationToken,
 ) {
-    const POLL: std::time::Duration = std::time::Duration::from_secs(1);
-    const BASE_BACKOFF_MS: u64 = 2_000;
-    const MAX_BACKOFF_MS: u64 = 300_000;
-    const MAX_ATTEMPTS: u32 = 10;
-    let mut interval = tokio::time::interval(POLL);
+    room_outbox_retry_loop_with_policy(
+        storage, session, cancel,
+        std::time::Duration::from_secs(1), 2_000, 300_000, 10,
+    ).await;
+}
+
+async fn room_outbox_retry_loop_with_policy(
+    storage: std::sync::Arc<Storage>,
+    session: RoomSenderSession,
+    cancel: CancellationToken,
+    poll: std::time::Duration,
+    base_backoff_ms: u64,
+    max_backoff_ms: u64,
+    max_attempts: u32,
+) {
+    let mut interval = tokio::time::interval(poll);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -1198,9 +1215,7 @@ async fn room_outbox_retry_loop(
             .as_millis() as u64;
         for row in rows {
             // updated_at_ms persists the backoff schedule across sleep/restart.
-            let delay = BASE_BACKOFF_MS
-                .saturating_mul(1u64 << row.retry_count.min(20))
-                .min(MAX_BACKOFF_MS);
+            let delay = room_outbox_retry_delay(row.retry_count, base_backoff_ms, max_backoff_ms);
             if row.retry_count > 0 && now.saturating_sub(row.updated_at_ms) < delay {
                 continue;
             }
@@ -1219,7 +1234,7 @@ async fn room_outbox_retry_loop(
             if !session.has_neighbors(&row.topic) {
                 continue;
             }
-            if row.retry_count >= MAX_ATTEMPTS {
+            if row.retry_count >= max_attempts {
                 if let Err(error) = storage.update_outgoing_delivery_state(row.event_id, "failed") {
                     tracing::warn!(
                         event_id = row.event_id,
@@ -1676,6 +1691,14 @@ mod tests {
     use super::{update_room_members, DesktopRuntime};
 
     #[test]
+    fn room_outbox_retry_backoff_is_exponential_and_capped() {
+        assert_eq!(super::room_outbox_retry_delay(0, 2_000, 300_000), 2_000);
+        assert_eq!(super::room_outbox_retry_delay(1, 2_000, 300_000), 4_000);
+        assert_eq!(super::room_outbox_retry_delay(3, 2_000, 300_000), 16_000);
+        assert_eq!(super::room_outbox_retry_delay(20, 2_000, 300_000), 300_000);
+    }
+
+    #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
         let topic = crate::TopicId::from_bytes([201; 32]);
@@ -1749,6 +1772,111 @@ mod tests {
             .expect("second broadcast succeeds");
         session.clear_recorded_broadcasts();
         assert!(recorder.lock().unwrap().is_empty());
+    }
+
+    async fn connected_outbox_runtimes(
+        sender_dir: &std::path::Path,
+        recipient_dir: &std::path::Path,
+        conversation: [u8; 32],
+    ) -> (DesktopRuntime, DesktopRuntime, iroh::PublicKey) {
+        use iroh::{address_lookup::memory::MemoryLookup, endpoint::presets, Endpoint, RelayMode};
+        async fn build(dir: &std::path::Path, key: iroh::SecretKey, lookup: MemoryLookup) -> DesktopRuntime {
+            let endpoint = Endpoint::builder(presets::Minimal).secret_key(key.clone())
+                .relay_mode(RelayMode::Disabled)
+                .bind_addr("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap()).unwrap().bind().await.unwrap();
+            endpoint.address_lookup().unwrap().add(lookup.clone());
+            lookup.set_endpoint_info(endpoint.addr());
+            let parts = super::DesktopRuntimeParts {
+                endpoint, secret_key: key, storage: std::sync::Arc::new(crate::storage::Storage::open(dir).unwrap()),
+                data_dir: dir.to_path_buf(), friends: crate::friends::FriendsStore::empty_at(dir),
+                file_offer_registry: std::sync::Arc::new(std::sync::Mutex::new(crate::file_offer::FileOfferRegistry::new())),
+                transfer_store: std::sync::Arc::new(crate::transfer_state_projection::TransferStateStore::new(16)),
+                outbound_item_labels: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            };
+            DesktopRuntime::start_with(parts).await.unwrap().0
+        }
+        let lookup = MemoryLookup::new();
+        let mut recipient = build(recipient_dir, iroh::SecretKey::from_bytes(&[0x52;32]), lookup.clone()).await;
+        let peer = recipient.endpoint().id();
+        recipient.join_room(conversation).await.unwrap();
+        let mut sender = build(sender_dir, iroh::SecretKey::from_bytes(&[0x51;32]), lookup).await;
+        sender.room_sender_session().set_bootstrap_peers_for_test(vec![peer]);
+        (sender, recipient, peer)
+    }
+
+    #[tokio::test]
+    async fn room_outbox_retry_worker_respects_backoff_and_preserves_pending_row_on_reconnect() {
+        let sender_dir = tempfile::tempdir().unwrap();
+        let recipient_dir = tempfile::tempdir().unwrap();
+        let conversation = [85u8; 32];
+        let (mut sender, mut recipient, _) = connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
+        let topic = crate::TopicId::from_bytes(conversation);
+        sender.application_commands().send_message(crate::application_commands::SendMessage {
+            idempotency_key: "retry-regression".into(), conversation_id: conversation,
+            text: "retry me".into(), thread_target: None,
+        });
+        let row = sender.storage().list_outgoing_for_topic(&topic).unwrap().remove(0);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let worker = tokio::spawn(super::room_outbox_retry_loop_with_policy(
+            std::sync::Arc::new(crate::storage::Storage::open(sender_dir.path()).unwrap()),
+            sender.room_sender_session(), cancel.clone(), std::time::Duration::from_millis(10), 50, 50, 10));
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if sender.storage().list_outgoing_for_topic(&topic).unwrap()[0].retry_count > 0 { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("worker retries connected pending row");
+        let pending = sender.storage().list_outgoing_for_topic(&topic).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].event_id, row.event_id);
+        assert_eq!(pending[0].delivery_state, "queued");
+        assert_ne!(sender.message_store().find_message_by_hash(&blake3::hash(&row.signed_bytes).into()).unwrap().unwrap().delivery_state, "delivered");
+        cancel.cancel(); worker.await.unwrap();
+        sender.stop().await.unwrap(); recipient.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn room_outbox_retry_worker_marks_failed_after_maximum_attempts() {
+        let sender_dir = tempfile::tempdir().unwrap();
+        let recipient_dir = tempfile::tempdir().unwrap();
+        let conversation = [86u8; 32];
+        let (mut sender, mut recipient, _) = connected_outbox_runtimes(sender_dir.path(), recipient_dir.path(), conversation).await;
+        let topic = crate::TopicId::from_bytes(conversation);
+        sender.application_commands().send_message(crate::application_commands::SendMessage {
+            idempotency_key: "failure-regression".into(), conversation_id: conversation,
+            text: "fail eventually".into(), thread_target: None,
+        });
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let worker = tokio::spawn(super::room_outbox_retry_loop_with_policy(
+            std::sync::Arc::new(crate::storage::Storage::open(sender_dir.path()).unwrap()),
+            sender.room_sender_session(), cancel.clone(), std::time::Duration::from_millis(10), 0, 0, 0));
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let rows = sender.storage().list_outgoing_for_topic(&topic).unwrap();
+                if rows.first().is_some_and(|row| row.delivery_state == "failed") { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("worker marks row Failed at attempt ceiling");
+        let row = sender.storage().list_outgoing_for_topic(&topic).unwrap().remove(0);
+        assert_eq!(row.delivery_state, "failed");
+        cancel.cancel(); worker.await.unwrap();
+        sender.stop().await.unwrap(); recipient.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn duplicate_canonical_message_insertion_keeps_one_recipient_visible_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let body = b"canonical duplicate";
+        let hash = *blake3::hash(body).as_bytes();
+        let conversation = [87u8; 32];
+        let sender = [88u8; 32];
+        let local = *runtime.endpoint().id().as_bytes();
+        let store = runtime.message_store();
+        assert!(store.insert_chat_message(&hash, &conversation, &sender, 1, "text", "same", Some(body), None, &local).unwrap());
+        assert!(!store.insert_chat_message(&hash, &conversation, &sender, 1, "text", "same", Some(body), None, &local).unwrap());
+        assert_eq!(store.get_messages_for_topic(&conversation, 10, 0).unwrap().len(), 1);
+        runtime.stop().await.unwrap();
     }
 
     #[tokio::test]
