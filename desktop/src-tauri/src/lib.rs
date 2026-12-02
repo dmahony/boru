@@ -34,6 +34,42 @@ fn list_peer_projections(state: State<'_, AppState>) -> Result<Vec<boru_core::di
     state.peer_projections.lock().map(|p| p.list()).map_err(|_| "peer projection lock poisoned".to_owned())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerProfileResponse { peer_id: String, relationship: String, projection: Option<boru_core::discovery_presence_projection::PeerProjection> }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerCommandRequest { peer_id: String }
+
+fn resolve_peer_command(runtime: &DesktopRuntime, peer_id: &str) -> Result<(iroh::PublicKey, boru_core::friends::FriendRelationship), bridge::AppError> {
+    let peer = iroh::PublicKey::from_str(peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "invalid public key".into() })?;
+    if peer.as_bytes() == runtime.endpoint().id().as_bytes() { return Err(bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "cannot target the local identity".into() }); }
+    let friends = boru_core::friends::FriendsStore::load_from_sqlite(runtime.storage(), runtime.data_dir());
+    let id = boru_core::friends::FriendId::from_public_key(peer);
+    let relationship = friends.get(&id).map(|r| r.relationship).unwrap_or_default();
+    if relationship == boru_core::friends::FriendRelationship::Blocked { return Err(bridge::AppError::Conflict); }
+    Ok((peer, relationship))
+}
+
+#[tauri::command]
+async fn get_peer_profile(state: State<'_, AppState>, request: PeerCommandRequest) -> Result<PeerProfileResponse, bridge::AppError> {
+    let projections = state.peer_projections.clone();
+    with_runtime(state, move |runtime| {
+        let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
+        let projection = projections.lock().map_err(db_error)?.get(&peer.to_string());
+        Ok(PeerProfileResponse { peer_id: peer.to_string(), relationship: format!("{relationship:?}").to_lowercase(), projection })
+    }).await
+}
+
+#[tauri::command]
+async fn start_direct_message(state: State<'_, AppState>, request: PeerCommandRequest) -> Result<String, bridge::AppError> {
+    with_runtime(state, move |runtime| {
+        let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
+        if relationship != boru_core::friends::FriendRelationship::Friends { return Err(bridge::AppError::Conflict); }
+        Ok(boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer).to_string())
+    }).await
+}
+
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventEnvelope {
@@ -140,6 +176,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         get_app_snapshot,
         replay_ui_events,
         list_peer_projections,
+        get_peer_profile,
+        start_direct_message,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
@@ -595,7 +633,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_peer_projections, get_peer_profile, start_direct_message, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
