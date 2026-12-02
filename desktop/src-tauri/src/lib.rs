@@ -23,6 +23,16 @@ use crate::identity::{IdentityState, StartupState};
 use tauri::{Emitter, Manager, State};
 
 const UI_EVENT: &str = "boru://ui-event";
+const PEER_UPDATE_EVENT: &str = "boru://peer-update";
+const DISCOVERY_EVENT: &str = "boru://discovery-update";
+const PEER_PROJECTION_EVENT: &str = "boru://peer-projection";
+
+type PeerProjectionStore = Arc<Mutex<boru_core::discovery_presence_projection::DiscoveryPresenceProjection>>;
+
+#[tauri::command]
+fn list_peer_projections(state: State<'_, AppState>) -> Result<Vec<boru_core::discovery_presence_projection::PeerProjection>, String> {
+    state.peer_projections.lock().map(|p| p.list()).map_err(|_| "peer projection lock poisoned".to_owned())
+}
 
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +109,7 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
     runtime: Arc<Mutex<Option<DesktopRuntime>>>,
+    peer_projections: PeerProjectionStore,
     pub(crate) tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
     pub(crate) whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
     pub(crate) whisper_events_rx: Arc<Mutex<Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<boru_core::whisper::WhisperEvent>>>>>>,
@@ -128,6 +139,7 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         ui_preferences::save_ui_preferences,
         get_app_snapshot,
         replay_ui_events,
+        list_peer_projections,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
@@ -573,6 +585,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
+            peer_projections: Arc::new(Mutex::new(Default::default())),
             tunnel_service: Arc::new(Mutex::new(None)),
             whisper_handle: Arc::new(Mutex::new(None)),
             whisper_events_rx: Arc::new(Mutex::new(None)),
@@ -604,7 +617,58 @@ pub fn run() {
                 let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
                 { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
                 let mut receiver = runtime.subscribe_sequenced_ui_events();
+                let mut peer_updates = runtime.subscribe_peer_updates();
+                let discovery_updates = runtime.subscribe_discovery_updates();
                 *runtime_state.lock().map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
+                let peer_handle = app.handle().clone();
+                let projection_store = app.state::<AppState>().peer_projections.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        match peer_updates.recv().await {
+                            Ok(update) => {
+                                let peer_id = update.peer_id.to_string();
+                                let now_ms = update.last_seen;
+                                if let Ok(mut projections) = projection_store.lock() {
+                                    if let Ok(snapshot) = projections.connectivity_update(&peer_id, update.status == boru_core::desktop_runtime::PeerStatus::Online, now_ms) {
+                                        let _ = peer_handle.emit(PEER_PROJECTION_EVENT, snapshot);
+                                    }
+                                }
+                                let _ = peer_handle.emit(PEER_UPDATE_EVENT, update);
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                });
+                if let Some(mut discovery_updates) = discovery_updates {
+                    let discovery_handle = app.handle().clone();
+                    let discovery_store = app.state::<AppState>().peer_projections.clone();
+                    tauri::async_runtime::spawn(async move {
+                        loop {
+                            match discovery_updates.recv().await {
+                                Ok(update) => {
+                                    use boru_core::discovery_presence_projection::DiscoveryEvent;
+                                    use boru_core::discovery_service::PeerUpdate as RuntimeDiscoveryUpdate;
+                                    let event = match update {
+                                        RuntimeDiscoveryUpdate::Seen { node_id, source } => {
+                                            let source = boru_core::discovery_presence_projection::discovery_source(source);
+                                            let peer_id = node_id.to_string();
+                                            if let Ok(mut projections) = discovery_store.lock() {
+                                                let _ = projections.discovered(&peer_id, source.clone(), unix_ms());
+                                            }
+                                            DiscoveryEvent::Seen { node_id: peer_id, source }
+                                        }
+                                        RuntimeDiscoveryUpdate::Advertised { node_id, advertised } => DiscoveryEvent::Advertised { node_id: node_id.to_string(), advertised: advertised.to_string() },
+                                        RuntimeDiscoveryUpdate::Expired { node_id } => DiscoveryEvent::Expired { node_id: node_id.to_string() },
+                                    };
+                                    let _ = discovery_handle.emit(DISCOVERY_EVENT, event);
+                                }
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                    });
+                }
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     loop { match receiver.recv().await {
@@ -641,6 +705,8 @@ pub fn run() {
         _ => {}
     });
 }
+
+fn unix_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default() }
 
 fn persist_window_geometry(handle: &tauri::AppHandle, geometry: ui_preferences::WindowGeometry) {
     let state = handle.state::<AppState>();
