@@ -81,3 +81,158 @@ fn accepted_uri_and_file_staging_paths_use_shared_ingress() {
     assert!(staging.confirm(&uri_meta.id).is_some());
     assert!(staging.confirm(&file_meta.id).is_some());
 }
+
+fn signed_invitation_for(
+    recipient: iroh::PublicKey,
+    topic: boru_core::TopicId,
+    bootstrap_peers: Vec<iroh::EndpointAddr>,
+) -> VerifiedInvitation {
+    use boru_core::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role};
+    use boru_core::chat_core::protocol::{ManagedRoomInvitationV2, Ticket};
+
+    let owner = iroh::SecretKey::from_bytes(&[0x71; 32]);
+    let admission = AuthorizationEvent::sign(
+        &owner,
+        topic,
+        1,
+        recipient,
+        AuthorizationAction::Admit { role: Role::Member },
+    )
+    .expect("sign admission event");
+    let encoded = ManagedRoomInvitationV2 {
+        version: 2,
+        ticket: Ticket::new(topic, bootstrap_peers),
+        bootstrap: AuthorizationBootstrap::sign(&owner, topic).expect("sign bootstrap"),
+        recipient,
+        events: vec![admission],
+    }
+    .encode()
+    .expect("encode valid invitation");
+    parse_invitation_uri(
+        &format!("boru://invite?ticket={}", encoded.replace(':', "%3A")),
+        recipient,
+    )
+    .expect("shared ingress verifies fixture")
+}
+
+#[tokio::test]
+async fn cancel_and_accept_room_invitation_enforce_side_effect_invariants() {
+    let harness = crate::tests::common::Harness::new().await;
+    let topic = boru_core::TopicId::from_bytes([0x3b; 32]);
+    let peer_a = iroh::SecretKey::from_bytes(&[0x81; 32]).public();
+    let peer_b = iroh::SecretKey::from_bytes(&[0x82; 32]).public();
+    let bootstrap_addrs = vec![
+        iroh::EndpointAddr::new(peer_a),
+        iroh::EndpointAddr::new(peer_b),
+    ];
+
+    let (local_id, session, storage) = {
+        let rt = harness.runtime();
+        let rt = rt.as_ref().expect("runtime active");
+        rt.invitation_acceptance_context()
+    };
+    let join_recorder = session.recorded_join_bootstraps();
+
+    // 1. Cancel/reject consumes the staged token once and leaves SQLite authorization
+    //    and room subscriptions completely untouched.
+    let cancel_meta = crate::stage_invitation(
+        &harness._fixture.state,
+        signed_invitation_for(local_id, topic, bootstrap_addrs.clone()),
+    )
+    .expect("stage invitation for cancel");
+    assert!(
+        harness
+            .invoke(
+                "cancel_room_invitation",
+                serde_json::json!({ "id": "stale-or-unknown-id" }),
+            )
+            .is_err(),
+        "cancelling an unknown ID must fail closed"
+    );
+    harness
+        .invoke(
+            "cancel_room_invitation",
+            serde_json::json!({ "id": cancel_meta.id }),
+        )
+        .expect("cancelling staged invitation succeeds once");
+    assert!(
+        harness
+            .invoke(
+                "cancel_room_invitation",
+                serde_json::json!({ "id": cancel_meta.id }),
+            )
+            .is_err(),
+        "duplicate cancel must fail closed"
+    );
+    assert!(
+        crate::accept_staged_invitation(&harness._fixture.state, &cancel_meta.id)
+            .await
+            .is_err(),
+        "cancelled invitation ID must not be accepted later"
+    );
+    assert_eq!(
+        storage.room_authorization_status(&topic).expect("auth status query"),
+        None,
+        "cancel/reject must leave SQLite room authorization untouched"
+    );
+    assert!(
+        storage
+            .load_room_authorization(&topic)
+            .expect("load auth")
+            .is_none(),
+        "cancel/reject must not persist authorization state"
+    );
+    assert!(
+        join_recorder.lock().unwrap().is_empty(),
+        "cancel/reject must not subscribe to any room"
+    );
+
+    // 2. Valid acceptance consumes once, joins the room with the verified typed bootstrap
+    //    peers, and persists SQLite room authorization; duplicate/stale acceptance fails closed.
+    let accept_meta = crate::stage_invitation(
+        &harness._fixture.state,
+        signed_invitation_for(local_id, topic, bootstrap_addrs),
+    )
+    .expect("stage invitation for accept");
+    assert!(
+        crate::accept_staged_invitation(&harness._fixture.state, "mismatched-id")
+            .await
+            .is_err(),
+        "mismatched ID must fail closed without consuming valid staged invite"
+    );
+    assert_eq!(
+        storage.room_authorization_status(&topic).expect("auth status"),
+        None
+    );
+    assert!(join_recorder.lock().unwrap().is_empty());
+
+    crate::accept_staged_invitation(&harness._fixture.state, &accept_meta.id)
+        .await
+        .expect("valid staged invitation is accepted");
+    assert_eq!(
+        storage
+            .room_authorization_status(&topic)
+            .expect("auth status")
+            .as_deref(),
+        Some("ready"),
+        "acceptance must persist verified SQLite room authorization"
+    );
+    let recorded_joins = join_recorder.lock().unwrap().clone();
+    assert_eq!(
+        recorded_joins,
+        vec![(topic, vec![peer_a, peer_b])],
+        "acceptance must join the room once using the verified typed bootstrap peers"
+    );
+
+    assert!(
+        crate::accept_staged_invitation(&harness._fixture.state, &accept_meta.id)
+            .await
+            .is_err(),
+        "consumed invitation ID must fail closed on replay"
+    );
+    assert_eq!(
+        join_recorder.lock().unwrap().len(),
+        1,
+        "replayed acceptance must not trigger another room join"
+    );
+}

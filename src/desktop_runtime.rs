@@ -56,6 +56,9 @@ pub struct DesktopRuntime {
     >,
     #[cfg(any(test, feature = "test-seam"))]
     broadcast_recorder: std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>>,
+    #[cfg(any(test, feature = "test-seam"))]
+    join_bootstrap_recorder:
+        std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<iroh::EndpointId>)>>>,
     room_pumps: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, tokio::task::JoinHandle<()>>>,
     >,
@@ -176,6 +179,9 @@ pub struct RoomSenderSession {
     >,
     #[cfg(any(test, feature = "test-seam"))]
     broadcast_recorder: std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>>,
+    #[cfg(any(test, feature = "test-seam"))]
+    join_bootstrap_recorder:
+        std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<iroh::EndpointId>)>>>,
     pumps: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, tokio::task::JoinHandle<()>>>,
     >,
@@ -225,6 +231,11 @@ impl RoomSenderSession {
         if self.senders.lock().await.contains_key(&topic) {
             return Ok(());
         }
+        #[cfg(any(test, feature = "test-seam"))]
+        self.join_bootstrap_recorder
+            .lock()
+            .expect("join bootstrap recorder poisoned")
+            .push((topic, bootstrap.clone()));
         let (sender, receiver) = self.gossip.subscribe(topic, bootstrap).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
@@ -273,6 +284,14 @@ impl RoomSenderSession {
         &self,
     ) -> std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>> {
         self.broadcast_recorder.clone()
+    }
+
+    /// Clone the shared test recorder containing joined topics and bootstrap peer lists.
+    #[cfg(any(test, feature = "test-seam"))]
+    pub fn recorded_join_bootstraps(
+        &self,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<iroh::EndpointId>)>>> {
+        self.join_bootstrap_recorder.clone()
     }
 
     /// Remove all captured broadcasts from the shared test recorder.
@@ -749,6 +768,8 @@ impl DesktopRuntime {
             )),
             #[cfg(any(test, feature = "test-seam"))]
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            #[cfg(any(test, feature = "test-seam"))]
+            join_bootstrap_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
@@ -892,6 +913,8 @@ impl DesktopRuntime {
             )),
             #[cfg(any(test, feature = "test-seam"))]
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            #[cfg(any(test, feature = "test-seam"))]
+            join_bootstrap_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
@@ -991,6 +1014,8 @@ impl DesktopRuntime {
             senders: self.room_senders.clone(),
             #[cfg(any(test, feature = "test-seam"))]
             broadcast_recorder: self.broadcast_recorder.clone(),
+            #[cfg(any(test, feature = "test-seam"))]
+            join_bootstrap_recorder: self.join_bootstrap_recorder.clone(),
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
             message_store: self.message_store.clone(),
