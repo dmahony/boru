@@ -547,13 +547,11 @@ pub(crate) enum CatalogueDownloadState {
     /// Download completed successfully — file is on disk.
     Completed {
         /// Filesystem path to the saved file.
-        #[expect(dead_code)]
         path: PathBuf,
     },
     /// Download failed with an error message.
     Failed(String),
     /// Download was cancelled.
-    #[expect(dead_code)]
     Cancelled,
 }
 
@@ -1847,6 +1845,35 @@ impl FilesState {
         });
         history.truncate(crate::downloading_view_model::MAX_INBOUND_HISTORY);
         self.inbound_history = history.into();
+    }
+}
+
+fn catalogue_download_state_from_row(
+    download: &boru_core::storage::Download,
+    completed_path: Option<&std::path::Path>,
+) -> CatalogueDownloadState {
+    match download.state.as_str() {
+        "queued" | "paused" => CatalogueDownloadState::Pending,
+        "resolving_peer" | "requesting_permission" | "downloading" | "verifying" => {
+            CatalogueDownloadState::Downloading {
+                bytes: download.bytes_downloaded,
+                total: Some(download.total_bytes),
+                speed: 0,
+            }
+        }
+        "complete" | "completed" => match completed_path {
+            Some(path) => CatalogueDownloadState::Completed { path: path.to_path_buf() },
+            None => CatalogueDownloadState::Failed(
+                "download completed but its destination path is unavailable".into(),
+            ),
+        },
+        "cancelled" => CatalogueDownloadState::Cancelled,
+        "failed" | "version_mismatch" => CatalogueDownloadState::Failed(
+            download.last_error.clone().unwrap_or_else(|| format!("download {}", download.state)),
+        ),
+        _ => CatalogueDownloadState::Failed(format!(
+            "unsupported persisted download state: {}", download.state
+        )),
     }
 }
 
@@ -6092,6 +6119,33 @@ impl IcedChat {
         page.into()
     }
 
+    /// Refresh catalogue download cards from durable worker rows. SQLite is
+    /// authoritative because the download worker runs independently of Iced.
+    pub(crate) fn refresh_catalogue_downloads_from_storage(&mut self) {
+        let Some(storage) = self.storage.as_ref() else { return; };
+        let Ok(downloads) = storage.list_downloads() else { return; };
+        let completed: HashMap<String, PathBuf> = storage
+            .list_completed_downloads()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|row| {
+                row.destination_path
+                    .map(PathBuf::from)
+                    .map(|path| (row.content_hash, path))
+            })
+            .collect();
+
+        for download in downloads {
+            let state = catalogue_download_state_from_row(
+                &download,
+                completed.get(&download.content_hash).map(PathBuf::as_path),
+            );
+            self.files_state
+                .catalogue_downloads
+                .insert(download.content_hash, state);
+        }
+    }
+
     /// State-layer update for the file-sharing dashboard (BORU-AUDIT-22
     /// spec step 5).
     ///
@@ -9887,6 +9941,71 @@ pub(crate) fn dashboard_sort_chip<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalogue_download_production_path_has_one_durable_handoff_and_worker_claim() {
+        let app_source = include_str!("../app.rs");
+        let files_source = include_str!("files.rs");
+        let files_production = &files_source[..files_source.rfind("#[cfg(test)]").unwrap()];
+        let runtime_source = include_str!("../../../desktop_runtime.rs");
+        assert_eq!(
+            app_source.matches("AppMessage::RequestFileDownload { .. } => self.update_files(message)").count(),
+            1,
+            "the Iced update dispatcher must route this action once",
+        );
+        assert_eq!(
+            files_production.matches("AppMessage::RequestFileDownload { peer, file } =>").count(),
+            1,
+            "the production handler must be unique",
+        );
+        assert_eq!(
+            files_production.matches("queue_download_descriptor(").count(),
+            1,
+            "the Iced handler must persist one durable descriptor, not start a competing inline download",
+        );
+        assert_eq!(
+            runtime_source.matches("claim_next_executable_download()").count(),
+            1,
+            "the runtime must have one production queue-claim loop",
+        );
+        assert!(app_source.contains("self.refresh_catalogue_downloads_from_storage();"));
+        assert!(files_production.contains("storage.list_downloads()"));
+        assert!(runtime_source.contains("worker_endpoint = runtime.endpoint"));
+        assert!(runtime_source.contains("worker_blobs: iroh_blobs::api::Store = handles.blobs.clone().into()"));
+    }
+
+    #[test]
+    fn durable_catalogue_download_rows_project_progress_and_completion() {
+        let row = boru_core::storage::Download {
+            id: 1,
+            content_hash: "a".repeat(64),
+            remote_peer: "peer".into(),
+            state: "downloading".into(),
+            bytes_downloaded: 17,
+            total_bytes: 100,
+            created_at_ms: 1,
+            updated_at_ms: 2,
+            last_error: None,
+            retry_count: 0,
+            next_retry_at_ms: None,
+        };
+        assert!(matches!(
+            catalogue_download_state_from_row(&row, None),
+            CatalogueDownloadState::Downloading { bytes: 17, total: Some(100), .. }
+        ));
+
+        let mut completed = row.clone();
+        completed.state = "completed".into();
+        let destination = std::path::Path::new("/tmp/catalogue-file");
+        assert!(matches!(
+            catalogue_download_state_from_row(&completed, Some(destination)),
+            CatalogueDownloadState::Completed { path } if path == destination
+        ));
+        assert!(matches!(
+            catalogue_download_state_from_row(&completed, None),
+            CatalogueDownloadState::Failed(_)
+        ));
+    }
 
     /// Build a fresh domain state with empty panels and dialogs.
     fn test_files_state() -> FilesState {

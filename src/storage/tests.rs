@@ -44,6 +44,7 @@ fn complete_download_descriptor_round_trips_after_reopen() {
     assert_eq!(saved_temp, temp_path);
     assert_eq!(saved_destination, destination);
     assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), None);
 }
 
 #[test]
