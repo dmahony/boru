@@ -196,9 +196,9 @@ pub fn verify_install_and_complete(
         return Err(error.context("database completion failed after publication; retained files for recovery").into());
     }
 
-    // Cleanup is best-effort after durable completion; a leftover temp hard
-    // link is harmless and can be removed by recovery/maintenance.
-    let _ = std::fs::remove_file(temp_path);
+    // Keep the staging name after completion. Removing it by path would be
+    // vulnerable to a name swap between publication and cleanup, potentially
+    // deleting an unrelated file. A later ownership-aware janitor may clean it.
 
     // Transfer durablly complete — emit the terminal completion event.
     TRANSFER_TELEMETRY.completion(download_id, verified.bytes, None);
