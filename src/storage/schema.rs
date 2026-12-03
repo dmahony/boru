@@ -1069,3 +1069,34 @@ impl super::Storage {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod durable_download_migration_tests {
+    use super::*;
+
+    #[test]
+    fn v30_backfills_legacy_downloads_as_non_executable() {
+        let storage = Storage::memory().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE downloads (
+                id INTEGER PRIMARY KEY, state TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
+                temp_path TEXT, destination_path TEXT
+             );
+             INSERT INTO downloads (id, state, created_at_ms, temp_path, destination_path)
+             VALUES (7, 'queued', 1, '/tmp/legacy.part', '/tmp/legacy.bin');",
+        ).unwrap();
+
+        storage.migrate_v30(&conn).unwrap();
+        let fields: (Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>) = conn
+            .query_row(
+                "SELECT shared_file_id, request_filename, expected_version, descriptor_size, descriptor_hash
+                 FROM downloads WHERE id = 7",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(fields, (None, None, None, None, None));
+    }
+}

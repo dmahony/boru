@@ -47,6 +47,68 @@ fn complete_download_descriptor_round_trips_after_reopen() {
 }
 
 #[test]
+fn restart_recovery_fails_closed_when_destination_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path()).unwrap();
+    let hash = blake3::hash(b"verified bytes").to_hex().to_string();
+    let peer = iroh::SecretKey::from_bytes(&[4; 32]).public().to_string();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "collision-file".into(), display_name: "collision.bin".into(),
+        description: None, mime_type: "application/octet-stream".into(), size_bytes: 14,
+        content_hash: hash.clone(), version_number: 1, updated_at_ms: 456,
+        collection_ids: vec![], children: vec![],
+    };
+    storage.put_file_object(&hash, 14, "application/octet-stream", "collision.bin", &[]).unwrap();
+    storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+    let download_dir = dir.path().join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+    let temp = download_dir.join(".collision.bin.part");
+    let destination = download_dir.join("collision.bin");
+    let id = storage.queue_download_descriptor(&file, &peer, &download_dir, &temp, &destination).unwrap();
+    storage.update_download_progress(id, 14, "verifying").unwrap();
+    std::fs::write(&temp, b"verified bytes").unwrap();
+    std::fs::write(&destination, b"foreign content").unwrap();
+
+    storage.recover_downloads_from_restart().unwrap();
+
+    let row = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(row.state, "failed");
+    assert!(row.last_error.as_deref().unwrap().contains("destination occupied"));
+    assert_eq!(std::fs::read(&destination).unwrap(), b"foreign content");
+    assert_eq!(std::fs::read(&temp).unwrap(), b"verified bytes");
+}
+
+#[test]
+fn restart_recovery_publishes_verified_staging_lease() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path()).unwrap();
+    let hash = blake3::hash(b"verified bytes").to_hex().to_string();
+    let peer = iroh::SecretKey::from_bytes(&[5; 32]).public().to_string();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "recovery-file".into(), display_name: "recovery.bin".into(),
+        description: None, mime_type: "application/octet-stream".into(), size_bytes: 14,
+        content_hash: hash.clone(), version_number: 1, updated_at_ms: 789,
+        collection_ids: vec![], children: vec![],
+    };
+    storage.put_file_object(&hash, 14, "application/octet-stream", "recovery.bin", &[]).unwrap();
+    storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+    let download_dir = dir.path().join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+    let temp = download_dir.join(".recovery.bin.part");
+    let destination = download_dir.join("recovery.bin");
+    let id = storage.queue_download_descriptor(&file, &peer, &download_dir, &temp, &destination).unwrap();
+    storage.update_download_progress(id, 14, "verifying").unwrap();
+    std::fs::write(&temp, b"verified bytes").unwrap();
+
+    storage.recover_downloads_from_restart().unwrap();
+
+    let row = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(row.state, "complete");
+    assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
+    assert!(crate::download::same_file_identity(&temp, &destination).unwrap());
+}
+
+#[test]
 fn queue_rejects_catalogue_descriptor_not_matching_verified_row() {
     let storage = Storage::memory().unwrap();
     let hash = "33".repeat(32);

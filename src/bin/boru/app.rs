@@ -4383,6 +4383,8 @@ pub(crate) enum AppMessage {
     /// File downloaded from a peer's shared profile — carries the saved path
     /// for the "Open" button.
     DownloadDonePeerFile(String, PathBuf),
+    /// A durable catalogue download was accepted by SQLite for the background worker.
+    DownloadQueued(String),
     /// Result of probing a verified local video for an asynchronous poster.
     PosterGenerated {
         identity: AttachmentOperationId,
@@ -8292,6 +8294,7 @@ impl IcedChat {
             AppMessage::FileSent(_) => "FileSent",
             AppMessage::DownloadDone(..) => "DownloadDone",
             AppMessage::DownloadDonePeerFile(..) => "DownloadDonePeerFile",
+            AppMessage::DownloadQueued(..) => "DownloadQueued",
             AppMessage::PosterGenerated { .. } => "PosterGenerated",
             AppMessage::VideoMetadataProbed { .. } => "VideoMetadataProbed",
             AppMessage::DownloadFailed(_) => "DownloadFailed",
@@ -12043,6 +12046,7 @@ impl IcedChat {
             | AppMessage::FileSent(_)
             | AppMessage::DownloadDone(..)
             | AppMessage::DownloadDonePeerFile(..)
+            | AppMessage::DownloadQueued(..)
             | AppMessage::PosterGenerated { .. }
             | AppMessage::VideoMetadataProbed { .. }
             | AppMessage::DownloadFailed(_)

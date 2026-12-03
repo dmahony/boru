@@ -123,7 +123,7 @@ pub fn verify_download_file(
 
 /// Return true only when both paths name the same filesystem object.
 /// On platforms without a stable file identity API, recovery fails closed.
-fn same_file_identity(left: &Path, right: &Path) -> Result<bool> {
+pub(crate) fn same_file_identity(left: &Path, right: &Path) -> Result<bool> {
     let left_metadata = match std::fs::metadata(left) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -225,6 +225,19 @@ mod tests {
     }
 
     #[test]
+    fn verified_file_is_atomically_published_and_completed() {
+        let (_dir, path, hash) = fixture(b"verified bytes");
+        let destination = path.parent().unwrap().join("final.bin");
+        let storage = Storage::memory().unwrap();
+        storage.put_file_object(&hash, 14, "application/octet-stream", "final.bin", &[]).unwrap();
+        let id = storage.create_download(&hash, &iroh::SecretKey::from_bytes(&[1; 32]).public().to_string(), 14).unwrap();
+        verify_install_and_complete(&storage, id, &path, &destination, 14, &hash).unwrap();
+        assert_eq!(storage.get_download(id).unwrap().unwrap().state, "complete");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
+        assert!(same_file_identity(&path, &destination).unwrap());
+    }
+
+    #[test]
     fn valid_transfer_is_verified() {
         let (_dir, path, hash) = fixture(b"verified bytes");
         let result = verify_download_file(&path, 14, &hash).unwrap();
@@ -288,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn database_failure_after_rename_rolls_back_installation() {
+    fn database_failure_after_publication_retains_recovery_files() {
         let (_dir, path, hash) = fixture(b"verified bytes");
         let destination = path.parent().unwrap().join("final.bin");
         let storage = Storage::memory().unwrap();

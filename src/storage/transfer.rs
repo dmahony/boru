@@ -1306,7 +1306,8 @@ impl super::Storage {
                 }
                 "downloading" => self.set_download_state_for_recovery(row.id, "paused")?,
                 "verifying" => {
-                    let destination_valid = row.destination_path.as_deref().is_some_and(|path| {
+                    let destination_exists = row.destination_path.as_deref().is_some_and(|path| Path::new(path).exists());
+                    let temp_valid = row.temp_path.as_deref().is_some_and(|path| {
                         Path::new(path).is_file()
                             && crate::download::verify_download_file(
                                 path,
@@ -1315,30 +1316,28 @@ impl super::Storage {
                             )
                             .is_ok()
                     });
-                    let temp_valid = !destination_valid
-                        && row.temp_path.as_deref().is_some_and(|path| {
-                            Path::new(path).is_file()
-                                && crate::download::verify_download_file(
-                                    path,
-                                    row.total_bytes,
-                                    &row.content_hash,
-                                )
-                                .is_ok()
-                        });
-                    if destination_valid || temp_valid {
-                        if destination_valid {
-                            if let Some(temp) = row.temp_path.as_deref() {
-                                if Path::new(temp).is_file() {
-                                    let _ = std::fs::remove_file(temp);
-                                }
-                            }
-                        } else if let (Some(temp), Some(destination)) =
-                            (row.temp_path.as_deref(), row.destination_path.as_deref())
-                        {
-                            std::fs::rename(temp, destination)
-                                .std_context("install verified download during recovery")?;
+                    let publication = match (
+                        row.temp_path.as_deref(),
+                        row.destination_path.as_deref(),
+                        temp_valid,
+                        destination_exists,
+                    ) {
+                        (Some(temp), Some(destination), true, false) => {
+                            std::fs::hard_link(temp, destination)
+                                .std_context("publish verified download during recovery")?;
+                            true
                         }
+                        (Some(temp), Some(destination), true, true) => {
+                            crate::download::same_file_identity(Path::new(temp), Path::new(destination))?
+                        }
+                        (_, Some(_destination), false, true) => false,
+                        (_, _, false, _) => false,
+                        _ => false,
+                    };
+                    if publication {
                         self.complete_download(row.id, row.total_bytes)?;
+                    } else if destination_exists {
+                        self.fail_download(row.id, "destination occupied during restart recovery; refusing to replace it", None)?;
                     } else {
                         self.set_download_state_for_recovery(row.id, "downloading")?;
                     }
