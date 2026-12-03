@@ -471,7 +471,7 @@ pub(crate) struct SettingsCachedKey {
     hidden_rooms: Vec<SettingsHiddenRoomRow>,
 }
 
-#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct ProfileIdentityCacheKey {
     local_label: String,
     public_key: String,
@@ -480,6 +480,30 @@ pub(crate) struct ProfileIdentityCacheKey {
     profile_image_identifier: Option<String>,
     profile_image_ticket: Option<String>,
     has_profile_image: bool,
+}
+
+impl PartialEq for ProfileIdentityCacheKey {
+    fn eq(&self, other: &Self) -> bool {
+        // Editable text changes on every keystroke. Keep the lazy widget key
+        // stable so iced preserves the text inputs' state and keyboard focus.
+        self.public_key == other.public_key
+            && self.friend_id_copied == other.friend_id_copied
+            && self.profile_image_identifier == other.profile_image_identifier
+            && self.profile_image_ticket == other.profile_image_ticket
+            && self.has_profile_image == other.has_profile_image
+    }
+}
+
+impl Eq for ProfileIdentityCacheKey {}
+
+impl std::hash::Hash for ProfileIdentityCacheKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.public_key.hash(state);
+        self.friend_id_copied.hash(state);
+        self.profile_image_identifier.hash(state);
+        self.profile_image_ticket.hash(state);
+        self.has_profile_image.hash(state);
+    }
 }
 
 impl IcedChat {
@@ -2205,8 +2229,8 @@ impl IcedChat {
             AppMessage::SetNickname(name) => {
                 self.local_label = name.clone();
                 self.profile_store.profile_mut().display_name = name;
-                // The local label feeds the Settings identity card.
-                self.invalidate_prewarm(&[Screen::Settings]);
+                // The local label feeds the Settings identity card. Keep its
+                // lazy key stable during typing so focus is retained.
                 // Persist the display name so it survives restarts.
                 self.persist_settings_task()
             }
@@ -3419,6 +3443,31 @@ mod tests {
 
     fn state() -> SettingsState {
         SettingsState::new(&AppSettings::default(), None, None, None, String::new())
+    }
+
+    #[test]
+    fn profile_identity_cache_key_ignores_editable_text_to_preserve_focus() {
+        use std::hash::{Hash, Hasher};
+
+        let key = |local_label: &str, bio: &str| ProfileIdentityCacheKey {
+            local_label: local_label.into(),
+            public_key: "public-key".into(),
+            friend_id_copied: false,
+            bio: bio.into(),
+            profile_image_identifier: None,
+            profile_image_ticket: None,
+            has_profile_image: false,
+        };
+        let before = key("A", "b");
+        let after = key("Ada", "bio text");
+        assert_eq!(before, after);
+
+        let hash = |value: &ProfileIdentityCacheKey| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&before), hash(&after));
     }
 
     #[test]
