@@ -7619,6 +7619,13 @@ impl IcedChat {
                 }
                 iced::Task::none()
             }
+            AppMessage::DownloadQueued(name) => {
+                self.files_state.catalogue_downloads.insert(
+                    name,
+                    CatalogueDownloadState::Pending,
+                );
+                iced::Task::none()
+            }
             AppMessage::DownloadDonePeerFile(name, path) => {
                 // Transition to Completed if initiated by a GUI test action.
                 if let Some(action_id) = self.pending_download_action.take() {
@@ -9583,114 +9590,70 @@ impl IcedChat {
                 iced::Task::none()
             }
             AppMessage::RequestFileDownload { peer, file } => {
-                // Transition to AppMessageHandled if initiated by a GUI test action.
-                // Keep the action_id stored — it's consumed when the download
-                // completes (DownloadDonePeerFile or DownloadFailed).
                 if let Some(ref action_id) = self.pending_download_action {
-                    let _ = self
-                        .gui_action_history
-                        .set_state(action_id, GuiActionState::AppMessageHandled);
+                    let _ = self.gui_action_history.set_state(action_id, GuiActionState::AppMessageHandled);
                 }
-                let display_name = file.display_name.clone();
+                let name = file.display_name.clone();
                 let content_hash = file.content_hash.clone();
-                // FS-20 security hardening: backend-authoritative gate. The
-                // verified, stored catalogue decides whether this download may
-                // start — not UI state. A stale in-memory row for a file the
-                // backend no longer advertises is refused with the backend's
-                // reason. (When storage is unavailable the legacy behaviour is
-                // preserved; there is no backend state to enforce.)
                 if let Some(storage) = self.storage.as_ref() {
-                    if let Err(e) = boru_core::download_initiation::validate_download_request(
-                        storage,
-                        &file.content_hash,
-                        &peer.to_string(),
+                    if let Err(error) = boru_core::download_initiation::validate_download_request(
+                        storage, &file.content_hash, &peer.to_string(),
                     ) {
                         self.files_state.catalogue_downloads.insert(
                             content_hash,
-                            CatalogueDownloadState::Failed(e.to_string()),
+                            CatalogueDownloadState::Failed(error.to_string()),
                         );
-                        self.push_system(format!("Download blocked: {e}"));
+                        self.push_system(format!("Download blocked: {error}"));
                         return iced::Task::none();
                     }
+                    self.files_state.catalogue_downloads.insert(
+                        content_hash.clone(), CatalogueDownloadState::Pending,
+                    );
+                    let storage = storage.clone();
+                    let directory = self.files_state.boru_downloads_dir.clone();
+                    let file_for_queue = file.clone();
+                    let peer_string = peer.to_string();
+                    let hash_for_error = content_hash.clone();
+                    return iced::Task::perform(async move {
+                        tokio::fs::create_dir_all(&directory).await
+                            .map_err(|e| format!("create download directory: {e}"))?;
+                        let destination = boru_core::safe_destination::safe_destination_path(
+                            &directory, &file_for_queue.display_name, &file_for_queue.content_hash,
+                        ).map_err(|e| format!("unsafe download destination: {e}"))?;
+                        let lease_id = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_err(|e| format!("system clock before Unix epoch: {e}"))?
+                            .as_nanos();
+                        let staging = directory.join(format!(
+                            ".boru-stage-{}-{lease_id}.part",
+                            file_for_queue.content_hash,
+                        ));
+                        // The create-new file is the durable staging lease. Its exact path is
+                        // committed with the descriptor before the worker can claim the row.
+                        tokio::fs::OpenOptions::new().write(true).create_new(true).open(&staging).await
+                            .map_err(|e| format!("reserve durable staging lease: {e}"))?;
+                        let queue_storage = storage.clone();
+                        let file_for_db = file_for_queue.clone();
+                        let dir_for_db = directory.clone();
+                        let staging_for_db = staging.clone();
+                        let destination_for_db = destination.clone();
+                        queue_storage.run_blocking("catalogue_download.queue_descriptor", move |s| {
+                            s.queue_download_descriptor(
+                                &file_for_db, &peer_string, &dir_for_db,
+                                &staging_for_db, &destination_for_db,
+                            ).map_err(|e| n0_error::anyerr!("queue durable download: {e}"))
+                        }).await.map_err(|e| format!("queue durable download: {e}"))?;
+                        Ok::<_, String>(())
+                    }, move |result| match result {
+                        Ok(()) => AppMessage::DownloadQueued(hash_for_error),
+                        Err(error) => AppMessage::DownloadFailed(format!("{name} : {error}")),
+                    });
                 }
-                self.files_state.catalogue_downloads
-                    .insert(content_hash.clone(), CatalogueDownloadState::Pending);
-                // Clone the shared state needed for the async download task.
-                let endpoint = self.endpoint.clone();
-                let blob_store = self.blob_store.clone();
-                let neighbors = self.neighbors.clone();
-                let dl_dir = self.files_state.boru_downloads_dir.clone();
-                let progress_queue = self.files_state.download_progress_queue.clone();
-                let dn_for_err = display_name.clone();
-                let content_hash = file.content_hash.clone();
-                let size_bytes = file.size_bytes;
-                // If size_bytes is 0 (unknown/uncached metadata), pass None
-                // to avoid an immediate "blob too large" failure on the first byte.
-                let max_bytes = if size_bytes > 0 {
-                    Some(size_bytes)
-                } else {
-                    None
-                };
-                iced::Task::perform(
-                    async move {
-                        let _ = tokio::fs::create_dir_all(&dl_dir).await;
-                        let hash: iroh_blobs::Hash = content_hash
-                            .parse()
-                            .map_err(|e| format!("Invalid content hash: {e}"))?;
-                        let candidates =
-                            boru_core::chat_core::download_candidates(peer, &neighbors);
-                        // FS-20 hardening: derive the destination through the
-                        // shared safe-destination helper (strip separators,
-                        // reject traversal) even though the catalogue
-                        // validation already rejects unsafe names.  Falls
-                        // back to a content-hash stem when the display name
-                        // is empty or reserved.  BORU-AUDIT-21: reservation
-                        // fuses validation + atomic creation (O_EXCL).
-                        let mut destination = match boru_core::safe_destination::reserve_download_destination(
-                            &dl_dir,
-                            &display_name,
-                            &content_hash,
-                            boru_core::safe_destination::OverwritePolicy::KeepBoth,
-                        )
-                        .map_err(|e| format!("Unsafe download name: {e}"))?
-                        {
-                            boru_core::safe_destination::Reservation::Use(dest) => dest,
-                            boru_core::safe_destination::Reservation::Skip => {
-                                return Err("Download skipped: destination name already exists".into());
-                            }
-                        };
-                        let kind = boru_core::chat_callbacks::TransferKind::File;
-                        download_blob_to_file(
-                            &blob_store,
-                            &endpoint,
-                            hash,
-                            candidates,
-                            display_name.clone(),
-                            kind,
-                            &mut destination,
-                            Some(&content_hash),
-                            {
-                                let queue = progress_queue.clone();
-                                move |ev| {
-                                    if let Ok(mut q) = queue.lock() {
-                                        q.push_back(ev);
-                                    }
-                                }
-                            },
-                            max_bytes,
-                        )
-                        .await
-                        .map_err(|e| format!("Download failed: {e}"))?;
-                        let save_path = destination
-                            .publish()
-                            .map_err(|e| format!("Publish failed: {e}"))?;
-                        Ok::<_, String>((display_name, save_path))
-                    },
-                    move |r| match r {
-                        Ok((name, path)) => AppMessage::DownloadDonePeerFile(name, path),
-                        Err(e) => AppMessage::DownloadFailed(format!("{} : {e}", dn_for_err)),
-                    },
-                )
+                self.files_state.catalogue_downloads.insert(
+                    content_hash,
+                    CatalogueDownloadState::Failed("durable download storage is unavailable".into()),
+                );
+                iced::Task::none()
             }
             // update() only dispatches the files variants here; other
             // variants can never reach this method (defensive catch-all).
