@@ -14,11 +14,27 @@ libfuzzer-sys = "0.4"
 path = ".."
 features = ["net"]
 
+[dependencies.iroh]
+version = "1"
+default-features = false
+features = ["tls-ring"]
+
 [[bin]]
 name = "invitation_ingress"
 path = "fuzz_targets/invitation_ingress.rs"
 test = false
 doc = false
 bench = false
+
+[patch.crates-io]
+iroh = { path = "../patched/iroh" }
+iroh-dns = { path = "../patched/iroh-dns" }
+iroh-relay = { path = "../patched/iroh-relay" }
+irpc = { path = "../patched/irpc" }
+mainline = { path = "../patched/mainline" }
+distributed-topic-tracker = { path = "../patched/distributed-topic-tracker" }
+n0-mainline = { path = "../patched/n0-mainline" }
+noq-udp = { path = "../patched/noq-udp" }
+p2panda-encryption = { path = "../patched/p2panda-encryption" }
 
 [workspace]
