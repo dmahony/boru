@@ -121,6 +121,31 @@ pub fn verify_download_file(
     })
 }
 
+/// Return true only when both paths name the same filesystem object.
+/// On platforms without a stable file identity API, recovery fails closed.
+fn same_file_identity(left: &Path, right: &Path) -> Result<bool> {
+    let left_metadata = match std::fs::metadata(left) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("inspect download staging file identity"),
+    };
+    let right_metadata = match std::fs::metadata(right) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("inspect download destination identity"),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(left_metadata.dev() == right_metadata.dev() && left_metadata.ino() == right_metadata.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (left_metadata, right_metadata);
+        Ok(false)
+    }
+}
+
 /// Verify a temporary file, atomically publish it without replacing an existing
 /// destination, then mark the download complete. The temporary file must share
 /// the destination directory so hard-link publication stays on one filesystem.
@@ -144,16 +169,20 @@ pub fn verify_install_and_complete(
         ));
     }
 
-    // create-if-absent is atomic and does not modify an existing destination.
-    // Keep the verified temp entry until DB completion so a restart can
-    // reconcile a crash after publication.
-    std::fs::hard_link(temp_path, destination).with_context(|| {
-        format!(
-            "atomically publish verified download without replacement {} -> {}",
-            temp_path.display(),
-            destination.display()
-        )
-    })?;
+    // A prior attempt may have published the hard link and crashed before the
+    // database completion transaction. Reconcile only when both names resolve
+    // to the same underlying file; equal bytes alone cannot prove ownership.
+    let already_published = same_file_identity(temp_path, destination)?;
+    if !already_published {
+        // create-if-absent is atomic and does not modify an existing destination.
+        std::fs::hard_link(temp_path, destination).with_context(|| {
+            format!(
+                "atomically publish verified download without replacement {} -> {}",
+                temp_path.display(),
+                destination.display()
+            )
+        })?;
+    }
 
     if let Err(error) = storage.complete_download(download_id, verified.bytes) {
         TRANSFER_TELEMETRY.failure(
@@ -271,6 +300,21 @@ mod tests {
         assert!(error.to_string().contains("completion failed after publication"));
         assert!(path.exists(), "temp file is retained for recovery");
         assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
+    }
+
+    #[test]
+    fn retry_reconciles_our_published_pair_without_relinking() {
+        let (_dir, path, hash) = fixture(b"verified bytes");
+        let destination = path.parent().unwrap().join("final.bin");
+        let storage = Storage::memory().unwrap();
+
+        let first = verify_install_and_complete(&storage, 999, &path, &destination, 14, &hash)
+            .unwrap_err();
+        assert!(first.to_string().contains("completion failed after publication"));
+        let retry = verify_install_and_complete(&storage, 999, &path, &destination, 14, &hash)
+            .unwrap_err();
+        assert!(retry.to_string().contains("completion failed after publication"));
+        assert!(same_file_identity(&path, &destination).unwrap());
     }
 
     #[test]
