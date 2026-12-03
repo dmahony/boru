@@ -28,6 +28,11 @@
 
 ## Commands run in this task
 
+- `git status --short --branch && git rev-parse HEAD && git log -1 --oneline` — clean task branch `wt/t_d69d3ede`, HEAD `2f66b8220fdb771523bfe4b15b63ba30cebec729`.
+- `git diff --check HEAD^ HEAD && git ls-files fuzz` — exit 0; invitation fuzz target is tracked at `fuzz/fuzz_targets/invitation_ingress.rs`.
+- `cargo test --lib --features net invitation_ingress --no-fail-fast` — local attempt timed out at the tool's 420-second limit; no completion/test count produced. This does not supersede the recorded DEBSRV run above (4 passed).
+- `cargo fuzz --version` — unavailable locally (`no such command: fuzz`); the prior DEBSRV cargo-fuzz attempt and unusable nightly probes are recorded above.
+
 - `git status --short --branch && git rev-parse --short HEAD` — task branch `wt/t_d69d3ede`, initially `a9a1751d6`; ledger was pre-existing untracked work and preserved.
 - `git -C /home/dan/iroh-gossip-chat/.worktrees/t_7ca16c8a status --short && git -C ... log --oneline -4` — confirmed sibling audit tree has local source/lock edits; used only the specified committed integration SHA, not its dirty delta.
 - `git -C /home/dan/iroh-gossip-chat/.worktrees/t_293c8238 status --short && git -C ... log --oneline -4 && git -C ... diff -- desktop/src/main.tsx` — reviewed finalized verifier commit `87bff45ff` and small correction (clear staged item only after successful invoke); applied that task-scoped UI fix.
