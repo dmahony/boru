@@ -24,7 +24,7 @@
 | Legacy/unsigned invitations rejected over URI and file-open | BLOCKED (runtime) | Existing core tests cover rejection payloads; no complete URI plus actual file-open path test was run. |
 | Invitation secrets/full tickets absent from logs | BLOCKED (runtime) | Code review/unit DTO verifies metadata-only staged payload; no integrated runtime log capture/audit was run. |
 | Existing CLI behavior documented and usable | PASS (preservation only) | Integration leaves canonical Iced CLI `open`/`join` parsing unchanged. No separate CLI invocation/round-trip acceptance was run on DEBSRV. |
-| Overall BRT-057 acceptance | BLOCKED / NOT ACCEPTED | Multiple mandatory runtime and fuzz checks remain unrun; therefore no acceptance pass is claimed. |
+| Overall BRT-057 acceptance | BLOCKED / NOT ACCEPTED | Mandatory native runtime, adversarial, side-effect, secret-log, and CLI round-trip checks remain unrun; therefore no acceptance pass is claimed. The bounded 1,000-run fuzz target did pass, as recorded above. |
 
 ## Commands run in this task
 
