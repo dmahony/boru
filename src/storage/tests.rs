@@ -18,6 +18,34 @@ fn local_profile_text_authorization_and_reload() {
 }
 
 #[test]
+fn dm_thread_and_ordered_messages_restore_after_storage_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let conversation_id = [0xD4; 32];
+    let sender_sk = iroh::SecretKey::generate();
+    let sender = sender_sk.public();
+    let recipient_identity = iroh::SecretKey::generate().public();
+    let recipient = MailboxPublicKey { identity: recipient_identity, encryption: [0; 32] };
+    {
+        let storage = Storage::open(dir.path()).unwrap();
+        storage.queue_outgoing_dm(conversation_id, sender, "thread-first", "first", recipient, &sender_sk).unwrap();
+        storage.queue_outgoing_dm(conversation_id, sender, "thread-second", "second", recipient, &sender_sk).unwrap();
+        let threads = storage.list_dm_conversations().unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].conversation_id, conversation_id);
+        assert_eq!(threads[0].peer, recipient_identity);
+    }
+    let storage = Storage::open(dir.path()).unwrap();
+    let threads = storage.list_dm_conversations().unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].conversation_id, conversation_id);
+    let messages = storage.list_dm_messages(conversation_id, 0, None).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages.iter().map(|row| row.plaintext.as_slice()).collect::<Vec<_>>(), vec![b"first".as_slice(), b"second".as_slice()]);
+    assert_eq!(messages.iter().map(|row| row.sequence).collect::<Vec<_>>(), vec![1, 2]);
+    assert!(storage.get_dm_outbox(&messages[0].message_id).unwrap().is_some());
+}
+
+#[test]
 fn outgoing_admission_allocates_sequential_ids_in_sqlite() {
     let storage = Storage::memory().unwrap();
     let topic = crate::TopicId::from_bytes([7; 32]);

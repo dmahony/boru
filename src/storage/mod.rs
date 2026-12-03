@@ -631,6 +631,15 @@ pub struct DmMessageRow {
     pub created_at_ms: u64,
 }
 
+/// Persisted direct-message conversation catalog entry.
+#[allow(missing_docs)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmConversationRow {
+    pub conversation_id: [u8; 32],
+    pub peer: PublicKey,
+    pub created_at_ms: u64,
+}
+
 #[allow(missing_docs)]
 #[derive(Debug, Clone)]
 pub struct DmOutboxRow {
