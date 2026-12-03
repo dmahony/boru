@@ -4745,6 +4745,8 @@ pub(crate) enum AppMessage {
     AccentColorCancelled,
     /// Update the local display name (nickname).
     SetNickname(String),
+    /// Update the editable local profile bio.
+    SetProfileBio(String),
 
     /// Window was resized — carries the new logical width and height.
     /// Both dimensions feed the canonical responsive layout model.
@@ -6191,6 +6193,7 @@ impl IcedChat {
             file_indexer,
         );
         let profile_store = load_profile_store(&data_dir, local_public, storage.as_ref());
+        let profile_bio_input = profile_store.profile().bio.clone();
         Self {
             screen: Screen::ChatList,
             keep_running: app_settings.keep_running,
@@ -6491,6 +6494,7 @@ impl IcedChat {
                 profile_image_handle,
                 profile_image_ticket,
                 profile_image_identifier,
+                profile_bio_input,
             ),
             iced_diagnostics,
             gui_action_rx,
@@ -8465,6 +8469,7 @@ impl IcedChat {
             AppMessage::AccentColorSelected(_) => "AccentColorSelected",
             AppMessage::AccentColorCancelled => "AccentColorCancelled",
             AppMessage::SetNickname(_) => "SetNickname",
+            AppMessage::SetProfileBio(_) => "SetProfileBio",
 
             AppMessage::WindowCloseRequested => "WindowCloseRequested",
             AppMessage::WindowResized { .. } => "WindowResized",
@@ -12069,7 +12074,9 @@ impl IcedChat {
             | AppMessage::DownloadFailed(_)
             | AppMessage::DownloadProgress(_) => self.update_files(message),
             AppMessage::SaveProfile => {
-                let profile = self.profile_store.profile();
+                let profile = self.profile_store.profile_mut();
+                profile.display_name = self.local_label.clone();
+                profile.bio = self.settings_state.profile_bio_input.clone();
                 if let Some(storage) = self.storage.as_ref() {
                     if let Err(error) = storage.save_local_profile_text(
                         &self.local_public, &profile.user_id,
@@ -13935,6 +13942,7 @@ impl IcedChat {
             | AppMessage::AccentColorSelected(_)
             | AppMessage::AccentColorCancelled
             | AppMessage::SetNickname(_)
+            | AppMessage::SetProfileBio(_)
             | AppMessage::SetChatTextSize(_) => self.update_settings(message),
             // ── Dev UI theme watcher (BORU-UI-06) ───────────────────
             AppMessage::UiThemeReloaded { generation, result } => {

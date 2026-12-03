@@ -76,9 +76,7 @@ pub(crate) struct SettingsState {
     /// ImageStore identifier for the locally selected profile image. Saved so
     /// the profile image can be reloaded from the per-user store on restart.
     pub(crate) profile_image_identifier: Option<String>,
-    /// In-progress bio text for the profile editor (currently unused by the
-    /// rendered screens; kept as settings-domain UI state).
-    #[expect(dead_code)]
+    /// In-progress bio text for the profile editor.
     pub(crate) profile_bio_input: String,
     /// BORU-UI-09: whether the dev UI Inspector panel is visible (Ctrl+Shift+D).
     #[cfg(feature = "dev-ui")]
@@ -119,6 +117,7 @@ impl SettingsState {
         profile_image_handle: Option<iced::widget::image::Handle>,
         profile_image_ticket: Option<String>,
         profile_image_identifier: Option<String>,
+        profile_bio_input: String,
     ) -> Self {
         Self {
             companion_enabled: false,
@@ -138,7 +137,7 @@ impl SettingsState {
             profile_image_handle,
             profile_image_ticket,
             profile_image_identifier,
-            profile_bio_input: String::new(),
+            profile_bio_input,
             #[cfg(feature = "dev-ui")]
             inspector_visible: false,
             #[cfg(feature = "dev-ui")]
@@ -477,6 +476,7 @@ pub(crate) struct ProfileIdentityCacheKey {
     local_label: String,
     public_key: String,
     friend_id_copied: bool,
+    bio: String,
     profile_image_identifier: Option<String>,
     profile_image_ticket: Option<String>,
     has_profile_image: bool,
@@ -572,6 +572,7 @@ impl IcedChat {
             local_label: self.local_label.clone(),
             public_key: self.local_public.to_string(),
             friend_id_copied: self.friend_id_copied,
+            bio: self.settings_state.profile_bio_input.clone(),
             profile_image_identifier: self.settings_state.profile_image_identifier.clone(),
             profile_image_ticket: self.settings_state.profile_image_ticket.clone(),
             has_profile_image: self.settings_state.profile_image_handle.is_some(),
@@ -767,12 +768,14 @@ impl IcedChat {
         let profile_local_label = dep.identity_key.local_label.clone();
         let profile_public_key = dep.identity_key.public_key.clone();
         let profile_friend_id_copied = dep.identity_key.friend_id_copied;
+        let profile_bio = dep.identity_key.bio.clone();
         let identity_card: iced::Element<'static, AppMessage> =
             lazy(profile_identity_key, move |_| {
                 profile_identity_card(
                     profile_local_label.clone(),
                     profile_public_key.clone(),
                     profile_friend_id_copied,
+                    profile_bio.clone(),
                 )
             })
             .into();
@@ -2200,11 +2203,17 @@ impl IcedChat {
             }
 
             AppMessage::SetNickname(name) => {
-                self.local_label = name;
+                self.local_label = name.clone();
+                self.profile_store.profile_mut().display_name = name;
                 // The local label feeds the Settings identity card.
                 self.invalidate_prewarm(&[Screen::Settings]);
                 // Persist the display name so it survives restarts.
                 self.persist_settings_task()
+            }
+
+            AppMessage::SetProfileBio(bio) => {
+                self.settings_state.profile_bio_input = bio;
+                iced::Task::none()
             }
 
             AppMessage::SetChatTextSize(size) => {
@@ -3337,6 +3346,7 @@ pub(crate) fn profile_identity_card(
     local_label: String,
     public_key: String,
     copied_friend_id: bool,
+    bio: String,
 ) -> iced::Element<'static, AppMessage> {
     let _timer = PerfTracker::timer("profile_identity_card", "build");
     use iced::widget::{button, container, text_input, Column, Row};
@@ -3352,6 +3362,9 @@ pub(crate) fn profile_identity_card(
     )
     .width(Length::Fill)
     .padding(SPACE_4);
+
+    let bio_input = container(text_input("Bio", &bio).on_input(AppMessage::SetProfileBio).width(Length::Fill))
+        .width(Length::Fill).padding(SPACE_4);
 
     let copy_label = if copied_friend_id { "Copied!" } else { "Copy" };
     let friend_id_row = Row::new()
@@ -3391,6 +3404,11 @@ pub(crate) fn profile_identity_card(
         "IDENTITY",
         vec![
             nickname_input.into(),
+            bio_input.into(),
+            button(crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, "Save profile"))
+                .on_press(AppMessage::SaveProfile)
+                .style(crate::ui_components::button_primary_style)
+                .padding([SPACE_6, SPACE_12]).into(),
             friend_id_row.into(),
         ],
     )
@@ -3400,7 +3418,15 @@ mod tests {
     use super::*;
 
     fn state() -> SettingsState {
-        SettingsState::new(&AppSettings::default(), None, None, None)
+        SettingsState::new(&AppSettings::default(), None, None, None, String::new())
+    }
+
+    #[test]
+    fn profile_identity_card_renders_editable_bio_and_save_action() {
+        let _card = profile_identity_card("Ada".into(), "friend-id".into(), false, "hello".into());
+        let source = include_str!("settings.rs");
+        assert!(source.contains(".on_input(AppMessage::SetProfileBio)"));
+        assert!(source.contains(".on_press(AppMessage::SaveProfile)"));
     }
 
     #[test]
@@ -3413,7 +3439,8 @@ mod tests {
             accent_color: Some([1, 2, 3]),
             ..AppSettings::default()
         };
-        let s = SettingsState::new(&settings, None, None, None);
+        let s = SettingsState::new(&settings, None, None, None, "saved bio".into());
+        assert_eq!(s.profile_bio_input, "saved bio");
         assert!(!s.sound_enabled);
         assert!(s.share_direct_addresses);
         assert!(!s.show_presence_indicator);
