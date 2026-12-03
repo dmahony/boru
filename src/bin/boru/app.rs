@@ -13170,6 +13170,7 @@ impl IcedChat {
                         "pruned stale direct file offers"
                     );
                 }
+                self.refresh_catalogue_downloads_from_storage();
                 self.refresh_missing_downloads();
                 // Re-broadcast an active short-code announcement so receivers
                 // that join the rendezvous topic late can still pick it up
