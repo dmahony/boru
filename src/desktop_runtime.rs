@@ -74,7 +74,64 @@ pub struct DesktopRuntime {
     profile_lock: Option<ProfileLock>,
     cancellation: CancellationToken,
     workers: JoinSet<()>,
+    download_workers: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<i64, (CancellationToken, tokio::task::JoinHandle<()>)>>>,
+    download_control_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
     stopped: bool,
+}
+
+/// Cloneable async controls for runtime-owned durable downloads.
+#[derive(Clone, Debug)]
+pub struct DownloadControlHandle {
+    workers: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<i64, (CancellationToken, tokio::task::JoinHandle<()>)>>>,
+    storage: std::sync::Arc<Storage>,
+    control_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl DownloadControlHandle {
+    /// Stop and join a selected worker before marking its row paused.
+    pub async fn pause(&self, download_id: i64) -> Result<()> {
+        let _control = self.control_lock.lock().await;
+        let entry = self.workers.lock().await.remove(&download_id);
+        if let Some((token, handle)) = entry {
+            token.cancel();
+            handle.await.context("join paused download worker")?;
+        }
+        self.storage.pause_download(download_id).map_err(|e| anyhow::anyhow!("pause download: {e}"))
+    }
+
+    /// Stop and join a selected worker, delete only its staging file, and persist cancellation.
+    pub async fn cancel(&self, download_id: i64) -> Result<()> {
+        let _control = self.control_lock.lock().await;
+        let entry = self.workers.lock().await.remove(&download_id);
+        if let Some((token, handle)) = entry {
+            token.cancel();
+            handle.await.context("join cancelled download worker")?;
+        }
+        let row = self.storage.get_download(download_id)
+            .map_err(|e| anyhow::anyhow!("read download before cancel: {e}"))?
+            .ok_or_else(|| anyhow::anyhow!("download not found"))?;
+        anyhow::ensure!(!matches!(row.state.as_str(), "complete" | "completed" | "failed" | "version_mismatch"),
+            "cannot cancel terminal download in state {}", row.state);
+        if let Some((_request, _dir, temp_path, _destination)) = self.storage
+            .get_download_execution_descriptor(download_id).map_err(|e| anyhow::anyhow!("read download descriptor: {e}"))? {
+            match std::fs::remove_file(&temp_path) {
+                Ok(()) => {},
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e).context("remove cancelled download staging file"),
+            }
+        }
+        self.storage.cancel_download(download_id).map_err(|e| anyhow::anyhow!("cancel download: {e}"))
+    }
+
+    /// Await termination of every active download worker.
+    pub async fn join_all(&self) {
+        let _control = self.control_lock.lock().await;
+        let workers = std::mem::take(&mut *self.workers.lock().await);
+        for (_, (token, handle)) in workers {
+            token.cancel();
+            let _ = handle.await;
+        }
+    }
 }
 
 /// Inputs required to build the production protocol graph around the caller's endpoint.
@@ -752,6 +809,8 @@ impl DesktopRuntime {
             profile_lock: None,
             cancellation: CancellationToken::new(),
             workers: JoinSet::new(),
+            download_workers: Default::default(),
+            download_control_lock: Default::default(),
             stopped: false,
         };
         let handles = DesktopRuntimeHandles {
@@ -803,6 +862,82 @@ impl DesktopRuntime {
                 local_public,
                 Some(cancel),
             )
+        });
+        // Recover interrupted transfers before the executor starts claiming rows.
+        // Recovery validates any staged/published bytes and preserves the recorded destination.
+        runtime.storage.recover_downloads_from_restart()
+            .context("recover durable downloads during runtime startup")?;
+        let worker_storage = runtime.storage.clone();
+        let worker_endpoint = runtime.endpoint.as_ref().expect("endpoint installed").clone();
+        let worker_blobs: iroh_blobs::api::Store = handles.blobs.clone().into();
+        let worker_local = local_public;
+        let download_workers = runtime.download_workers.clone();
+        runtime.spawn_worker(move |cancel| async move {
+            let limiter = std::sync::Arc::new(crate::download_limits::DownloadLimiter::new(
+                crate::download_limits::DownloadLimitsConfig::default(),
+            ));
+            loop {
+                if cancel.is_cancelled() { break; }
+                let mut active = download_workers.lock().await;
+                active.retain(|_, (_, handle)| !handle.is_finished());
+                let claimed = match worker_storage.claim_next_executable_download() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        drop(active);
+                        tracing::warn!(%error, "durable download queue claim failed");
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        continue;
+                    }
+                };
+                let Some(download_id) = claimed else {
+                    drop(active);
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
+                    }
+                    continue;
+                };
+                let worker_token = cancel.child_token();
+                let task_token = worker_token.clone();
+                let storage = worker_storage.clone();
+                let endpoint = worker_endpoint.clone();
+                let blobs = worker_blobs.clone();
+                let local = worker_local;
+                let limiter = limiter.clone();
+                let handle = tokio::spawn(async move {
+                    let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let flag_for_cancel = cancel_flag.clone();
+                    let cancel_watch = task_token.clone();
+                    let watcher = tokio::spawn(async move {
+                        cancel_watch.cancelled().await;
+                        flag_for_cancel.store(true, std::sync::atomic::Ordering::Release);
+                    });
+                    let result = async {
+                        let (request, _download_dir, temp_path, destination_path) = storage
+                            .get_download_execution_descriptor(download_id)?
+                            .ok_or_else(|| anyhow::anyhow!("download descriptor or paths are unsupported"))?;
+                        let row = storage.get_download(download_id)?
+                            .ok_or_else(|| anyhow::anyhow!("claimed download row disappeared"))?;
+                        let peer: iroh::PublicKey = row.remote_peer.parse()
+                            .context("invalid persisted download peer")?;
+                        crate::download_manager::execute_download(
+                            &storage, &endpoint, &blobs, &local, download_id, request,
+                            vec![peer], temp_path, destination_path, &limiter, cancel_flag,
+                            crate::blob_transfer::BlobTransferConfig::default(), |_| {},
+                        ).await
+                    }.await;
+                    watcher.abort();
+                    if let Err(error) = result {
+                        tracing::warn!(download_id, %error, "durable download execution failed");
+                        if let Ok(Some(row)) = storage.get_download(download_id) {
+                            if row.state != "failed" && row.state != "complete" && row.state != "cancelled" && row.state != "paused" {
+                                let _ = storage.fail_download(download_id, &format!("{error:#}"), None);
+                            }
+                        }
+                    }
+                });
+                active.insert(download_id, (worker_token, handle));
+            }
         });
         Ok((runtime, handles))
     }
@@ -897,6 +1032,8 @@ impl DesktopRuntime {
             profile_lock: Some(profile_lock),
             cancellation: CancellationToken::new(),
             workers: JoinSet::new(),
+            download_workers: Default::default(),
+            download_control_lock: Default::default(),
             stopped: false,
         })
     }
@@ -986,6 +1123,62 @@ impl DesktopRuntime {
                 sequenced_tx: self.sequenced_event_tx.clone(),
             },
         }
+    }
+
+    /// Clone an owned handle to durable download controls.
+    pub fn download_control_handle(&self) -> DownloadControlHandle {
+        DownloadControlHandle { workers: self.download_workers.clone(), storage: self.storage.clone(), control_lock: self.download_control_lock.clone() }
+    }
+
+    /// Admit a catalogue download using caller-selected, already-reserved paths.
+    /// The queue row is written only when the descriptor still matches the
+    /// verified catalogue row persisted by the runtime's storage layer.
+    pub fn queue_file_download(
+        &self,
+        file: &crate::catalogue_model::RemoteSharedFile,
+        peer: iroh::PublicKey,
+        download_dir: &Path,
+        temp_path: &Path,
+        destination_path: &Path,
+    ) -> Result<i64> {
+        file.validate().context("validate remote catalogue file")?;
+        anyhow::ensure!(!file.is_folder(), "folder downloads are not supported by the single-file executor");
+        self.storage.queue_download_descriptor(
+            file, &peer.to_string(), download_dir, temp_path, destination_path,
+        ).map_err(|e| anyhow::anyhow!("admit durable download: {e}"))
+    }
+
+    /// Read one durable download row, including its persisted state and progress.
+    pub fn download_status(&self, download_id: i64) -> Result<Option<crate::storage::Download>> {
+        self.storage.get_download(download_id)
+            .map_err(|error| anyhow::anyhow!("read download status: {error}"))
+    }
+
+    /// List durable download rows for desktop command surfaces.
+    pub fn download_statuses(&self) -> Result<Vec<crate::storage::Download>> {
+        self.storage.list_downloads()
+            .map_err(|error| anyhow::anyhow!("list download status: {error}"))
+    }
+
+    /// Pause an active durable transfer without discarding verified staging.
+    pub async fn pause_file_download(&self, download_id: i64) -> Result<()> {
+        self.download_control_handle().pause(download_id).await
+    }
+
+    /// Cancel an active durable transfer and remove its staging file.
+    pub async fn cancel_file_download(&self, download_id: i64) -> Result<()> {
+        self.download_control_handle().cancel(download_id).await
+    }
+
+    /// Retry a paused or failed durable download with its persisted unsigned
+    /// descriptor. Requeueing makes the normal dispatcher explicitly claim the
+    /// selected row and resolve the peer and permission again.
+    pub fn resume_file_download(&self, download_id: i64) -> Result<()> {
+        let descriptor = self.storage.get_download_execution_descriptor(download_id)
+            .map_err(|error| anyhow::anyhow!("read download descriptor: {error}"))?;
+        anyhow::ensure!(descriptor.is_some(), "download has no complete durable executable descriptor");
+        self.storage.requeue_download_for_retry(download_id)
+            .map_err(|error| anyhow::anyhow!("retry download: {error}"))
     }
 
     /// Access the shared SQLite store.
@@ -1112,6 +1305,7 @@ impl DesktopRuntime {
             }
         }
         while self.workers.join_next().await.is_some() {}
+        self.download_control_handle().join_all().await;
         self.room_members.lock().unwrap().clear();
         if let Some(endpoint) = self.endpoint.take() {
             endpoint.close().await;
@@ -1898,5 +2092,80 @@ mod tests {
             config_body.contains("AddrFilter::unfiltered()"),
             "publish_direct_addresses must select the unfiltered DHT address filter"
         );
+    }
+
+    #[tokio::test]
+    async fn download_controls_are_per_id_and_join_before_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let controls = runtime.download_control_handle();
+        let storage = runtime.storage();
+        let hash = "55".repeat(32);
+        storage.put_file_object(&hash, 1, "application/octet-stream", "pause.bin", &[]).unwrap();
+        let peer = iroh::SecretKey::generate().public().to_string();
+        let id = storage.create_download(&hash, &peer, 1).unwrap();
+        let other_id = storage.create_download(&hash, &peer, 1).unwrap();
+        let stopped_a = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped_b = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for (id, flag) in [(id, stopped_a.clone()), (other_id, stopped_b.clone())] {
+            let token = tokio_util::sync::CancellationToken::new();
+            let task_token = token.clone();
+            let task_storage = storage.clone();
+            let handle = tokio::spawn(async move {
+                task_token.cancelled().await;
+                assert_eq!(task_storage.get_download(id).unwrap().unwrap().state, "queued");
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            controls.workers.lock().await.insert(id, (token, handle));
+        }
+        controls.pause(id).await.unwrap();
+        assert!(stopped_a.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!stopped_b.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(storage.get_download(id).unwrap().unwrap().state, "paused");
+        assert_eq!(storage.get_download(other_id).unwrap().unwrap().state, "queued");
+        runtime.stop().await.unwrap();
+        assert!(stopped_b.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn cancel_waits_for_selected_worker_before_storage_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let controls = runtime.download_control_handle();
+        let storage = runtime.storage();
+        let peer = iroh::SecretKey::generate().public().to_string();
+        let hash = blake3::hash(b"abc").to_hex().to_string();
+        storage.put_file_object(&hash, 3, "application/octet-stream", "cancel.bin", b"abc").unwrap();
+        let file = crate::catalogue_model::RemoteSharedFile {
+            shared_file_id: "cancel-fixture".into(), display_name: "cancel.bin".into(), description: None,
+            mime_type: "application/octet-stream".into(), size_bytes: 3, content_hash: hash.clone(),
+            version_number: 1, updated_at_ms: 1, collection_ids: vec![], children: vec![],
+        };
+        storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+        let temp = dir.path().join(".cancel.bin.part");
+        let id = storage.queue_download_descriptor(&file, &peer, dir.path(), &temp, &dir.path().join("cancel.bin")).unwrap();
+        std::fs::write(&temp, b"partial").unwrap();
+        let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let token = tokio_util::sync::CancellationToken::new();
+        let task_token = token.clone();
+        let task_stopped = stopped.clone();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            task_token.cancelled().await;
+            release_rx.await.unwrap();
+            task_stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        controls.workers.lock().await.insert(id, (token, handle));
+        let cancel_controls = controls.clone();
+        let cancel = tokio::spawn(async move { cancel_controls.cancel(id).await });
+        tokio::task::yield_now().await;
+        assert!(temp.exists(), "staging must remain until the worker has terminated");
+        assert_eq!(storage.get_download(id).unwrap().unwrap().state, "queued");
+        release_tx.send(()).unwrap();
+        cancel.await.unwrap().unwrap();
+        assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!temp.exists());
+        assert_eq!(storage.get_download(id).unwrap().unwrap().state, "cancelled");
+        runtime.stop().await.unwrap();
     }
 }
