@@ -804,6 +804,10 @@ impl DesktopRuntime {
                 Some(cancel),
             )
         });
+        // Recover interrupted transfers before the executor starts claiming rows.
+        // Recovery validates any staged/published bytes and preserves the recorded destination.
+        runtime.storage.recover_downloads_from_restart()
+            .context("recover durable downloads during runtime startup")?;
         let worker_storage = runtime.storage.clone();
         let worker_endpoint = runtime.endpoint.as_ref().expect("endpoint installed").clone();
         let worker_blobs: iroh_blobs::api::Store = handles.blobs.clone().into();
@@ -1054,6 +1058,40 @@ impl DesktopRuntime {
         self.storage.queue_download_descriptor(
             file, &peer.to_string(), download_dir, temp_path, destination_path,
         ).map_err(|e| anyhow::anyhow!("admit durable download: {e}"))
+    }
+
+    /// Read one durable download row, including its persisted state and progress.
+    pub fn download_status(&self, download_id: i64) -> Result<Option<crate::storage::Download>> {
+        self.storage.get_download(download_id)
+            .map_err(|error| anyhow::anyhow!("read download status: {error}"))
+    }
+
+    /// List durable download rows for desktop command surfaces.
+    pub fn download_statuses(&self) -> Result<Vec<crate::storage::Download>> {
+        self.storage.list_downloads()
+            .map_err(|error| anyhow::anyhow!("list download status: {error}"))
+    }
+
+    /// Pause is not yet supported by the runtime-owned executor: changing only
+    /// the database state would leave an active network transfer running.
+    pub fn pause_file_download(&self, _download_id: i64) -> Result<()> {
+        anyhow::bail!("pausing an active durable transfer is not supported yet")
+    }
+
+    /// Cancellation is not yet supported by the runtime-owned executor: it
+    /// requires signaling and joining the active per-download worker.
+    pub fn cancel_file_download(&self, _download_id: i64) -> Result<()> {
+        anyhow::bail!("cancelling an active durable transfer is not supported yet")
+    }
+
+    /// Retry a paused durable download. Failed/unsupported rows are not
+    /// silently reset; callers receive the storage state-machine error.
+    pub fn resume_file_download(&self, download_id: i64) -> Result<()> {
+        let descriptor = self.storage.get_download_execution_descriptor(download_id)
+            .map_err(|error| anyhow::anyhow!("read download descriptor: {error}"))?;
+        anyhow::ensure!(descriptor.is_some(), "download has no durable executable descriptor");
+        self.storage.resume_download(download_id)
+            .map_err(|error| anyhow::anyhow!("resume download: {error}"))
     }
 
     /// Access the shared SQLite store.
