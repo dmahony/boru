@@ -1425,6 +1425,28 @@ impl super::Storage {
         .std_context("pause download")?;
         Ok(())
     }
+    /// Requeue one explicitly selected paused/failed row after validating its
+    /// complete unsigned execution descriptor. The normal dispatcher then claims
+    /// it and resolves peer/authorization afresh.
+    pub fn requeue_download_for_retry(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_ms() as i64;
+        let updated = conn.execute(
+            "UPDATE downloads SET state = 'queued', last_error = NULL,
+                    next_retry_at_ms = NULL, updated_at_ms = ?1
+             WHERE id = ?2 AND state IN ('paused', 'failed')
+               AND shared_file_id IS NOT NULL AND request_filename IS NOT NULL
+               AND expected_version IS NOT NULL AND descriptor_size IS NOT NULL
+               AND descriptor_hash = content_hash AND temp_path IS NOT NULL
+               AND destination_path IS NOT NULL",
+            params![now, id],
+        ).std_context("requeue durable download retry")?;
+        if updated != 1 {
+            return Err(anyhow!("download is not retryable or has no complete unsigned descriptor").into());
+        }
+        Ok(())
+    }
+
     /// Begin a truthful resume of a paused download.
     ///
     /// Resuming never jumps directly back to byte transfer. The worker must
