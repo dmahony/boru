@@ -45,6 +45,23 @@ fn complete_download_descriptor_round_trips_after_reopen() {
     assert_eq!(saved_destination, destination);
     assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
     assert_eq!(reopened.claim_next_executable_download().unwrap(), None);
+    reopened.fail_download(id, "test transient failure", None).unwrap();
+    reopened.requeue_download_for_retry(id).unwrap();
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+    reopened.pause_download(id).unwrap();
+    reopened.requeue_download_for_retry(id).unwrap();
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+}
+
+#[test]
+fn retry_rejects_legacy_descriptor_rows() {
+    let storage = Storage::memory().unwrap();
+    let hash = "44".repeat(32);
+    storage.put_file_object(&hash, 3, "application/octet-stream", "old.bin", &[]).unwrap();
+    let id = storage.create_download(&hash, &iroh::SecretKey::from_bytes(&[8; 32]).public().to_string(), 3).unwrap();
+    storage.pause_download(id).unwrap();
+    assert!(storage.requeue_download_for_retry(id).is_err());
+    assert_eq!(storage.get_download(id).unwrap().unwrap().state, "paused");
 }
 
 #[test]
