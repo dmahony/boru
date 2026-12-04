@@ -9668,40 +9668,13 @@ impl IcedChat {
                     let file_for_queue = file.clone();
                     let peer_string = peer.to_string();
                     let hash_for_error = content_hash.clone();
-                    return iced::Task::perform(async move {
-                        tokio::fs::create_dir_all(&directory).await
-                            .map_err(|e| format!("create download directory: {e}"))?;
-                        let destination = boru_core::safe_destination::safe_destination_path(
-                            &directory, &file_for_queue.display_name, &file_for_queue.content_hash,
-                        ).map_err(|e| format!("unsafe download destination: {e}"))?;
-                        let lease_id = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_err(|e| format!("system clock before Unix epoch: {e}"))?
-                            .as_nanos();
-                        let staging = directory.join(format!(
-                            ".boru-stage-{}-{lease_id}.part",
-                            file_for_queue.content_hash,
-                        ));
-                        // The create-new file is the durable staging lease. Its exact path is
-                        // committed with the descriptor before the worker can claim the row.
-                        tokio::fs::OpenOptions::new().write(true).create_new(true).open(&staging).await
-                            .map_err(|e| format!("reserve durable staging lease: {e}"))?;
-                        let queue_storage = storage.clone();
-                        let file_for_db = file_for_queue.clone();
-                        let dir_for_db = directory.clone();
-                        let staging_for_db = staging.clone();
-                        let destination_for_db = destination.clone();
-                        queue_storage.run_blocking("catalogue_download.queue_descriptor", move |s| {
-                            s.queue_download_descriptor(
-                                &file_for_db, &peer_string, &dir_for_db,
-                                &staging_for_db, &destination_for_db,
-                            ).map_err(|e| n0_error::anyerr!("queue durable download: {e}"))
-                        }).await.map_err(|e| format!("queue durable download: {e}"))?;
-                        Ok::<_, String>(())
-                    }, move |result| match result {
-                        Ok(()) => AppMessage::DownloadQueued(hash_for_error),
-                        Err(error) => AppMessage::DownloadFailed(format!("{name} : {error}")),
-                    });
+                    return iced::Task::perform(
+                        queue_catalogue_download(storage, directory, file_for_queue, peer_string),
+                        move |result| match result {
+                            Ok(()) => AppMessage::DownloadQueued(hash_for_error),
+                            Err(error) => AppMessage::DownloadFailed(format!("{name} : {error}")),
+                        },
+                    );
                 }
                 self.files_state.catalogue_downloads.insert(
                     content_hash,
@@ -9716,6 +9689,48 @@ impl IcedChat {
     }
 }
 
+
+/// Reserve a staging path and admit the catalogue descriptor using the same
+/// future scheduled by the production Iced RequestFileDownload handler.
+async fn queue_catalogue_download(
+    storage: boru_core::storage::Storage,
+    directory: PathBuf,
+    file: boru_core::catalogue_model::RemoteSharedFile,
+    peer: String,
+) -> Result<(), String> {
+    tokio::fs::create_dir_all(&directory)
+        .await
+        .map_err(|e| format!("create download directory: {e}"))?;
+    let destination = boru_core::safe_destination::safe_destination_path(
+        &directory, &file.display_name, &file.content_hash,
+    ).map_err(|e| format!("unsafe download destination: {e}"))?;
+    let lease_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| format!("system clock before Unix epoch: {e}"))?
+        .as_nanos();
+    let staging = directory.join(format!(".boru-stage-{}-{lease_id}.part", file.content_hash));
+    // The create-new file is the durable staging lease. Its exact path is
+    // committed with the descriptor before the worker can claim the row.
+    tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staging)
+        .await
+        .map_err(|e| format!("reserve durable staging lease: {e}"))?;
+    let dir_for_db = directory.clone();
+    let staging_for_db = staging.clone();
+    let destination_for_db = destination.clone();
+    storage
+        .run_blocking("catalogue_download.queue_descriptor", move |s| {
+            s.queue_download_descriptor(
+                &file, &peer, &dir_for_db, &staging_for_db, &destination_for_db,
+            )
+            .map_err(|e| n0_error::anyerr!("queue durable download: {e}"))
+        })
+        .await
+        .map_err(|e| format!("queue durable download: {e}"))?;
+    Ok(())
+}
 
 /// Resolve the durable `downloads` row for a short activity `transfer_id`.
 ///
@@ -9959,6 +9974,11 @@ mod tests {
             "the production handler must be unique",
         );
         assert_eq!(
+            files_production.matches("queue_catalogue_download(storage, directory, file_for_queue, peer_string)").count(),
+            1,
+            "the single Iced route must invoke the tested durable admission future",
+        );
+        assert_eq!(
             files_production.matches("queue_download_descriptor(").count(),
             1,
             "the Iced handler must persist one durable descriptor, not start a competing inline download",
@@ -9972,6 +9992,51 @@ mod tests {
         assert!(files_production.contains("storage.list_downloads()"));
         assert!(runtime_source.contains("worker_endpoint = runtime.endpoint"));
         assert!(runtime_source.contains("worker_blobs: iroh_blobs::api::Store = handles.blobs.clone().into()"));
+    }
+
+    #[tokio::test]
+    async fn production_catalogue_admission_is_claimed_once_by_worker_storage() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloads = temp.path().join("downloads");
+        let storage = boru_core::storage::Storage::memory().unwrap();
+        let bytes = b"catalogue-worker-fixture";
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        let peer = iroh::SecretKey::from_bytes(&[19; 32]).public().to_string();
+        let file = boru_core::catalogue_model::RemoteSharedFile {
+            shared_file_id: "iced-worker-fixture".into(),
+            display_name: "worker-fixture.bin".into(),
+            description: None,
+            mime_type: "application/octet-stream".into(),
+            size_bytes: bytes.len() as u64,
+            content_hash: hash.clone(),
+            version_number: 1,
+            updated_at_ms: 123,
+            collection_ids: vec![],
+            children: vec![],
+        };
+        storage.put_file_object(
+            &hash, bytes.len() as u64, "application/octet-stream", &file.display_name, &[],
+        ).unwrap();
+        storage.upsert_shared_file(
+            &hash, &peer, &file.shared_file_id, &file.display_name, None, true,
+        ).unwrap();
+
+        // This is the exact future invoked by RequestFileDownload in production.
+        queue_catalogue_download(storage.clone(), downloads.clone(), file, peer)
+            .await
+            .unwrap();
+
+        let rows = storage.list_downloads().unwrap();
+        assert_eq!(rows.len(), 1);
+        let id = rows[0].id;
+        assert_eq!(storage.claim_next_executable_download().unwrap(), Some(id));
+        assert_eq!(storage.claim_next_executable_download().unwrap(), None);
+        let (_, _, staging, destination) = storage
+            .get_download_execution_descriptor(id)
+            .unwrap()
+            .expect("admitted descriptor is executable");
+        assert!(staging.exists(), "durable staging lease must exist before worker claim");
+        assert_eq!(destination, downloads.join("worker-fixture.bin"));
     }
 
     #[test]
