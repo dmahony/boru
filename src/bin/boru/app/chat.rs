@@ -8887,7 +8887,16 @@ impl IcedChat {
                         peer.fmt_short().to_string(),
                     ));
                 self.try_save_friends();
-                iced::Task::done(AppMessage::OpenRoom(topic))
+                // Preserve the ordinary OpenRoom path, but apply its synchronous
+                // active/cached selection immediately. Only the slow subscription
+                // path needs to be queued for a later RoomOpened event.
+                if (topic == self.topic && self.sender.is_some())
+                    || self.conversations.contains_key(&topic)
+                {
+                    self.update(AppMessage::OpenRoom(topic))
+                } else {
+                    iced::Task::done(AppMessage::OpenRoom(topic))
+                }
             }
 
             AppMessage::SelectConversation(topic) => {
