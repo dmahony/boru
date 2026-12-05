@@ -367,6 +367,8 @@ pub struct RemoteCatalogueMeta {
 pub struct RemoteSharedFileRow {
     /// Content hash of the file.
     pub content_hash: String,
+    /// Stable shared-file identifier from the remote catalogue.
+    pub shared_file_id: String,
     /// Display filename from the remote catalogue.
     pub display_filename: String,
     /// MIME type hint.

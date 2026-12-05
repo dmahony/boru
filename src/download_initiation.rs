@@ -242,7 +242,7 @@ pub fn initiate_download(
 
     // ── Check 3: No conflicting download exists ────────────────────────
     // Conflicting means: the download is in a terminal or active state
-    // (complete, completed, failed, version_mismatch, queued, resolving_peer,
+    // (complete, completed, version_mismatch, queued, resolving_peer,
     // requesting_permission, downloading, verifying).  Paused and cancelled
     // are not conflicts.
     let existing = storage
@@ -281,9 +281,29 @@ pub fn initiate_download(
 
     // ── All checks passed — create the download ────────────────────────
     let size = known_size.unwrap_or(file_entry.size_bytes);
+    let expected_content_hash = hex::decode(&file_entry.content_hash)
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .ok_or_else(|| InitiateDownloadError::FileMetadataInvalid {
+            content_hash: content_hash.to_string(),
+            reason: "catalogue content hash is not a 32-byte BLAKE3 hash".to_string(),
+        })?;
+    let request = crate::file_access_protocol::FileAccessRequest {
+        filename: file_entry.display_filename.clone(),
+        expected_size: size,
+        shared_file_id: file_entry.shared_file_id.clone(),
+        expected_content_hash,
+        expected_version: 0,
+    };
     let download_id = storage
         .create_download(content_hash, remote_peer, size)
         .expect("create_download should succeed after all prechecks passed");
+    storage
+        .set_download_request_metadata(download_id, &request)
+        .map_err(|error| InitiateDownloadError::FileMetadataInvalid {
+            content_hash: content_hash.to_string(),
+            reason: format!("could not persist authorized request metadata: {error}"),
+        })?;
 
     info!(
         download_id,

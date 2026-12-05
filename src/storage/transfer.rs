@@ -1219,6 +1219,30 @@ impl super::Storage {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Persist the stable request inputs needed to obtain a fresh authorization after restart.
+    pub fn set_download_request_metadata(
+        &self,
+        id: i64,
+        request: &crate::file_access_protocol::FileAccessRequest,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS download_request_metadata (download_id INTEGER PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE, request_json TEXT NOT NULL);")
+            .std_context("create download request metadata table")?;
+        let json = serde_json::to_string(request).std_context("serialize download request metadata")?;
+        conn.execute("INSERT INTO download_request_metadata(download_id, request_json) VALUES (?1, ?2) ON CONFLICT(download_id) DO UPDATE SET request_json=excluded.request_json", params![id, json])
+            .std_context("persist download request metadata")?;
+        Ok(())
+    }
+    /// Load durable authorization inputs for a queued/retried download.
+    pub fn get_download_request_metadata(&self, id: i64) -> Result<Option<crate::file_access_protocol::FileAccessRequest>> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS download_request_metadata (download_id INTEGER PRIMARY KEY REFERENCES downloads(id) ON DELETE CASCADE, request_json TEXT NOT NULL);")
+            .std_context("create download request metadata table")?;
+        conn.query_row("SELECT request_json FROM download_request_metadata WHERE download_id=?1", params![id], |row| row.get::<_, String>(0))
+            .optional().std_context("read download request metadata")?
+            .map(|json| serde_json::from_str(&json).std_context("parse download request metadata"))
+            .transpose()
+    }
     /// Create a download entry (queued state).
     pub fn create_download(
         &self,
@@ -2242,7 +2266,7 @@ impl super::Storage {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
             .prepare(
-                "SELECT sf.content_hash, sf.display_filename, fo.mime_type, fo.size
+                "SELECT sf.content_hash, sf.display_filename, fo.mime_type, fo.size, sf.metadata_id
                  FROM shared_files sf
                  JOIN file_objects fo ON fo.content_hash = sf.content_hash
                  WHERE sf.profile_user_id = ?1
@@ -2259,9 +2283,31 @@ impl super::Storage {
                 display_filename: row.get(1).std_context("get display_filename")?,
                 mime_type: row.get(2).std_context("get mime_type")?,
                 size_bytes: row.get::<_, i64>(3).std_context("get size_bytes")? as u64,
+                shared_file_id: row.get(4).std_context("get shared_file_id")?,
             });
         }
         Ok(results)
+    }
+    /// Downloaded blobs store metadata IDs as their stable shared-file ID.
+    pub fn get_remote_shared_file(
+        &self,
+        peer: &iroh::PublicKey,
+        content_hash: &str,
+    ) -> Result<Option<RemoteSharedFileRow>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT sf.content_hash, sf.display_filename, fo.mime_type, fo.size, sf.metadata_id
+             FROM shared_files sf JOIN file_objects fo ON fo.content_hash = sf.content_hash
+             WHERE sf.profile_user_id = ?1 AND lower(sf.content_hash) = lower(?2) LIMIT 1",
+            params![peer.to_string(), content_hash],
+            |row| Ok(RemoteSharedFileRow {
+                content_hash: row.get(0)?,
+                display_filename: row.get(1)?,
+                mime_type: row.get(2)?,
+                size_bytes: row.get::<_, i64>(3)? as u64,
+                shared_file_id: row.get(4)?,
+            }),
+        ).optional().std_context("get remote shared file")
     }
     /// Read back collections stored from a remote peer's catalogue.
     pub fn get_remote_collections(
