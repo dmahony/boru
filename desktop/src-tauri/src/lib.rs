@@ -132,7 +132,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         list_rooms,
         send_message,
         mark_read,
-        commands::open_room::open_room
+        commands::open_room::open_room,
+        list_file_downloads, pause_file_download, cancel_file_download, retry_file_download, queue_file_download
     ]
 }
 
@@ -510,6 +511,84 @@ async fn update_settings(
     }).await
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDownloadDto {
+    id: i64,
+    content_hash: String,
+    remote_peer: String,
+    state: String,
+    bytes_downloaded: u64,
+    total_bytes: u64,
+    last_error: Option<String>,
+    retry_count: u32,
+}
+
+fn download_dto(row: boru_core::storage::Download) -> FileDownloadDto {
+    FileDownloadDto { id: row.id, content_hash: row.content_hash, remote_peer: row.remote_peer,
+        state: row.state, bytes_downloaded: row.bytes_downloaded, total_bytes: row.total_bytes,
+        last_error: row.last_error, retry_count: row.retry_count }
+}
+
+#[tauri::command]
+async fn queue_file_download(state: State<'_, AppState>, file: boru_core::catalogue_model::RemoteSharedFile, peer_id: String) -> Result<FileDownloadDto, bridge::AppError> {
+    let peer = iroh::PublicKey::from_str(&peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peerId".into(), reason: "invalid peer public key".into() })?;
+    let runtime_arc = state.runtime.clone();
+    let data_dir = state.data_dir.clone();
+    let row = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(db_error)?;
+        let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        let root = data_dir.lock().map_err(db_error)?.clone().ok_or_else(|| bridge::AppError::Internal("data directory unavailable".into()))?;
+        let dir = root.join("downloads");
+        std::fs::create_dir_all(&dir).map_err(db_error)?;
+        let name = std::path::Path::new(&file.display_name).file_name().and_then(|n| n.to_str()).ok_or_else(|| bridge::AppError::InvalidParam { field: "file.displayName".into(), reason: "invalid filename".into() })?;
+        let destination = dir.join(name);
+        let temp = dir.join(format!(".{name}.{}.part", file.content_hash));
+        let id = runtime.queue_file_download(&file, peer, &dir, &temp, &destination).map_err(db_error)?;
+        runtime.download_status(id).map_err(db_error)?.ok_or_else(|| bridge::AppError::NotFound { entity: "download".into(), id: id.to_string() })
+    }).await.map_err(db_error)??;
+    Ok(download_dto(row))
+}
+
+#[tauri::command]
+async fn list_file_downloads(state: State<'_, AppState>) -> Result<Vec<FileDownloadDto>, bridge::AppError> {
+    with_runtime(state, |runtime| runtime.download_statuses().map(|rows| rows.into_iter().map(download_dto).collect()).map_err(db_error)).await
+}
+
+async fn download_control<F, Fut>(state: State<'_, AppState>, id: i64, operation: F) -> Result<FileDownloadDto, bridge::AppError>
+where F: FnOnce(boru_core::desktop_runtime::DownloadControlHandle, Arc<boru_core::storage::Storage>, i64) -> Fut + Send + 'static,
+      Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
+    let runtime_arc = state.runtime.clone();
+    let (control, storage) = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(db_error)?;
+        let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        Ok::<_, bridge::AppError>((runtime.download_control_handle(), runtime.storage().clone()))
+    }).await.map_err(db_error)??;
+    operation(control, storage.clone(), id).await.map_err(db_error)?;
+    let row = storage.get_download(id).map_err(db_error)?.ok_or_else(|| bridge::AppError::NotFound { entity: "download".into(), id: id.to_string() })?;
+    Ok(download_dto(row))
+}
+
+#[tauri::command]
+async fn pause_file_download(state: State<'_, AppState>, download_id: i64) -> Result<FileDownloadDto, bridge::AppError> {
+    download_control(state, download_id, |control, _, id| async move { control.pause(id).await }).await
+}
+#[tauri::command]
+async fn cancel_file_download(state: State<'_, AppState>, download_id: i64) -> Result<FileDownloadDto, bridge::AppError> {
+    download_control(state, download_id, |control, _, id| async move { control.cancel(id).await }).await
+}
+#[tauri::command]
+async fn retry_file_download(state: State<'_, AppState>, download_id: i64) -> Result<FileDownloadDto, bridge::AppError> {
+    let runtime_arc = state.runtime.clone();
+    let row = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(db_error)?;
+        let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        runtime.resume_file_download(download_id).map_err(db_error)?;
+        runtime.download_status(download_id).map_err(db_error)?.ok_or(bridge::AppError::NotFound { entity: "download".into(), id: download_id.to_string() })
+    }).await.map_err(db_error)??;
+    Ok(download_dto(row))
+}
+
 use std::time::Duration;
 use boru_core::media_handles::{MediaHandleError, MediaHandleRegistry, MAX_CHUNK_BYTES};
 
@@ -582,7 +661,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, list_file_downloads, queue_file_download, pause_file_download, cancel_file_download, retry_file_download, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -612,6 +691,27 @@ pub fn run() {
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = handle.emit("boru://resnapshot-required", ()); }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }}
+                });
+                let transfer_runtime = runtime_state.clone();
+                let transfer_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut last = HashMap::<i64, (String, u64, Option<String>)>::new();
+                    let mut tick = tokio::time::interval(Duration::from_millis(500));
+                    loop {
+                        tick.tick().await;
+                        let current = {
+                            let guard = match transfer_runtime.lock() { Ok(g) => g, Err(_) => break };
+                            let Some(runtime) = guard.as_ref() else { break };
+                            runtime.download_statuses().unwrap_or_default()
+                        };
+                        for row in current {
+                            let signature = (row.state.clone(), row.bytes_downloaded, row.last_error.clone());
+                            if last.get(&row.id) != Some(&signature) {
+                                last.insert(row.id, signature);
+                                let _ = transfer_handle.emit("boru://file-download", download_dto(row));
+                            }
+                        }
+                    }
                 });
             }
             restore_window_geometry(app)?;

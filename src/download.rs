@@ -121,11 +121,36 @@ pub fn verify_download_file(
     })
 }
 
-/// Verify a temporary file, atomically install it, then mark the download
-/// complete.  If the database update fails after the rename, the destination
-/// is moved back to the temporary path so an unrecorded file is not left
-/// installed.  The temp file must be in the destination directory for the
-/// rename to be atomic.
+/// Return true only when both paths name the same filesystem object.
+/// On platforms without a stable file identity API, recovery fails closed.
+pub(crate) fn same_file_identity(left: &Path, right: &Path) -> Result<bool> {
+    let left_metadata = match std::fs::metadata(left) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("inspect download staging file identity"),
+    };
+    let right_metadata = match std::fs::metadata(right) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("inspect download destination identity"),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(left_metadata.dev() == right_metadata.dev() && left_metadata.ino() == right_metadata.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (left_metadata, right_metadata);
+        Ok(false)
+    }
+}
+
+/// Verify a temporary file, atomically publish it without replacing an existing
+/// destination, then mark the download complete. The temporary file must share
+/// the destination directory so hard-link publication stays on one filesystem.
+/// If DB completion fails after publication, leave both names intact for
+/// idempotent recovery; never remove or replace the final path.
 pub fn verify_install_and_complete(
     storage: &Storage,
     download_id: i64,
@@ -144,24 +169,22 @@ pub fn verify_install_and_complete(
         ));
     }
 
-    std::fs::rename(temp_path, destination).with_context(|| {
-        format!(
-            "atomically install verified download {} -> {}",
-            temp_path.display(),
-            destination.display()
-        )
-    })?;
+    // A prior attempt may have published the hard link and crashed before the
+    // database completion transaction. Reconcile only when both names resolve
+    // to the same underlying file; equal bytes alone cannot prove ownership.
+    let already_published = same_file_identity(temp_path, destination)?;
+    if !already_published {
+        // create-if-absent is atomic and does not modify an existing destination.
+        std::fs::hard_link(temp_path, destination).with_context(|| {
+            format!(
+                "atomically publish verified download without replacement {} -> {}",
+                temp_path.display(),
+                destination.display()
+            )
+        })?;
+    }
 
     if let Err(error) = storage.complete_download(download_id, verified.bytes) {
-        // Best-effort rollback keeps the invariant that an installed file has
-        // a durable Complete row. Preserve the original database error.
-        let rollback = std::fs::rename(destination, temp_path);
-        let message = match rollback {
-            Ok(()) => "database completion failed; installation rolled back".to_string(),
-            Err(rollback_error) => {
-                format!("database completion failed and rollback also failed: {rollback_error}")
-            }
-        };
         TRANSFER_TELEMETRY.failure(
             download_id,
             crate::diagnostics::ErrorCategory::StorageError,
@@ -170,8 +193,12 @@ pub fn verify_install_and_complete(
             None,
             None,
         );
-        return Err(error.context(message).into());
+        return Err(error.context("database completion failed after publication; retained files for recovery").into());
     }
+
+    // Keep the staging name after completion. Removing it by path would be
+    // vulnerable to a name swap between publication and cleanup, potentially
+    // deleting an unrelated file. A later ownership-aware janitor may clean it.
 
     // Transfer durablly complete — emit the terminal completion event.
     TRANSFER_TELEMETRY.completion(download_id, verified.bytes, None);
@@ -195,6 +222,19 @@ mod tests {
             .unwrap();
         let hash = blake3::hash(bytes).to_hex().to_string();
         (dir, path, hash)
+    }
+
+    #[test]
+    fn verified_file_is_atomically_published_and_completed() {
+        let (_dir, path, hash) = fixture(b"verified bytes");
+        let destination = path.parent().unwrap().join("final.bin");
+        let storage = Storage::memory().unwrap();
+        storage.put_file_object(&hash, 14, "application/octet-stream", "final.bin", &[]).unwrap();
+        let id = storage.create_download(&hash, &iroh::SecretKey::from_bytes(&[1; 32]).public().to_string(), 14).unwrap();
+        verify_install_and_complete(&storage, id, &path, &destination, 14, &hash).unwrap();
+        assert_eq!(storage.get_download(id).unwrap().unwrap().state, "complete");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
+        assert!(same_file_identity(&path, &destination).unwrap());
     }
 
     #[test]
@@ -238,7 +278,7 @@ mod tests {
         .unwrap_err();
         assert!(error
             .to_string()
-            .contains("atomically install verified download"));
+            .contains("atomically publish verified download without replacement"));
         assert!(path.exists());
     }
 
@@ -261,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn database_failure_after_rename_rolls_back_installation() {
+    fn database_failure_after_publication_retains_recovery_files() {
         let (_dir, path, hash) = fixture(b"verified bytes");
         let destination = path.parent().unwrap().join("final.bin");
         let storage = Storage::memory().unwrap();
@@ -270,11 +310,42 @@ mod tests {
         // has been renamed. The helper must restore the temp file.
         let error =
             verify_install_and_complete(&storage, 999, &path, &destination, 14, &hash).unwrap_err();
-        assert!(error.to_string().contains("completion failed"));
-        assert!(path.exists(), "rollback must restore the temporary file");
-        assert!(
-            !destination.exists(),
-            "failed completion must not install output"
-        );
+        assert!(error.to_string().contains("completion failed after publication"));
+        assert!(path.exists(), "temp file is retained for recovery");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
+    }
+
+    #[test]
+    fn retry_reconciles_our_published_pair_without_relinking() {
+        let (_dir, path, hash) = fixture(b"verified bytes");
+        let destination = path.parent().unwrap().join("final.bin");
+        let storage = Storage::memory().unwrap();
+
+        let first = verify_install_and_complete(&storage, 999, &path, &destination, 14, &hash)
+            .unwrap_err();
+        assert!(first.to_string().contains("completion failed after publication"));
+        let retry = verify_install_and_complete(&storage, 999, &path, &destination, 14, &hash)
+            .unwrap_err();
+        assert!(retry.to_string().contains("completion failed after publication"));
+        assert!(same_file_identity(&path, &destination).unwrap());
+    }
+
+    #[test]
+    fn existing_destination_is_never_replaced() {
+        let (_dir, path, hash) = fixture(b"verified bytes");
+        let destination = path.parent().unwrap().join("final.bin");
+        std::fs::write(&destination, b"foreign bytes").unwrap();
+        let error = verify_install_and_complete(
+            &Storage::memory().unwrap(),
+            999,
+            &path,
+            &destination,
+            14,
+            &hash,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("without replacement"));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"foreign bytes");
+        assert!(path.exists());
     }
 }

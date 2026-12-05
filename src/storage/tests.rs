@@ -3,6 +3,146 @@
 use super::*;
 
 #[test]
+fn legacy_download_rows_are_durable_but_not_executable() {
+    let storage = Storage::memory().unwrap();
+    let hash = "11".repeat(32);
+    storage.put_file_object(&hash, 3, "application/octet-stream", "legacy.bin", &[]).unwrap();
+    let id = storage.create_download(&hash, &iroh::SecretKey::from_bytes(&[1; 32]).public().to_string(), 3).unwrap();
+    assert!(storage.get_download(id).unwrap().is_some());
+    assert_eq!(storage.claim_next_executable_download().unwrap(), None);
+    assert!(storage.get_download_execution_descriptor(id).unwrap().is_none());
+}
+
+#[test]
+fn complete_download_descriptor_round_trips_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let hash = "22".repeat(32);
+    let peer = iroh::SecretKey::from_bytes(&[2; 32]).public().to_string();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "stable-catalogue-id".into(),
+        display_name: "data.bin".into(), description: None, mime_type: "application/octet-stream".into(),
+        size_bytes: 3, content_hash: hash.clone(), version_number: 1, updated_at_ms: 123,
+        collection_ids: vec![], children: vec![],
+    };
+    let (id, temp_path, destination) = {
+        let storage = Storage::open(dir.path()).unwrap();
+        storage.put_file_object(&hash, 3, "application/octet-stream", "data.bin", &[]).unwrap();
+        storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+        let output = dir.path().join("downloads/data.bin");
+        let temp = dir.path().join("downloads/.data.bin.part");
+        let id = storage.queue_download_descriptor(&file, &peer, &dir.path().join("downloads"), &temp, &output).unwrap();
+        (id, temp, output)
+    };
+    let reopened = Storage::open(dir.path()).unwrap();
+    let (request, saved_dir, saved_temp, saved_destination) = reopened.get_download_execution_descriptor(id).unwrap().unwrap();
+    assert_eq!(request.filename, "data.bin");
+    assert_eq!(request.shared_file_id, "stable-catalogue-id");
+    assert_eq!(request.expected_version, 1);
+    assert_eq!(request.expected_size, 3);
+    assert_eq!(request.expected_content_hash, [0x22; 32]);
+    assert_eq!(saved_dir, dir.path().join("downloads"));
+    assert_eq!(saved_temp, temp_path);
+    assert_eq!(saved_destination, destination);
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), None);
+    reopened.fail_download(id, "test transient failure", None).unwrap();
+    reopened.requeue_download_for_retry(id).unwrap();
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+    reopened.pause_download(id).unwrap();
+    reopened.requeue_download_for_retry(id).unwrap();
+    assert_eq!(reopened.claim_next_executable_download().unwrap(), Some(id));
+}
+
+#[test]
+fn retry_rejects_legacy_descriptor_rows() {
+    let storage = Storage::memory().unwrap();
+    let hash = "44".repeat(32);
+    storage.put_file_object(&hash, 3, "application/octet-stream", "old.bin", &[]).unwrap();
+    let id = storage.create_download(&hash, &iroh::SecretKey::from_bytes(&[8; 32]).public().to_string(), 3).unwrap();
+    storage.pause_download(id).unwrap();
+    assert!(storage.requeue_download_for_retry(id).is_err());
+    assert_eq!(storage.get_download(id).unwrap().unwrap().state, "paused");
+}
+
+#[test]
+fn restart_recovery_fails_closed_when_destination_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path()).unwrap();
+    let hash = blake3::hash(b"verified bytes").to_hex().to_string();
+    let peer = iroh::SecretKey::from_bytes(&[4; 32]).public().to_string();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "collision-file".into(), display_name: "collision.bin".into(),
+        description: None, mime_type: "application/octet-stream".into(), size_bytes: 14,
+        content_hash: hash.clone(), version_number: 1, updated_at_ms: 456,
+        collection_ids: vec![], children: vec![],
+    };
+    storage.put_file_object(&hash, 14, "application/octet-stream", "collision.bin", &[]).unwrap();
+    storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+    let download_dir = dir.path().join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+    let temp = download_dir.join(".collision.bin.part");
+    let destination = download_dir.join("collision.bin");
+    let id = storage.queue_download_descriptor(&file, &peer, &download_dir, &temp, &destination).unwrap();
+    storage.update_download_progress(id, 14, "verifying").unwrap();
+    std::fs::write(&temp, b"verified bytes").unwrap();
+    std::fs::write(&destination, b"foreign content").unwrap();
+
+    storage.recover_downloads_from_restart().unwrap();
+
+    let row = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(row.state, "failed");
+    assert!(row.last_error.as_deref().unwrap().contains("destination occupied"));
+    assert_eq!(std::fs::read(&destination).unwrap(), b"foreign content");
+    assert_eq!(std::fs::read(&temp).unwrap(), b"verified bytes");
+}
+
+#[test]
+fn restart_recovery_publishes_verified_staging_lease() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path()).unwrap();
+    let hash = blake3::hash(b"verified bytes").to_hex().to_string();
+    let peer = iroh::SecretKey::from_bytes(&[5; 32]).public().to_string();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "recovery-file".into(), display_name: "recovery.bin".into(),
+        description: None, mime_type: "application/octet-stream".into(), size_bytes: 14,
+        content_hash: hash.clone(), version_number: 1, updated_at_ms: 789,
+        collection_ids: vec![], children: vec![],
+    };
+    storage.put_file_object(&hash, 14, "application/octet-stream", "recovery.bin", &[]).unwrap();
+    storage.upsert_shared_file(&hash, &peer, &file.shared_file_id, &file.display_name, None, true).unwrap();
+    let download_dir = dir.path().join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+    let temp = download_dir.join(".recovery.bin.part");
+    let destination = download_dir.join("recovery.bin");
+    let id = storage.queue_download_descriptor(&file, &peer, &download_dir, &temp, &destination).unwrap();
+    storage.update_download_progress(id, 14, "verifying").unwrap();
+    std::fs::write(&temp, b"verified bytes").unwrap();
+
+    storage.recover_downloads_from_restart().unwrap();
+
+    let row = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(row.state, "complete");
+    assert_eq!(std::fs::read(&destination).unwrap(), b"verified bytes");
+    assert!(crate::download::same_file_identity(&temp, &destination).unwrap());
+}
+
+#[test]
+fn queue_rejects_catalogue_descriptor_not_matching_verified_row() {
+    let storage = Storage::memory().unwrap();
+    let hash = "33".repeat(32);
+    storage.put_file_object(&hash, 3, "application/octet-stream", "safe.bin", &[]).unwrap();
+    let file = crate::catalogue_model::RemoteSharedFile {
+        shared_file_id: "not-the-row-id".into(), display_name: "safe.bin".into(), description: None,
+        mime_type: "application/octet-stream".into(), size_bytes: 3, content_hash: hash,
+        version_number: 1, updated_at_ms: 1, collection_ids: vec![], children: vec![],
+    };
+    let result = storage.queue_download_descriptor(&file, "peer", Path::new("/tmp/dl"),
+        Path::new("/tmp/dl/file.part"), Path::new("/tmp/dl/file"));
+    assert!(result.is_err());
+    assert!(storage.list_downloads().unwrap().is_empty());
+}
+
+#[test]
 fn outgoing_admission_allocates_sequential_ids_in_sqlite() {
     let storage = Storage::memory().unwrap();
     let topic = crate::TopicId::from_bytes([7; 32]);
@@ -1231,7 +1371,7 @@ fn v2_downloads_state_machine() {
     let dl = storage.get_download(id).unwrap().unwrap();
     assert_eq!(dl.state, "queued");
 
-    storage.update_download_progress(id, 512, "active").unwrap();
+    storage.update_download_progress(id, 512, "downloading").unwrap();
     let dl = storage.get_download(id).unwrap().unwrap();
     assert_eq!(dl.bytes_downloaded, 512);
 
@@ -1298,11 +1438,11 @@ fn paused_download_rejects_late_worker_progress() {
         .create_download("pause-race", "peer-b", 100)
         .unwrap();
     storage
-        .update_download_progress(id, 40, "transferring")
+        .update_download_progress(id, 40, "downloading")
         .unwrap();
     storage.pause_download(id).unwrap();
 
-    let result = storage.update_download_progress(id, 80, "transferring");
+    let result = storage.update_download_progress(id, 80, "downloading");
     assert!(
         result.is_err(),
         "stale active work must be rejected after pause"
@@ -1310,6 +1450,22 @@ fn paused_download_rejects_late_worker_progress() {
     let paused = storage.get_download(id).unwrap().unwrap();
     assert_eq!(paused.state, "paused");
     assert_eq!(paused.bytes_downloaded, 40);
+}
+
+#[test]
+fn download_progress_is_bounded_and_cannot_overwrite_terminal_state() {
+    let storage = Storage::memory().unwrap();
+    storage.put_file_object("progress-bounds", 100, "application/octet-stream", "x.bin", b"").unwrap();
+    let id = storage.create_download("progress-bounds", "peer-progress", 100).unwrap();
+    storage.update_download_progress(id, u64::MAX, "downloading").unwrap();
+    let downloading = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(downloading.bytes_downloaded, 100);
+    assert_eq!(downloading.state, "downloading");
+    storage.cancel_download(id).unwrap();
+    assert!(storage.update_download_progress(id, 50, "downloading").is_err());
+    let cancelled = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert_eq!(cancelled.bytes_downloaded, 100);
 }
 
 #[test]
@@ -1321,7 +1477,7 @@ fn pause_rejects_terminal_and_unknown_downloads() {
     let id = storage
         .create_download("pause-terminal", "peer-c", 1)
         .unwrap();
-    storage.update_download_progress(id, 1, "complete").unwrap();
+    storage.complete_download(id, 1).unwrap();
     assert!(storage.pause_download(id).is_err());
     assert!(storage.pause_download(i64::MAX).is_err());
 }
@@ -1416,7 +1572,7 @@ fn resume_rejects_terminal_and_unknown_downloads() {
     let id = storage
         .create_download("resume-terminal", "peer-c", 1)
         .unwrap();
-    storage.update_download_progress(id, 1, "complete").unwrap();
+    storage.complete_download(id, 1).unwrap();
     assert!(storage.resume_download(id).is_err());
 }
 
@@ -3251,7 +3407,11 @@ fn insert_download_with_state(storage: &Storage, hash: &str, peer: &str, state: 
         .put_file_object(hash, 100, "application/octet-stream", "f.bin", b"")
         .unwrap();
     let id = storage.create_download(hash, peer, 100).unwrap();
-    storage.update_download_progress(id, 100, state).unwrap();
+    match state {
+        "complete" | "completed" => storage.complete_download(id, 100).unwrap(),
+        "failed" => storage.fail_download(id, "test failure", None).unwrap(),
+        _ => storage.update_download_progress(id, 100, state).unwrap(),
+    }
     id
 }
 
