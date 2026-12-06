@@ -65,6 +65,7 @@ pub struct DesktopRuntime {
         >,
     >,
     storage: std::sync::Arc<Storage>,
+    friends: crate::friends::FriendsStore,
     data_dir: PathBuf,
     transfer_store: std::sync::Arc<crate::transfer_state_projection::TransferStateStore>,
     ui_event_tx: broadcast::Sender<UiEvent>,
@@ -680,6 +681,7 @@ impl DesktopRuntime {
             outbound_item_labels,
         } = parts;
         let runtime_data_dir = data_dir.clone();
+        let runtime_friends = friends.clone();
         let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
         let blobs = FsStore::load(data_dir.join("blobs")).await?;
@@ -800,6 +802,7 @@ impl DesktopRuntime {
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
+            friends: runtime_friends,
             data_dir: runtime_data_dir,
             transfer_store: transfer_store.clone(),
             ui_event_tx,
@@ -982,6 +985,7 @@ impl DesktopRuntime {
         let runtime_data_dir = data_dir.as_ref().to_path_buf();
         let profile_lock = ProfileLock::acquire(data_dir.as_ref())?;
         let storage = std::sync::Arc::new(Storage::open(data_dir.as_ref())?);
+        let friends = crate::friends::FriendsStore::load_from_sqlite(&storage, &runtime_data_dir);
         let secret_key = iroh::SecretKey::generate();
         let message_store =
             crate::store::MessageStore::open(runtime_data_dir.join("message_store.db"))?;
@@ -1021,6 +1025,7 @@ impl DesktopRuntime {
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
+            friends,
             data_dir: runtime_data_dir,
             transfer_store: std::sync::Arc::new(
                 crate::transfer_state_projection::TransferStateStore::new(256),
@@ -1036,6 +1041,24 @@ impl DesktopRuntime {
             download_control_lock: Default::default(),
             stopped: false,
         })
+    }
+
+    /// Return canonical identities and labels for accepted friends.
+    pub fn catalogue_friends(&self) -> Vec<(String, String)> {
+        self.friends.iter().filter_map(|(id, record)| {
+            (record.relationship == crate::friends::FriendRelationship::Friends).then(|| {
+                let label = record.label.as_deref().filter(|s| !s.trim().is_empty())
+                    .or(record.last_announced_name.as_deref().filter(|s| !s.trim().is_empty()))
+                    .map(str::to_owned).unwrap_or_else(|| format!("{}…", id.as_str().chars().take(12).collect::<String>()));
+                (id.as_str().to_owned(), label)
+            })
+        }).collect()
+    }
+
+    /// Re-check that a canonical peer id is currently an accepted friend.
+    pub fn is_catalogue_friend(&self, peer: &iroh::PublicKey) -> bool {
+        let id = crate::friends::FriendId::from_public_key(*peer);
+        self.friends.get(&id).is_some_and(|record| record.relationship == crate::friends::FriendRelationship::Friends)
     }
 
     /// Access the endpoint while the runtime is active.
@@ -1752,6 +1775,30 @@ pub async fn install_inbox_replay_callbacks(
 #[cfg(test)]
 mod tests {
     use super::{update_room_members, DesktopRuntime};
+
+    #[tokio::test]
+    async fn catalogue_peer_policy_lists_and_authorizes_only_accepted_friends() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let accepted = iroh::SecretKey::generate().public();
+        let pending = iroh::SecretKey::generate().public();
+        let blocked = iroh::SecretKey::generate().public();
+        for (key, relationship) in [
+            (accepted, crate::friends::FriendRelationship::Friends),
+            (pending, crate::friends::FriendRelationship::NotFriend),
+            (blocked, crate::friends::FriendRelationship::Blocked),
+        ] {
+            runtime.friends.upsert(crate::friends::FriendId::from_public_key(key), crate::friends::FriendRecord { relationship, label: Some("Test".into()), ..Default::default() });
+        }
+        let listed = runtime.catalogue_friends();
+        assert_eq!(listed.len(), 1, "ensure a real nonzero accepted-friend selection");
+        assert_eq!(listed[0].0, accepted.to_string());
+        assert!(runtime.is_catalogue_friend(&accepted));
+        assert!(!runtime.is_catalogue_friend(&pending));
+        assert!(!runtime.is_catalogue_friend(&blocked));
+        assert!(!runtime.is_catalogue_friend(&iroh::SecretKey::generate().public()));
+        runtime.stop().await.unwrap();
+    }
 
     #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {

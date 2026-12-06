@@ -96,6 +96,37 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
     }).await.map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogueFriendDto { peer_id: String, label: String }
+
+#[tauri::command]
+async fn list_catalogue_friends(state: State<'_, AppState>) -> Result<Vec<CatalogueFriendDto>, String> {
+    let runtime = state.runtime.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+        let runtime = guard.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+        Ok(runtime.catalogue_friends().into_iter().map(|(peer_id, label)| CatalogueFriendDto { peer_id, label }).collect())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fetch_friend_catalogue(state: State<'_, AppState>, peer_id: String) -> Result<Vec<boru_core::catalogue_model::RemoteSharedFile>, String> {
+    let peer = iroh::PublicKey::from_str(&peer_id).map_err(|_| "invalid peer public key".to_owned())?;
+    let runtime_arc = state.runtime.clone();
+    let (endpoint, storage) = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+        let runtime = guard.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+        if !runtime.is_catalogue_friend(&peer) { return Err("peer is not an accepted friend".to_owned()); }
+        Ok::<_, String>((runtime.endpoint().clone(), runtime.storage().clone()))
+    }).await.map_err(|e| e.to_string())??;
+    let catalogue = boru_core::catalogue_client::fetch_paginated_remote_catalogue(&endpoint, peer, 500).await.map_err(|e| e.to_string())?;
+    let files = catalogue.files.clone();
+    tauri::async_runtime::spawn_blocking(move || boru_core::catalogue_client::process_and_store_remote_catalogue(&storage, &catalogue).map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())??;
+    Ok(files)
+}
+
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
     runtime: Arc<Mutex<Option<DesktopRuntime>>>,
@@ -128,6 +159,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         ui_preferences::save_ui_preferences,
         get_app_snapshot,
         replay_ui_events,
+        list_catalogue_friends,
+        fetch_friend_catalogue,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
@@ -661,7 +694,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, list_file_downloads, queue_file_download, pause_file_download, cancel_file_download, retry_file_download, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, list_file_downloads, queue_file_download, pause_file_download, cancel_file_download, retry_file_download, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_catalogue_friends, fetch_friend_catalogue, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
