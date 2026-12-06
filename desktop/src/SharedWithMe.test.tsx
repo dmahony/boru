@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { downloadQueue } from "./download-queue";
+import { SharedWithMe } from "./SharedWithMe";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("./download-queue", () => ({ downloadQueue: { start: vi.fn(), cancel: vi.fn(), retry: vi.fn(), subscribe: vi.fn((cb: (rows: unknown[]) => void) => { queueListener = cb; cb([]); return () => {}; }) } }));
+let queueListener: ((rows: any[]) => void) | undefined;
+const friend = { peerId: "peer-a", label: "Ari" };
+const otherFriend = { peerId: "peer-b", label: "Bea" };
+const file = { shared_file_id: "f1", display_name: "../../<img src=x onerror=alert(1)>", description: null, mime_type: "text/plain", size_bytes: 12, content_hash: "abc", version_number: 1, updated_at_ms: 1, collection_ids: [], children: [] };
+describe("SharedWithMe", () => {
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(invoke).mockImplementation(async command => command === "list_catalogue_friends" ? [friend] : [file] as never); });
+  afterEach(cleanup);
+  it("selects an accepted friend, browses and starts the durable queue for the selected peer", async () => {
+    vi.mocked(invoke).mockImplementation(async command => command === "list_catalogue_friends" ? [friend, otherFriend] : [file] as never);
+    render(<SharedWithMe />);
+    await screen.findByRole("option", { name: "Ari" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Friend" }), { target: { value: "peer-b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Browse / refresh" }));
+    expect(await screen.findByText(file.display_name)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(downloadQueue.start).toHaveBeenCalledWith(file, "peer-b"));
+    expect(invoke).toHaveBeenCalledWith("fetch_friend_catalogue", { peerId: "peer-b" });
+  });
+  it("renders hostile filename as inert text and exposes durable progress, cancel, retry, completion and failure", async () => {
+    render(<SharedWithMe />);
+    await screen.findByRole("option", { name: "Ari" });
+    fireEvent.click(screen.getByRole("button", { name: "Browse / refresh" }));
+    const hostile = await screen.findByText(file.display_name);
+    expect(hostile.tagName).not.toBe("IMG");
+    expect(document.querySelector("img")).toBeNull();
+    const row = { id: 2, contentHash: "abc", remotePeer: "peer-a", state: "active", bytesDownloaded: 5, totalBytes: 12, lastError: null, retryCount: 0 };
+    queueListener?.([row]);
+    expect(await screen.findByText(/active/)).toBeTruthy();
+    expect(screen.getByRole("progressbar", { name: "Download progress 2" })).toHaveProperty("value", 5);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(downloadQueue.cancel).toHaveBeenCalledWith(2));
+    queueListener?.([{ ...row, state: "failed", lastError: "network down" }]);
+    expect(await screen.findByText("network down")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(downloadQueue.retry).toHaveBeenCalledWith(2));
+    queueListener?.([{ ...row, state: "completed", bytesDownloaded: 12 }]);
+    expect(await screen.findByText(/completed/)).toBeTruthy();
+  });
+  it("exposes loading and fetch-error states", async () => {
+    let resolveFriends: ((value: typeof friend[]) => void) | undefined;
+    vi.mocked(invoke).mockImplementation(command => command === "list_catalogue_friends" ? new Promise(resolve => { resolveFriends = resolve; }) as never : Promise.reject(new Error("offline")) as never);
+    render(<SharedWithMe />);
+    expect(screen.getByRole("status").textContent).toMatch(/Loading friends/);
+    resolveFriends?.([friend]);
+    await screen.findByRole("option", { name: "Ari" });
+    fireEvent.click(screen.getByRole("button", { name: "Browse / refresh" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/offline/);
+  });
+  it("shows empty states and renders hostile filenames as text", async () => {
+    vi.mocked(invoke).mockImplementation(async command => command === "list_catalogue_friends" ? [friend] : [] as never);
+    render(<SharedWithMe />);
+    await screen.findByText(/No files loaded/);
+    fireEvent.click(screen.getByRole("button", { name: "Browse / refresh" }));
+    await screen.findByText("No shared files.");
+    expect(document.querySelector("img")).toBeNull();
+  });
+});
