@@ -24,7 +24,7 @@ permissions: `0o700` for the directory, `0o600` for the database file.
 
 ```
 <data_dir>/
-├── boru.db               # SQLite authoritative store (V29 schema; local FTS)
+├── boru.db               # SQLite authoritative store (V30 schema; local FTS)
 ├── chat_history.json      # Legacy JSON — reads only (writes deprecated)
 ├── outbox.json            # Legacy JSON — reads only (writes deprecated)
 ├── conversations.json     # Legacy JSON — reads only (writes deprecated)
@@ -51,7 +51,7 @@ permissions: `0o700` for the directory, `0o600` for the database file.
 
 | File | Format | Module | Purpose | Status |
 |---|---|---|---|---|
-| `boru.db` | SQLite V19 | `storage::Storage` | **Authoritative** — inbox, outbox, contacts, sync cursors, file objects, attachments, DM messages, outgoing messages, shared files, collections, permissions, downloads, profile state, tombstones, sync dedup, acknowledgements, groups, rings, directory ads, group encryption state, chat_messages (backfill history) | **Active** |
+| `boru.db` | SQLite V30 | `storage::Storage` | **Authoritative** — inbox, outbox, contacts, sync cursors, file objects, attachments, DM messages, outgoing messages, shared files, collections, permissions, downloads, profile state, tombstones, sync dedup, acknowledgements, groups, rings, directory ads, group encryption state, chat_messages (backfill history) | **Active** |
 | `message_store.db` | SQLite V1 | `store::MessageStore` | Live chat-message history (`messages` table) — written by the GUI on every message. Also the legacy envelope store read by `Storage::import_legacy_db()` | **Active (chat history)** / Legacy source (envelopes) |
 | `chat_history.json` | JSON V1 | `chat_history::ChatHistoryStore` | One-time migration input: `migrate_legacy_json()` imports entries into the SQLite `messages` table; `save()` is a deprecated no-op | Legacy (migration input only) |
 | `outbox.json` | JSON V1 | `outbox::OutboxStore` | Outgoing message queue and delivery state | Legacy (reads only) |
@@ -319,7 +319,7 @@ rows and the descriptor itself has an enforced expiry.
 - Each migration runs in its own transaction.
 - **Forward-only** — no downgrade path.
 - **Future-schema guard** — opening a database with a version higher than
-  `CURRENT_SCHEMA_VERSION` (currently 28) returns a clear error:
+  `CURRENT_SCHEMA_VERSION` (currently 30) returns a clear error:
   ```
   Database has schema version <N>, but this application only supports up to
   version <MAX>. The database was created by a newer version. Upgrade the
@@ -329,7 +329,7 @@ rows and the descriptor itself has an enforced expiry.
   `open()` re-runs only the unapplied migrations (already-applied versions
   are skipped via `schema_version`).
 - **Current schema version** is defined in `src/storage/mod.rs` as
-  `CURRENT_SCHEMA_VERSION: u32 = 29`. A doc-consistency test
+  `CURRENT_SCHEMA_VERSION: u32 = 30`. A doc-consistency test
   (`docs_reference_current_schema_version` in `src/storage.rs`) fails when
   this constant changes and the architecture docs are not updated, so the
   documented schema version cannot drift silently.

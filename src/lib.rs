@@ -74,6 +74,8 @@ pub mod discovery_record;
 pub mod discovery_validation;
 /// Conservative classification for attachment rendering.
 pub mod media_classification;
+/// Validated metadata and managed-root authorization for the local file library.
+pub mod file_library;
 /// Peer-ID-backed message mentions and member autocomplete.
 pub mod mentions;
 pub mod metrics;

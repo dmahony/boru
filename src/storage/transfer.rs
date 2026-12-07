@@ -6,9 +6,48 @@
 //! connection; no format or protocol changes live here (structural split
 //! only, BORU-CORE-001).
 
+use std::path::PathBuf;
+
 use super::*;
 
 impl super::Storage {
+    /// Insert or retrieve a local file-library row idempotently by content hash.
+    pub fn put_file_library_row(&self, profile_user_id: &str, row: &crate::file_library::FileLibraryRow) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("INSERT OR IGNORE INTO file_library (id, profile_user_id, display_name, description, content_hash, size_bytes, mime_type, storage_mode, source_path, created_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![row.id, profile_user_id, row.display_name, row.description, row.content_hash, row.size_bytes as i64, row.mime_type, match row.storage_mode { crate::file_library::StorageMode::Import => "import", crate::file_library::StorageMode::Reference => "reference" }, row.source_path, now_ms() as i64]).std_context("insert file library row")?;
+        Ok(())
+    }
+
+    /// List this profile's rows, optionally matching a name/description substring.
+    pub fn file_library_rows(&self, profile_user_id: &str, filter: Option<&str>) -> Result<Vec<crate::file_library::FileLibraryRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id,display_name,description,content_hash,size_bytes,mime_type,storage_mode,source_path FROM file_library WHERE profile_user_id=?1 AND (?2 IS NULL OR display_name LIKE '%'||?2||'%' COLLATE NOCASE OR description LIKE '%'||?2||'%' COLLATE NOCASE) ORDER BY created_at_ms DESC").std_context("prepare file library rows")?;
+        let rows = stmt.query_map(params![profile_user_id, filter], |r| Ok(crate::file_library::FileLibraryRow { id:r.get(0)?, display_name:r.get(1)?, description:r.get(2)?, content_hash:r.get(3)?, size_bytes:r.get::<_,i64>(4)? as u64, mime_type:r.get(5)?, storage_mode: if r.get::<_,String>(6)? == "reference" { crate::file_library::StorageMode::Reference } else { crate::file_library::StorageMode::Import }, source_path:r.get(7)? })).std_context("query file library rows")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().std_context("read file library rows")
+    }
+
+    /// Fetch one library row by id, scoped to its owning profile.
+    pub fn get_file_library_row(&self, profile_user_id: &str, id: &str) -> Result<Option<crate::file_library::FileLibraryRow>> {
+        Ok(self.file_library_rows(profile_user_id, None)?.into_iter().find(|row| row.id == id))
+    }
+
+    /// Attach an existing profile-owned library row to a canonical conversation topic.
+    pub fn attach_file_library_row(&self, profile_user_id: &str, id: &str, conversation_id: &str) -> Result<bool> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().std_context("begin file library attachment")?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM file_library WHERE profile_user_id=?1 AND id=?2)", params![profile_user_id, id], |r| r.get(0)).std_context("check file library ownership")?;
+        if !exists { return Ok(false); }
+        tx.execute("INSERT OR IGNORE INTO file_library_conversations(profile_user_id,library_id,conversation_id,created_at_ms) VALUES (?1,?2,?3,?4)", params![profile_user_id,id,conversation_id,now_ms() as i64]).std_context("attach file library row")?;
+        tx.commit().std_context("commit file library attachment")?;
+        Ok(true)
+    }
+
+    /// Remove one library entry, scoped to its owning profile.
+    pub fn delete_file_library_row(&self, profile_user_id: &str, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM file_library WHERE profile_user_id=?1 AND id=?2", params![profile_user_id,id]).std_context("delete file library row")? != 0)
+    }
+
     /// Store a file object. If the content hash already exists, returns the
     /// existing row without modifying it (idempotent).
     /// Optionally records the `source_path` on disk for referenced files.
@@ -1162,6 +1201,61 @@ impl super::Storage {
             .execute("DELETE FROM transfer_activity", [])
             .std_context("clear transfer activity")?)
     }
+    /// Admit a download only when its complete catalogue descriptor and
+    /// already-reserved output paths are available. Legacy `create_download`
+    /// rows remain deliberately non-executable.
+    pub fn queue_download_descriptor(
+        &self,
+        file: &RemoteSharedFile,
+        remote_peer: &str,
+        download_dir: &Path,
+        temp_path: &Path,
+        destination_path: &Path,
+    ) -> Result<i64> {
+        file.validate().map_err(|e| anyhow!("invalid remote file descriptor: {e}"))?;
+        if file.is_folder() || file.shared_file_id.trim().is_empty() || file.display_name.trim().is_empty() {
+            return Err(anyhow!("download descriptor is incomplete or not a single file").into());
+        }
+        let hash = hex::decode(&file.content_hash).map_err(|e| anyhow!("invalid catalogue content hash: {e}"))?;
+        let _: [u8; 32] = hash.try_into().map_err(|_| anyhow!("catalogue content hash must be 32 bytes"))?;
+        if file.version_number == 0 || file.size_bytes > i64::MAX as u64 {
+            return Err(anyhow!("catalogue version or size is not persistable").into());
+        }
+        if temp_path == destination_path || !download_dir.is_absolute()
+            || !destination_path.is_absolute() || !temp_path.is_absolute()
+            || destination_path.parent() != Some(download_dir)
+            || temp_path.parent() != Some(download_dir)
+        {
+            return Err(anyhow!("download paths must be absolute siblings inside the selected directory").into());
+        }
+        remote_peer.parse::<iroh::PublicKey>()
+            .map_err(|e| anyhow!("invalid remote peer key: {e}"))?;
+        let conn = self.conn.lock().unwrap();
+        let now = now_ms() as i64;
+        let changed = conn.execute(
+            "INSERT INTO downloads
+                (content_hash, remote_peer, state, bytes_downloaded, total_bytes,
+                 created_at_ms, updated_at_ms, temp_path, destination_path,
+                 shared_file_id, request_filename, expected_version, descriptor_size,
+                 descriptor_hash, download_dir)
+             SELECT ?1, ?2, 'queued', 0, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?3, ?1, ?10
+             WHERE EXISTS (
+                SELECT 1 FROM shared_files sf
+                JOIN file_objects fo ON fo.content_hash = sf.content_hash
+                WHERE sf.content_hash = ?1 AND sf.offered = 1 AND sf.version = ?9
+                  AND sf.metadata_id = ?7 AND sf.display_filename = ?8
+                  AND fo.size = ?3 AND fo.mime_type = ?11
+             )",
+            params![file.content_hash, remote_peer, file.size_bytes as i64, now,
+                temp_path.to_string_lossy().as_ref(), destination_path.to_string_lossy().as_ref(),
+                file.shared_file_id, file.display_name, file.version_number, download_dir.to_string_lossy().as_ref(), file.mime_type],
+        ).std_context("queue complete download descriptor")?;
+        if changed == 0 {
+            return Err(anyhow!("catalogue descriptor does not match a verified stored catalogue row").into());
+        }
+        Ok(conn.last_insert_rowid())
+    }
+
     /// Create a download entry (queued state).
     pub fn create_download(
         &self,
@@ -1249,7 +1343,8 @@ impl super::Storage {
                 }
                 "downloading" => self.set_download_state_for_recovery(row.id, "paused")?,
                 "verifying" => {
-                    let destination_valid = row.destination_path.as_deref().is_some_and(|path| {
+                    let destination_exists = row.destination_path.as_deref().is_some_and(|path| Path::new(path).exists());
+                    let temp_valid = row.temp_path.as_deref().is_some_and(|path| {
                         Path::new(path).is_file()
                             && crate::download::verify_download_file(
                                 path,
@@ -1258,30 +1353,28 @@ impl super::Storage {
                             )
                             .is_ok()
                     });
-                    let temp_valid = !destination_valid
-                        && row.temp_path.as_deref().is_some_and(|path| {
-                            Path::new(path).is_file()
-                                && crate::download::verify_download_file(
-                                    path,
-                                    row.total_bytes,
-                                    &row.content_hash,
-                                )
-                                .is_ok()
-                        });
-                    if destination_valid || temp_valid {
-                        if destination_valid {
-                            if let Some(temp) = row.temp_path.as_deref() {
-                                if Path::new(temp).is_file() {
-                                    let _ = std::fs::remove_file(temp);
-                                }
-                            }
-                        } else if let (Some(temp), Some(destination)) =
-                            (row.temp_path.as_deref(), row.destination_path.as_deref())
-                        {
-                            std::fs::rename(temp, destination)
-                                .std_context("install verified download during recovery")?;
+                    let publication = match (
+                        row.temp_path.as_deref(),
+                        row.destination_path.as_deref(),
+                        temp_valid,
+                        destination_exists,
+                    ) {
+                        (Some(temp), Some(destination), true, false) => {
+                            std::fs::hard_link(temp, destination)
+                                .std_context("publish verified download during recovery")?;
+                            true
                         }
+                        (Some(temp), Some(destination), true, true) => {
+                            crate::download::same_file_identity(Path::new(temp), Path::new(destination))?
+                        }
+                        (_, Some(_destination), false, true) => false,
+                        (_, _, false, _) => false,
+                        _ => false,
+                    };
+                    if publication {
                         self.complete_download(row.id, row.total_bytes)?;
+                    } else if destination_exists {
+                        self.fail_download(row.id, "destination occupied during restart recovery; refusing to replace it", None)?;
                     } else {
                         self.set_download_state_for_recovery(row.id, "downloading")?;
                     }
@@ -1307,13 +1400,24 @@ impl super::Storage {
         bytes_downloaded: u64,
         state: &str,
     ) -> Result<()> {
+        const PROGRESS_STATES: &[&str] = &[
+            "queued",
+            "resolving_peer",
+            "requesting_permission",
+            "downloading",
+            "verifying",
+        ];
+        if !PROGRESS_STATES.contains(&state) {
+            return Err(anyhow!("invalid non-terminal download progress state {state}").into());
+        }
+
         let conn = self.conn.lock().unwrap();
         let now = now_ms() as i64;
         let changed = conn
             .execute(
-                "UPDATE downloads SET bytes_downloaded = ?1, state = ?2, updated_at_ms = ?3
-             WHERE id = ?4 AND state != 'paused'",
-                params![bytes_downloaded as i64, state, now, id],
+                "UPDATE downloads SET bytes_downloaded = MIN(?1, total_bytes), state = ?2, updated_at_ms = ?3
+             WHERE id = ?4 AND state NOT IN ('paused', 'cancelled', 'complete', 'completed', 'failed', 'version_mismatch')",
+                params![bytes_downloaded.min(i64::MAX as u64) as i64, state, now, id],
             )
             .std_context("update download progress")?;
         if changed == 0 {
@@ -1328,6 +1432,13 @@ impl super::Storage {
             match state.as_deref() {
                 Some("paused") => {
                     return Err(anyhow!("download is paused; active work must be cancelled").into());
+                }
+                Some("cancelled" | "complete" | "completed" | "failed" | "version_mismatch") => {
+                    return Err(anyhow!(
+                        "download is terminal in state {}",
+                        state.as_deref().unwrap()
+                    )
+                    .into());
                 }
                 Some(_) => return Err(anyhow!("download progress update affected no rows").into()),
                 None => return Err(anyhow!("download not found").into()),
@@ -1348,15 +1459,29 @@ impl super::Storage {
         if batch.is_empty() {
             return Ok(());
         }
+        const PROGRESS_STATES: &[&str] = &[
+            "queued",
+            "resolving_peer",
+            "requesting_permission",
+            "downloading",
+            "verifying",
+        ];
+        if let Some((_, _, state)) = batch
+            .iter()
+            .find(|(_, _, state)| !PROGRESS_STATES.contains(state))
+        {
+            return Err(anyhow!("invalid non-terminal download progress state {state}").into());
+        }
+
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().std_context("start progress batch")?;
         let now = now_ms() as i64;
         for &(id, bytes, state) in batch {
             let changed = tx
                 .execute(
-                    "UPDATE downloads SET bytes_downloaded = ?1, state = ?2, updated_at_ms = ?3
-                     WHERE id = ?4 AND state != 'paused'",
-                    params![bytes as i64, state, now, id],
+                    "UPDATE downloads SET bytes_downloaded = MIN(?1, total_bytes), state = ?2, updated_at_ms = ?3
+                     WHERE id = ?4 AND state NOT IN ('paused', 'cancelled', 'complete', 'completed', 'failed', 'version_mismatch')",
+                    params![bytes.min(i64::MAX as u64) as i64, state, now, id],
                 )
                 .std_context("batch progress update")?;
             if changed == 0 {
@@ -1425,6 +1550,28 @@ impl super::Storage {
         .std_context("pause download")?;
         Ok(())
     }
+    /// Requeue one explicitly selected paused/failed row after validating its
+    /// complete unsigned execution descriptor. The normal dispatcher then claims
+    /// it and resolves peer/authorization afresh.
+    pub fn requeue_download_for_retry(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_ms() as i64;
+        let updated = conn.execute(
+            "UPDATE downloads SET state = 'queued', last_error = NULL,
+                    next_retry_at_ms = NULL, updated_at_ms = ?1
+             WHERE id = ?2 AND state IN ('paused', 'failed')
+               AND shared_file_id IS NOT NULL AND request_filename IS NOT NULL
+               AND expected_version IS NOT NULL AND descriptor_size IS NOT NULL
+               AND descriptor_hash = content_hash AND temp_path IS NOT NULL
+               AND destination_path IS NOT NULL",
+            params![now, id],
+        ).std_context("requeue durable download retry")?;
+        if updated != 1 {
+            return Err(anyhow!("download is not retryable or has no complete unsigned descriptor").into());
+        }
+        Ok(())
+    }
+
     /// Begin a truthful resume of a paused download.
     ///
     /// Resuming never jumps directly back to byte transfer. The worker must
@@ -1557,7 +1704,7 @@ impl super::Storage {
                 "UPDATE downloads SET state = 'failed', last_error = ?1,
                     retry_count = retry_count + 1, next_retry_at_ms = ?2,
                     updated_at_ms = ?3
-             WHERE id = ?4 AND state != 'paused'",
+             WHERE id = ?4 AND state NOT IN ('paused', 'cancelled', 'complete', 'completed', 'failed', 'version_mismatch')",
                 params![error, next_retry_at_ms.map(|v| v as i64), now, id,],
             )
             .std_context("fail download")?;
@@ -1599,6 +1746,71 @@ impl super::Storage {
         }
         Ok(())
     }
+    /// Atomically claim the oldest row with a complete durable descriptor.
+    /// Legacy rows are left untouched and never enter resolving_peer.
+    pub fn claim_next_executable_download(&self) -> Result<Option<i64>> {
+        let conn = self.conn.lock().unwrap();
+        let now = now_ms() as i64;
+        let id: Option<i64> = conn.query_row(
+            "SELECT id FROM downloads WHERE state = 'queued'
+               AND shared_file_id IS NOT NULL AND request_filename IS NOT NULL
+               AND expected_version IS NOT NULL AND descriptor_size IS NOT NULL
+               AND descriptor_hash = content_hash AND temp_path IS NOT NULL
+               AND destination_path IS NOT NULL
+             ORDER BY created_at_ms, id LIMIT 1",
+            [], |row| row.get(0),
+        ).optional().std_context("find executable queued download")?;
+        let Some(id) = id else { return Ok(None); };
+        let updated = conn.execute(
+            "UPDATE downloads SET state = 'resolving_peer', updated_at_ms = ?1
+             WHERE id = ?2 AND state = 'queued' AND shared_file_id IS NOT NULL
+               AND request_filename IS NOT NULL AND expected_version IS NOT NULL
+               AND descriptor_size IS NOT NULL AND descriptor_hash = content_hash
+               AND temp_path IS NOT NULL AND destination_path IS NOT NULL",
+            params![now, id],
+        ).std_context("claim executable queued download")?;
+        Ok((updated == 1).then_some(id))
+    }
+
+    /// Reconstruct a fresh unsigned request and persisted paths. Rows from
+    /// before schema v30 deliberately return `None` and cannot be executed.
+    pub fn get_download_execution_descriptor(
+        &self,
+        id: i64,
+    ) -> Result<Option<(crate::file_access_protocol::FileAccessRequest, PathBuf, PathBuf, PathBuf)>> {
+        let conn = self.conn.lock().unwrap();
+        let value: Option<(String, String, i64, i64, String, String, String)> = conn
+            .query_row(
+                "SELECT d.content_hash, d.request_filename, d.descriptor_size,
+                        d.expected_version, d.shared_file_id, d.download_dir,
+                        d.temp_path, d.destination_path
+                 FROM downloads d
+                 WHERE d.id = ?1 AND d.shared_file_id IS NOT NULL
+                   AND d.request_filename IS NOT NULL AND d.expected_version IS NOT NULL
+                   AND d.descriptor_size IS NOT NULL AND d.descriptor_hash = d.content_hash
+                   AND d.temp_path IS NOT NULL AND d.destination_path IS NOT NULL",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
+            )
+            .optional()
+            .std_context("load durable download descriptor")?;
+        let Some((hash, filename, size, version, shared_file_id, directory, temp)) = value else {
+            return Ok(None);
+        };
+        let hash: [u8; 32] = hex::decode(hash).map_err(|e| anyhow!("invalid persisted descriptor hash: {e}"))?
+            .try_into().map_err(|_| anyhow!("persisted descriptor hash must be 32 bytes"))?;
+        if size < 0 || version <= 0 || version > u32::MAX as i64 {
+            return Err(anyhow!("invalid persisted descriptor size or version").into());
+        }
+        let request = crate::file_access_protocol::FileAccessRequest {
+            filename, expected_size: size as u64, shared_file_id, expected_content_hash: hash,
+            expected_version: version as u64,
+        };
+        let destination: String = conn.query_row("SELECT destination_path FROM downloads WHERE id = ?1", params![id], |row| row.get(0))
+            .std_context("load download destination")?;
+        Ok(Some((request, PathBuf::from(directory), PathBuf::from(temp), PathBuf::from(destination))))
+    }
+
     /// Get a download by id.
     pub fn get_download(&self, id: i64) -> Result<Option<Download>> {
         let conn = self.conn.lock().unwrap();
