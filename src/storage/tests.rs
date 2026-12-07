@@ -591,7 +591,7 @@ fn v29_migration_backfills_policy_and_orphan_event_classification() {
                 "INSERT INTO room_authorization_events(topic,sequence,event) VALUES (?1,1,?2)",
                 params![orphan_topic.as_bytes().to_vec(), vec![0xff_u8]],
             ).std_context("seed v28 orphan authorization evidence")?;
-            conn.execute_batch("DROP TABLE room_authorization_roots; DELETE FROM schema_version WHERE version=29;")
+            conn.execute_batch("DROP TABLE room_authorization_roots;\n                DROP INDEX IF EXISTS idx_downloads_executable_queue;\n                ALTER TABLE downloads DROP COLUMN shared_file_id;\n                ALTER TABLE downloads DROP COLUMN request_filename;\n                ALTER TABLE downloads DROP COLUMN expected_version;\n                ALTER TABLE downloads DROP COLUMN descriptor_size;\n                ALTER TABLE downloads DROP COLUMN descriptor_hash;\n                ALTER TABLE downloads DROP COLUMN download_dir;\n                DELETE FROM schema_version WHERE version>=29;")
                 .std_context("restore v28 schema boundary")?;
             Ok(())
         }).unwrap();
@@ -3804,7 +3804,7 @@ fn d171_upgrade_backfills_envelope_and_preserves_retry_after_cleanup() {
         // Restore the exact pre-v28 table shape and migration ledger while
         // retaining the pending envelope in the existing transport queue.
         storage.with_conn(|conn| {
-            conn.execute_batch("ALTER TABLE dm_messages DROP COLUMN envelope; DELETE FROM schema_version WHERE version >= 28;")
+            conn.execute_batch("DROP INDEX IF EXISTS idx_downloads_executable_queue;\n                ALTER TABLE dm_messages DROP COLUMN envelope;\n                ALTER TABLE downloads DROP COLUMN shared_file_id;\n                ALTER TABLE downloads DROP COLUMN request_filename;\n                ALTER TABLE downloads DROP COLUMN expected_version;\n                ALTER TABLE downloads DROP COLUMN descriptor_size;\n                ALTER TABLE downloads DROP COLUMN descriptor_hash;\n                ALTER TABLE downloads DROP COLUMN download_dir;\n                DELETE FROM schema_version WHERE version >= 28;")
                 .map_err(|e| anyhow::anyhow!(e))?;
             Ok(())
         }).unwrap();
