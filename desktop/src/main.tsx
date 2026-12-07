@@ -10,8 +10,8 @@ import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } fro
 import { runRealMediaBenchmark } from "./media-benchmark";
 import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
 import { HomeDashboard } from "./HomeDashboard";
-import { FileLibraryPanel } from "./FileLibraryPanel";
 import { PrivacyInformation } from "./privacy-onboarding";
+import { SharedWithMe } from "./SharedWithMe";
 import { t } from "./i18n";
 import "./style.css";
 
@@ -240,7 +240,7 @@ function WorkspaceApp() {
     if (!uiPreferences || resumedSession.current) return;
     resumedSession.current = true;
     const navigation = uiPreferences.activeNavigation;
-    if (uiPreferences.reopenLastConversation && (navigation === "chats" || navigation === "media" || navigation === "settings")) setSection(navigation);
+    if (uiPreferences.reopenLastConversation && (navigation === "chats" || navigation === "media" || navigation === "files" || navigation === "settings")) setSection(navigation);
   }, [uiPreferences]);
   function persistPreferences(changes: Partial<UiPreferences>) {
     setUiPreferences(current => {
@@ -263,12 +263,12 @@ function WorkspaceApp() {
         <span className="nav-label">WORKSPACE</span>
         <button className={section === "chats" ? "nav-item active" : "nav-item"} aria-current={section === "chats" ? "page" : undefined} onClick={() => navigate("chats")}><span aria-hidden="true">◉</span> Chats</button>
         <button className={section === "media" ? "nav-item active" : "nav-item"} aria-current={section === "media" ? "page" : undefined} onClick={() => navigate("media")}><span aria-hidden="true">▧</span> Shared media</button>
-        <button className={section === "files" ? "nav-item active" : "nav-item"} aria-current={section === "files" ? "page" : undefined} onClick={() => navigate("files")}><span aria-hidden="true">⇧</span> File library</button>
+        <button className={section === "files" ? "nav-item active" : "nav-item"} aria-current={section === "files" ? "page" : undefined} onClick={() => navigate("files")}><span aria-hidden="true">▤</span> Files</button>
         <button className={section === "settings" ? "nav-item active" : "nav-item"} aria-current={section === "settings" ? "page" : undefined} onClick={() => navigate("settings")}><span aria-hidden="true">⚙</span> Settings</button>
         <div className="nav-footer"><span className="presence-dot" aria-hidden="true" />{state ? "Connected to Boru" : "Connecting to Boru"}</div>
       </nav>
-      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : section === "files" ? "File library" : "Settings"}>
-        {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : section === "files" ? <FileLibraryPanel /> : <AppearanceSettings />}
+      <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : section === "files" ? "Files" : "Settings"}>
+        {section === "files" ? <SharedWithMe /> : section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         <DialogGallery />
       </section>

@@ -10,7 +10,6 @@ mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
-pub mod file_library;
 
 use std::{
     collections::HashMap,
@@ -97,16 +96,47 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
     }).await.map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogueFriendDto { peer_id: String, label: String }
+
+#[tauri::command]
+async fn list_catalogue_friends(state: State<'_, AppState>) -> Result<Vec<CatalogueFriendDto>, String> {
+    let runtime = state.runtime.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+        let runtime = guard.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+        Ok(runtime.catalogue_friends().into_iter().map(|(peer_id, label)| CatalogueFriendDto { peer_id, label }).collect())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn fetch_friend_catalogue(state: State<'_, AppState>, peer_id: String) -> Result<Vec<boru_core::catalogue_model::RemoteSharedFile>, String> {
+    let peer = iroh::PublicKey::from_str(&peer_id).map_err(|_| "invalid peer public key".to_owned())?;
+    let runtime_arc = state.runtime.clone();
+    let (endpoint, storage) = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(|_| "runtime state lock poisoned".to_owned())?;
+        let runtime = guard.as_ref().ok_or_else(|| "runtime unavailable".to_owned())?;
+        if !runtime.is_catalogue_friend(&peer) { return Err("peer is not an accepted friend".to_owned()); }
+        Ok::<_, String>((runtime.endpoint().clone(), runtime.storage().clone()))
+    }).await.map_err(|e| e.to_string())??;
+    let catalogue = boru_core::catalogue_client::fetch_paginated_remote_catalogue(&endpoint, peer, 500).await.map_err(|e| e.to_string())?;
+    let files = catalogue.files.clone();
+    tauri::async_runtime::spawn_blocking(move || boru_core::catalogue_client::process_and_store_remote_catalogue(&storage, &catalogue).map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())??;
+    Ok(files)
+}
+
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
-    pub(crate) runtime: Arc<Mutex<Option<DesktopRuntime>>>,
+    runtime: Arc<Mutex<Option<DesktopRuntime>>>,
     pub(crate) tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
     pub(crate) whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
     pub(crate) whisper_events_rx: Arc<Mutex<Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<boru_core::whisper::WhisperEvent>>>>>>,
     pub(crate) runtime_handles: Arc<Mutex<Option<boru_core::desktop_runtime::DesktopRuntimeHandles>>>,
     page_requests: Arc<Mutex<HashMap<String, page_cancel::RequestCancel>>>,
     sent_command_ids: Arc<Mutex<std::collections::HashSet<String>>>,
-    pub(crate) data_dir: Arc<Mutex<Option<PathBuf>>>,
+    data_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[cfg(test)]
@@ -129,182 +159,19 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         ui_preferences::save_ui_preferences,
         get_app_snapshot,
         replay_ui_events,
+        list_catalogue_friends,
+        fetch_friend_catalogue,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
         mark_read,
         commands::open_room::open_room,
-        file_library::file_library_catalogue,
-        file_library::file_library_detail,
-        file_library::file_library_filter,
-        file_library::file_library_import,
-        file_library::file_library_reference,
-        file_library::file_library_shared_offers,
-        file_library::file_library_local_permissions,
-        file_library::file_library_grant_permission,
-        file_library::file_library_revoke_permission,
-        file_library::file_library_unshare,
-        file_offers_list, file_offer_get, select_external_file
+        list_file_downloads, pause_file_download, cancel_file_download, retry_file_download, queue_file_download
     ]
 }
 
 fn db_error(error: impl std::fmt::Display) -> bridge::AppError {
     bridge::AppError::Db(error.to_string())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FileOfferDto {
-    content_hash: String,
-    metadata_id: String,
-    display_filename: String,
-    description: Option<String>,
-    offered: bool,
-    size: u64,
-    mime_type: String,
-    referenced: bool,
-}
-
-fn to_file_offer(runtime: &DesktopRuntime, row: boru_core::storage::SharedFileRow) -> Result<FileOfferDto, bridge::AppError> {
-    let object = runtime.storage().get_file_object(&row.content_hash).map_err(db_error)?
-        .ok_or_else(|| bridge::AppError::Internal("shared file content record missing".into()))?;
-    Ok(FileOfferDto { content_hash: row.content_hash, metadata_id: row.metadata_id,
-        display_filename: row.display_filename, description: row.description, offered: row.offered,
-        size: object.size, mime_type: object.mime_type, referenced: object.source_path.is_some() })
-}
-
-fn local_profile_id(runtime: &DesktopRuntime) -> String {
-    runtime.endpoint().id().as_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-#[tauri::command]
-async fn file_offers_list(state: State<'_, AppState>) -> Result<Vec<FileOfferDto>, bridge::AppError> {
-    with_runtime(state, |runtime| runtime.storage().list_shared_files(&local_profile_id(runtime), false)
-        .map_err(db_error)?.into_iter().map(|row| to_file_offer(runtime, row)).collect()).await
-}
-
-#[tauri::command]
-async fn file_offer_get(state: State<'_, AppState>, content_hash: String) -> Result<Option<FileOfferDto>, bridge::AppError> {
-    with_runtime(state, move |runtime| runtime.storage().get_shared_file(&local_profile_id(runtime), &content_hash)
-        .map_err(db_error)?.map(|row| to_file_offer(runtime, row)).transpose()).await
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ExternalFileRequest { display_filename: String, description: Option<String>, reference: bool }
-
-fn validate_selected_file(path: &std::path::Path, name: &str, description: Option<&str>) -> Result<(std::fs::Metadata, String), bridge::AppError> {
-    let canonical = path.canonicalize().map_err(db_error)?;
-    let metadata = std::fs::metadata(&canonical).map_err(db_error)?;
-    if !metadata.is_file() { return Err(bridge::AppError::InvalidParam { field: "path".into(), reason: "must select a regular file".into() }); }
-    if metadata.len() > 100 * 1024 * 1024 { return Err(bridge::AppError::InvalidParam { field: "path".into(), reason: "file exceeds the 100 MiB limit".into() }); }
-    if name.trim().is_empty() || name.len() > 512 || std::path::Path::new(name).file_name().and_then(|v| v.to_str()) != Some(name) || name.chars().any(char::is_control) {
-        return Err(bridge::AppError::InvalidParam { field: "displayFilename".into(), reason: "must be a plain filename of at most 512 bytes".into() });
-    }
-    if description.is_some_and(|d| d.len() > 4096 || d.chars().any(char::is_control)) { return Err(bridge::AppError::InvalidParam { field: "description".into(), reason: "invalid description".into() }); }
-    Ok((metadata, canonical.to_string_lossy().into_owned()))
-}
-
-#[cfg(test)]
-mod file_offer_bridge_tests {
-    use super::*;
-
-    #[test]
-    fn validates_selected_regular_file_and_rejects_bad_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("payload.bin");
-        std::fs::write(&file, b"small payload").unwrap();
-        assert!(validate_selected_file(&file, "payload.bin", None).is_ok());
-        assert!(matches!(validate_selected_file(&file, "../payload.bin", None), Err(bridge::AppError::InvalidParam { .. })));
-        assert!(matches!(validate_selected_file(dir.path(), "folder", None), Err(bridge::AppError::InvalidParam { .. })));
-    }
-
-    #[test]
-    fn existing_offer_remains_visible_after_storage_reopen() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = boru_core::storage::Storage::open(dir.path()).unwrap();
-        let hash = blake3::hash(b"migrated payload").to_hex().to_string();
-        storage.put_file_object(&hash, 15, "application/octet-stream", "legacy.bin", b"migrated payload").unwrap();
-        storage.upsert_shared_file(&hash, "profile", &hash, "legacy.bin", None, true).unwrap();
-        drop(storage);
-
-        let reopened = boru_core::storage::Storage::open(dir.path()).unwrap();
-        let rows = reopened.list_shared_files("profile", false).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].content_hash, hash);
-        assert_eq!(reopened.get_shared_file("profile", &hash).unwrap().unwrap().display_filename, "legacy.bin");
-    }
-
-    #[test]
-    fn permission_grant_revoke_and_unshare_mutate_local_storage_scope() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = boru_core::storage::Storage::open(dir.path()).unwrap();
-        let payload = b"shared";
-        let hash = blake3::hash(payload).to_hex().to_string();
-        storage.put_file_object(&hash, payload.len() as u64, "application/octet-stream", "shared.bin", payload).unwrap();
-        storage.upsert_shared_file(&hash, "owner", &hash, "shared.bin", None, true).unwrap();
-
-        storage.grant_permission(&hash, "owner", "peer", "read", None).unwrap();
-        let permissions = storage.list_permissions_for_grantor("owner").unwrap();
-        assert_eq!(permissions.len(), 1);
-        assert_eq!(permissions[0].grantee_user_id, "peer");
-        assert!(storage.revoke_permission(&hash, "owner", "peer", "read").unwrap());
-        assert!(storage.list_permissions_for_grantor("owner").unwrap().is_empty());
-
-        storage.grant_permission(&hash, "owner", "peer", "write", None).unwrap();
-        storage.set_shared_file_offered(&hash, "owner", false).unwrap();
-        assert!(!storage.get_shared_file("owner", &hash).unwrap().unwrap().offered);
-    }
-
-    #[test]
-    fn explicit_reference_and_copy_keep_distinct_storage_semantics() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = boru_core::storage::Storage::open(dir.path()).unwrap();
-        let source = dir.path().join("selected.bin");
-        let bytes = b"external content";
-        std::fs::write(&source, bytes).unwrap();
-        let (metadata, canonical) = validate_selected_file(&source, "selected.bin", None).unwrap();
-        let hash = blake3::hash(bytes).to_hex().to_string();
-
-        storage.put_file_object(&hash, metadata.len(), "application/octet-stream", "selected.bin", &[]).unwrap();
-        storage.set_file_object_source_path(&hash, Some(&canonical)).unwrap();
-        let referenced = storage.get_file_object(&hash).unwrap().unwrap();
-        assert_eq!(referenced.source_path.as_deref(), Some(canonical.as_str()));
-        assert!(referenced.data.as_ref().is_none_or(Vec::is_empty));
-
-        let copy_hash = blake3::hash(b"copied bytes").to_hex().to_string();
-        storage.put_file_object(&copy_hash, 11, "application/octet-stream", "copy.bin", b"copied bytes").unwrap();
-        let copied = storage.get_file_object(&copy_hash).unwrap().unwrap();
-        assert_eq!(copied.source_path, None);
-        assert_eq!(copied.data.as_deref(), Some(&b"copied bytes"[..]));
-    }
-
-}
-
-use tauri_plugin_dialog::DialogExt;
-
-#[tauri::command]
-async fn select_external_file<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, state: State<'_, AppState>, request: ExternalFileRequest) -> Result<FileOfferDto, bridge::AppError> {
-    let selected = window.dialog().file().blocking_pick_file().ok_or(bridge::AppError::Cancelled)?;
-    let selected_path = selected.into_path().map_err(db_error)?;
-    with_runtime(state, move |runtime| {
-        let (metadata, source_path) = validate_selected_file(&selected_path, &request.display_filename, request.description.as_deref())?;
-        let bytes = std::fs::read(&source_path).map_err(db_error)?;
-        if bytes.len() as u64 != metadata.len() { return Err(bridge::AppError::Conflict); }
-        let hash = blake3::hash(&bytes).to_hex().to_string();
-        let owner = local_profile_id(runtime);
-        let mime = "application/octet-stream";
-        if request.reference {
-            runtime.storage().put_file_object(&hash, metadata.len(), mime, &request.display_filename, &[]).map_err(db_error)?;
-            runtime.storage().set_file_object_source_path(&hash, Some(&source_path)).map_err(db_error)?;
-        } else {
-            runtime.storage().put_file_object(&hash, metadata.len(), mime, &request.display_filename, &bytes).map_err(db_error)?;
-        }
-        runtime.storage().upsert_shared_file(&hash, &owner, &hash, &request.display_filename, request.description.as_deref(), true).map_err(db_error)?;
-        let row = runtime.storage().get_shared_file(&owner, &hash).map_err(db_error)?
-            .ok_or_else(|| bridge::AppError::Internal("offer missing after insert".into()))?;
-        to_file_offer(runtime, row)
-    }).await
 }
 
 struct PageRequestGuard {
@@ -677,6 +544,84 @@ async fn update_settings(
     }).await
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDownloadDto {
+    id: i64,
+    content_hash: String,
+    remote_peer: String,
+    state: String,
+    bytes_downloaded: u64,
+    total_bytes: u64,
+    last_error: Option<String>,
+    retry_count: u32,
+}
+
+fn download_dto(row: boru_core::storage::Download) -> FileDownloadDto {
+    FileDownloadDto { id: row.id, content_hash: row.content_hash, remote_peer: row.remote_peer,
+        state: row.state, bytes_downloaded: row.bytes_downloaded, total_bytes: row.total_bytes,
+        last_error: row.last_error, retry_count: row.retry_count }
+}
+
+#[tauri::command]
+async fn queue_file_download(state: State<'_, AppState>, file: boru_core::catalogue_model::RemoteSharedFile, peer_id: String) -> Result<FileDownloadDto, bridge::AppError> {
+    let peer = iroh::PublicKey::from_str(&peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peerId".into(), reason: "invalid peer public key".into() })?;
+    let runtime_arc = state.runtime.clone();
+    let data_dir = state.data_dir.clone();
+    let row = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(db_error)?;
+        let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        let root = data_dir.lock().map_err(db_error)?.clone().ok_or_else(|| bridge::AppError::Internal("data directory unavailable".into()))?;
+        let dir = root.join("downloads");
+        std::fs::create_dir_all(&dir).map_err(db_error)?;
+        let name = std::path::Path::new(&file.display_name).file_name().and_then(|n| n.to_str()).ok_or_else(|| bridge::AppError::InvalidParam { field: "file.displayName".into(), reason: "invalid filename".into() })?;
+        let destination = dir.join(name);
+        let temp = dir.join(format!(".{name}.{}.part", file.content_hash));
+        let id = runtime.queue_file_download(&file, peer, &dir, &temp, &destination).map_err(db_error)?;
+        runtime.download_status(id).map_err(db_error)?.ok_or_else(|| bridge::AppError::NotFound { entity: "download".into(), id: id.to_string() })
+    }).await.map_err(db_error)??;
+    Ok(download_dto(row))
+}
+
+#[tauri::command]
+async fn list_file_downloads(state: State<'_, AppState>) -> Result<Vec<FileDownloadDto>, bridge::AppError> {
+    with_runtime(state, |runtime| runtime.download_statuses().map(|rows| rows.into_iter().map(download_dto).collect()).map_err(db_error)).await
+}
+
+async fn download_control<F, Fut>(state: State<'_, AppState>, id: i64, operation: F) -> Result<FileDownloadDto, bridge::AppError>
+where F: FnOnce(boru_core::desktop_runtime::DownloadControlHandle, Arc<boru_core::storage::Storage>, i64) -> Fut + Send + 'static,
+      Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static {
+    let runtime_arc = state.runtime.clone();
+    let (control, storage) = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(db_error)?;
+        let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        Ok::<_, bridge::AppError>((runtime.download_control_handle(), runtime.storage().clone()))
+    }).await.map_err(db_error)??;
+    operation(control, storage.clone(), id).await.map_err(db_error)?;
+    let row = storage.get_download(id).map_err(db_error)?.ok_or_else(|| bridge::AppError::NotFound { entity: "download".into(), id: id.to_string() })?;
+    Ok(download_dto(row))
+}
+
+#[tauri::command]
+async fn pause_file_download(state: State<'_, AppState>, download_id: i64) -> Result<FileDownloadDto, bridge::AppError> {
+    download_control(state, download_id, |control, _, id| async move { control.pause(id).await }).await
+}
+#[tauri::command]
+async fn cancel_file_download(state: State<'_, AppState>, download_id: i64) -> Result<FileDownloadDto, bridge::AppError> {
+    download_control(state, download_id, |control, _, id| async move { control.cancel(id).await }).await
+}
+#[tauri::command]
+async fn retry_file_download(state: State<'_, AppState>, download_id: i64) -> Result<FileDownloadDto, bridge::AppError> {
+    let runtime_arc = state.runtime.clone();
+    let row = tauri::async_runtime::spawn_blocking(move || {
+        let guard = runtime_arc.lock().map_err(db_error)?;
+        let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        runtime.resume_file_download(download_id).map_err(db_error)?;
+        runtime.download_status(download_id).map_err(db_error)?.ok_or(bridge::AppError::NotFound { entity: "download".into(), id: download_id.to_string() })
+    }).await.map_err(db_error)??;
+    Ok(download_dto(row))
+}
+
 use std::time::Duration;
 use boru_core::media_handles::{MediaHandleError, MediaHandleRegistry, MAX_CHUNK_BYTES};
 
@@ -738,7 +683,6 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 pub fn run() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
@@ -750,12 +694,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, file_library::file_library_catalogue, file_library::file_library_detail, file_library::file_library_filter, file_library::file_library_import, file_library::file_library_reference,
-        file_library::file_library_shared_offers,
-        file_library::file_library_local_permissions,
-        file_library::file_library_grant_permission,
-        file_library::file_library_revoke_permission,
-        file_library::file_library_unshare, file_offers_list, file_offer_get, select_external_file, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, list_file_downloads, queue_file_download, pause_file_download, cancel_file_download, retry_file_download, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_catalogue_friends, fetch_friend_catalogue, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -785,6 +724,27 @@ pub fn run() {
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = handle.emit("boru://resnapshot-required", ()); }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }}
+                });
+                let transfer_runtime = runtime_state.clone();
+                let transfer_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut last = HashMap::<i64, (String, u64, Option<String>)>::new();
+                    let mut tick = tokio::time::interval(Duration::from_millis(500));
+                    loop {
+                        tick.tick().await;
+                        let current = {
+                            let guard = match transfer_runtime.lock() { Ok(g) => g, Err(_) => break };
+                            let Some(runtime) = guard.as_ref() else { break };
+                            runtime.download_statuses().unwrap_or_default()
+                        };
+                        for row in current {
+                            let signature = (row.state.clone(), row.bytes_downloaded, row.last_error.clone());
+                            if last.get(&row.id) != Some(&signature) {
+                                last.insert(row.id, signature);
+                                let _ = transfer_handle.emit("boru://file-download", download_dto(row));
+                            }
+                        }
+                    }
                 });
             }
             restore_window_geometry(app)?;

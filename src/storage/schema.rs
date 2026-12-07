@@ -276,7 +276,6 @@ impl super::Storage {
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
                 30 => self.migrate_v30(&tx)?,
-                31 => self.migrate_v31(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1030,16 +1029,27 @@ impl super::Storage {
         .std_context("migrate v29 room authorization and text send commands")?;
         Ok(())
     }
+    /// v30 persists the catalogue request descriptor for executable downloads.
+    /// Existing rows intentionally remain NULL and therefore non-executable.
     fn migrate_v30(&self, conn: &Connection) -> Result<()> {
-        conn.execute_batch("CREATE TABLE file_library (id TEXT PRIMARY KEY, profile_user_id TEXT NOT NULL, display_name TEXT NOT NULL, description TEXT, content_hash TEXT NOT NULL REFERENCES file_objects(content_hash), size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, storage_mode TEXT NOT NULL CHECK(storage_mode IN ('import','reference')), source_path TEXT, created_at_ms INTEGER NOT NULL, UNIQUE(profile_user_id, content_hash));")
-            .std_context("migrate v30 file library")?;
+        conn.execute_batch(
+            "ALTER TABLE downloads ADD COLUMN shared_file_id TEXT;
+             ALTER TABLE downloads ADD COLUMN request_filename TEXT;
+             ALTER TABLE downloads ADD COLUMN expected_version INTEGER;
+             ALTER TABLE downloads ADD COLUMN descriptor_size INTEGER;
+             ALTER TABLE downloads ADD COLUMN descriptor_hash TEXT;
+             ALTER TABLE downloads ADD COLUMN download_dir TEXT;
+             CREATE INDEX idx_downloads_executable_queue
+                ON downloads(state, created_at_ms, id)
+                WHERE shared_file_id IS NOT NULL AND request_filename IS NOT NULL
+                  AND expected_version IS NOT NULL AND descriptor_size IS NOT NULL
+                  AND descriptor_hash IS NOT NULL AND temp_path IS NOT NULL
+                  AND destination_path IS NOT NULL;",
+        )
+        .std_context("migrate v30 durable download descriptors")?;
         Ok(())
     }
-    fn migrate_v31(&self, conn: &Connection) -> Result<()> {
-        conn.execute_batch("CREATE UNIQUE INDEX file_library_profile_id ON file_library(profile_user_id, id); CREATE TABLE file_library_conversations (profile_user_id TEXT NOT NULL, library_id TEXT NOT NULL, conversation_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, PRIMARY KEY(profile_user_id, library_id, conversation_id), FOREIGN KEY(profile_user_id, library_id) REFERENCES file_library(profile_user_id, id) ON DELETE CASCADE);")
-            .std_context("migrate v31 file library conversations")?;
-        Ok(())
-    }
+
     /// during repeat sync requests.  Every message id served via SyncResponse
     /// is recorded in sync_dedup.  The query_pending_outbound_for_recipient
     /// method filters out already-served ids so that subsequent sync requests
