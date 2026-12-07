@@ -4,7 +4,7 @@
 
 > **Status: design completed.** This document is the Phase 2 design for the
 > unified storage work. The implementation is complete (BORU-AUDIT-18..21):
-> `boru.db` is at **schema V19**, the GUI outgoing queue reads/writes SQLite
+> `boru.db` is at **schema V30**, the GUI outgoing queue reads/writes SQLite
 > `outgoing_messages` (V10), and chat history is persisted to
 > `message_store.db` (`messages` table). JSON stores listed below as "still
 > active" are now read-only migration inputs. See

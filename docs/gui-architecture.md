@@ -155,7 +155,7 @@ no-ops that log deprecation warnings.
 
 | Store | Backend | Purpose | Status |
 |---|---|---|---|
-| `Storage` (SQLite) | `boru.db` (V19) | **Authoritative** — inbox, outbox, file objects, file library, shared files, permissions, downloads, transfer activity, operations progress, DM messages, outgoing messages, groups, rings | **Active** |
+| `Storage` (SQLite) | `boru.db` (V30) | **Authoritative** — inbox, outbox, file objects, file library, shared files, permissions, downloads, transfer activity, operations progress, DM messages, outgoing messages, groups, rings | **Active** |
 | `ChatHistoryStore` (JSON) | `chat_history.json` | Per-room chat history (one-time migration input) | Legacy (reads only) |
 | `OutboxStore` (JSON) | `outbox.json` | Outgoing message delivery state | Legacy (reads only); replaced by SQLite `outgoing_messages` table (V10) |
 | `ConversationStore` (JSON) | `conversations.json` | Conversation metadata | Legacy (reads only) |
