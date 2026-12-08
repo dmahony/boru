@@ -45,6 +45,8 @@ jobs:
       run: cargo test --locked --test three_peer_mesh --features net,test-utils
     - name: Verify mixed-version baseline chat compatibility
       run: cargo test --locked --test test_required_matrix --features net,test-utils mixed_version_old_client_still_chats
+    - name: Verify the Iced frontend still builds
+      run: cargo check --locked --features gui --bin boru
 
   companion_protocol_compat:
     timeout-minutes: 15
