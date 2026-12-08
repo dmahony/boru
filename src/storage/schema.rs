@@ -275,6 +275,7 @@ impl super::Storage {
                 27 => self.migrate_v27(&tx)?,
                 28 => self.migrate_v28(&tx)?,
                 29 => self.migrate_v29(&tx)?,
+                30 => self.migrate_v30(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1026,6 +1027,21 @@ impl super::Storage {
                 SELECT topic, 'failed', 0 FROM room_authorization_events;",
         )
         .std_context("migrate v29 room authorization and text send commands")?;
+        Ok(())
+    }
+
+    /// v30 links an authenticated signed-message hash to its Storage-side
+    /// event id so inbound attachment projection can be retried after restart.
+    fn migrate_v30(&self, conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS inbound_image_message_links (
+                signed_hash BLOB PRIMARY KEY NOT NULL CHECK(length(signed_hash)=32),
+                event_id INTEGER NOT NULL UNIQUE,
+                content_hash TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            );",
+        )
+        .std_context("migrate v30 inbound image message links")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse

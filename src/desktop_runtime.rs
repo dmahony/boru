@@ -50,6 +50,7 @@ pub struct DesktopRuntime {
     router: Option<iroh::protocol::Router>,
     gossip: Gossip,
     message_store: crate::store::MessageStore,
+    blob_store: iroh_blobs::api::Store,
     secret_key: iroh::SecretKey,
     room_senders: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, crate::api::GossipSender>>,
@@ -185,6 +186,10 @@ pub struct RoomSenderSession {
         >,
     >,
     message_store: crate::store::MessageStore,
+    storage: std::sync::Arc<Storage>,
+    endpoint: Endpoint,
+    blob_store: iroh_blobs::api::Store,
+    data_dir: PathBuf,
     local_user_id: [u8; 32],
     cancellation: CancellationToken,
     publisher: RoomEventPublisher,
@@ -227,6 +232,10 @@ impl RoomSenderSession {
                 receiver,
                 conversation_id,
                 self.message_store.clone(),
+                self.storage.clone(),
+                self.endpoint.clone(),
+                self.blob_store.clone(),
+                self.data_dir.clone(),
                 self.local_user_id,
                 self.publisher.clone(),
                 topic,
@@ -342,6 +351,10 @@ async fn pump_room_events(
     mut receiver: crate::api::GossipReceiver,
     conversation_id: [u8; 32],
     message_store: crate::store::MessageStore,
+    storage: std::sync::Arc<Storage>,
+    endpoint: Endpoint,
+    blob_store: iroh_blobs::api::Store,
+    data_dir: PathBuf,
     local_user_id: [u8; 32],
     publisher: RoomEventPublisher,
     topic: crate::TopicId,
@@ -353,9 +366,16 @@ async fn pump_room_events(
     cancel: CancellationToken,
 ) {
     use n0_future::StreamExt as _;
+    let mut image_downloads = JoinSet::new();
     loop {
         let next = tokio::select! {
             _ = cancel.cancelled() => break,
+            joined = image_downloads.join_next(), if !image_downloads.is_empty() => {
+                if let Some(Err(error)) = joined {
+                    tracing::warn!(%error, "inbound image task failed");
+                }
+                continue;
+            }
             next = receiver.next() => next,
         };
         let Some(Ok(event)) = next else { break };
@@ -368,6 +388,26 @@ async fn pump_room_events(
             crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
             | crate::api::Event::Lagged | crate::api::Event::MissingMessages { .. } => continue,
         };
+        if let Ok((author, crate::chat_core::Message::ImageShare { name, hash }, sent_at)) =
+            crate::chat_core::SignedMessage::verify_and_decode(message.content.as_ref())
+        {
+            if author.as_bytes() != &local_user_id {
+                let signed_bytes = message.content.to_vec();
+                let msg_hash = *blake3::hash(&signed_bytes).as_bytes();
+                let storage = storage.clone();
+                let message_store = message_store.clone();
+                let endpoint = endpoint.clone();
+                let blob_store = blob_store.clone();
+                let data_dir = data_dir.clone();
+                image_downloads.spawn(async move {
+                    process_inbound_image(
+                        signed_bytes, msg_hash, conversation_id, author, sent_at, name, hash,
+                        message_store, storage, endpoint, blob_store, data_dir, local_user_id,
+                    ).await
+                });
+            }
+            continue;
+        }
         let _ = ingest_room_frame(
             message.content.as_ref(),
             conversation_id,
@@ -377,6 +417,114 @@ async fn pump_room_events(
         );
     }
     members.lock().unwrap().remove(&topic);
+}
+
+/// Download and persist one verified ImageShare. The task owns only cloned
+/// handles and is aborted with its room pump; no work survives cancellation.
+#[allow(clippy::too_many_arguments)]
+async fn process_inbound_image(
+    signed_bytes: Vec<u8>,
+    msg_hash: [u8; 32],
+    topic_bytes: [u8; 32],
+    author: iroh::PublicKey,
+    sent_at: u64,
+    name: String,
+    blob_hash: [u8; 32],
+    message_store: crate::store::MessageStore,
+    storage: std::sync::Arc<Storage>,
+    endpoint: Endpoint,
+    blob_store: iroh_blobs::api::Store,
+    data_dir: PathBuf,
+    local_user_id: [u8; 32],
+) -> Result<()> {
+    anyhow::ensure!(blake3::hash(&signed_bytes).as_bytes() == &msg_hash, "signed image identity changed");
+    let hash = iroh_blobs::Hash::from(blob_hash);
+    let downloaded = crate::chat_core::downloads::download_blob_with_progress(
+        &blob_store, &endpoint, hash, vec![author], name.clone(),
+        crate::chat_callbacks::TransferKind::Image, |_| {}, None,
+    ).await?;
+    persist_inbound_image_bytes(
+        signed_bytes, msg_hash, topic_bytes, author, sent_at, name, downloaded,
+        message_store, storage, data_dir, local_user_id,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_inbound_image_bytes(
+    signed_bytes: Vec<u8>,
+    msg_hash: [u8; 32],
+    topic_bytes: [u8; 32],
+    author: iroh::PublicKey,
+    sent_at: u64,
+    name: String,
+    downloaded: Vec<u8>,
+    message_store: crate::store::MessageStore,
+    storage: std::sync::Arc<Storage>,
+    data_dir: PathBuf,
+    local_user_id: [u8; 32],
+) -> Result<()> {
+    anyhow::ensure!(blake3::hash(&signed_bytes).as_bytes() == &msg_hash, "signed image identity changed");
+    let image_bytes = if name.to_ascii_lowercase().ends_with(".gif") {
+        downloaded
+    } else {
+        crate::image_optimizer::compress_image(&downloaded)
+    };
+    let sender = author.to_string();
+    let image_identifier = crate::image_store::ImageStore::at(&data_dir)
+        .save_image(&sender, &name, &image_bytes)?;
+    let timestamp_ms = sent_at.saturating_mul(1000);
+    let inserted = message_store.insert_chat_message(
+        &msg_hash, &topic_bytes, author.as_bytes(), timestamp_ms,
+        "image", &name, Some(&signed_bytes), Some(&image_identifier), &local_user_id,
+    )?;
+    let storage_event_id = storage.persist_inbound_image_completion(
+        &msg_hash, &crate::TopicId::from_bytes(topic_bytes), author.as_bytes(),
+        timestamp_ms, &signed_bytes, &name, &image_bytes,
+    )?;
+    tracing::debug!(?inserted, storage_event_id, "inbound ImageShare persisted");
+    Ok(())
+}
+
+/// Retry projections interrupted after the authoritative MessageStore commit.
+/// Image bytes are already committed by ImageStore before that row is written;
+/// missing files are left untouched so existing retention/deletion semantics
+/// are not broadened by startup recovery.
+fn recover_inbound_image_projections(
+    message_store: &crate::store::MessageStore,
+    storage: &Storage,
+    data_dir: &Path,
+) -> Result<()> {
+    let images = crate::image_store::ImageStore::at(data_dir);
+    for row in message_store.get_all_messages()? {
+        if row.kind != "image" || storage.inbound_image_event_id(&row.msg_hash)?.is_some() {
+            continue;
+        }
+        let Some(signed_bytes) = row.signed_bytes.as_deref() else { continue };
+        let Some(identifier) = row.image_identifier.as_deref() else { continue };
+        let Ok((author, crate::chat_core::Message::ImageShare { name, .. }, sent_at)) =
+            crate::chat_core::SignedMessage::verify_and_decode(signed_bytes) else { continue };
+        if blake3::hash(signed_bytes).as_bytes() != &row.msg_hash
+            || author.as_bytes() != &row.sender
+            || sent_at.saturating_mul(1000) != row.timestamp_ms as u64
+        {
+            continue;
+        }
+        let path = match images.resolve_absolute_path(&author.to_string(), identifier) {
+            Ok(path) => path,
+            Err(_) => continue,
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(_) => continue,
+        };
+        if let Err(error) = storage.persist_inbound_image_completion(
+            &row.msg_hash, &crate::TopicId::from_bytes(row.topic), &row.sender,
+            row.timestamp_ms as u64, signed_bytes, &name, &bytes,
+        ) {
+            tracing::warn!(message_id = row.id, %error, "inbound image Storage projection recovery deferred");
+        }
+    }
+    Ok(())
 }
 
 /// Persist one room frame and publish its exactly-once UI events.
@@ -645,6 +793,7 @@ impl DesktopRuntime {
         );
         let friend_events_rx = std::sync::Arc::new(tokio::sync::Mutex::new(friend_events));
         let message_store = crate::store::MessageStore::open(data_dir.join("message_store.db"))?;
+        recover_inbound_image_projections(&message_store, &storage, &data_dir)?;
         let backfill_handler =
             BackfillProtocolHandler::new(message_store.clone(), storage.clone(), local_public);
         let backfill_handle = crate::backfill::BackfillHandle::spawn(endpoint.clone());
@@ -734,6 +883,7 @@ impl DesktopRuntime {
             router: Some(router),
             gossip,
             message_store,
+            blob_store: blobs.clone().into(),
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
@@ -850,14 +1000,18 @@ impl DesktopRuntime {
         let secret_key = iroh::SecretKey::generate();
         let message_store =
             crate::store::MessageStore::open(runtime_data_dir.join("message_store.db"))?;
+        recover_inbound_image_projections(&message_store, &storage, &runtime_data_dir)?;
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(secret_key.clone())
             .relay_mode(RelayMode::Default)
             .bind()
             .await?;
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let blobs = iroh_blobs::store::fs::FsStore::load(runtime_data_dir.join("blobs")).await?;
+        let blobs_protocol = iroh_blobs::BlobsProtocol::new(&blobs, None);
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
+            .accept(iroh_blobs::ALPN, blobs_protocol)
             .spawn();
         let (ui_event_tx, ui_events) = broadcast::channel(256);
         let (sequenced_event_tx, _) = broadcast::channel(256);
@@ -877,6 +1031,7 @@ impl DesktopRuntime {
             router: Some(router),
             gossip,
             message_store,
+            blob_store: blobs.clone().into(),
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
@@ -978,6 +1133,10 @@ impl DesktopRuntime {
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
             message_store: self.message_store.clone(),
+            storage: self.storage.clone(),
+            endpoint: self.endpoint.as_ref().expect("runtime endpoint").clone(),
+            blob_store: self.blob_store.clone(),
+            data_dir: self.data_dir.clone(),
             local_user_id: *self.secret_key.public().as_bytes(),
             cancellation: self.cancellation.child_token(),
             publisher: RoomEventPublisher {
@@ -1557,7 +1716,137 @@ pub async fn install_inbox_replay_callbacks(
 
 #[cfg(test)]
 mod tests {
-    use super::{update_room_members, DesktopRuntime};
+    use super::{persist_inbound_image_bytes, update_room_members, DesktopRuntime, Storage};
+
+    #[test]
+    fn inbound_image_completion_preserves_identity_and_is_retryable() {
+        use crate::chat_core::{Message, SignedMessage};
+        let dir = tempfile::tempdir().unwrap();
+        let message_store = crate::store::MessageStore::open(dir.path().join("message_store.db")).unwrap();
+        let storage = std::sync::Arc::new(Storage::open(dir.path()).unwrap());
+        let sender = iroh::SecretKey::generate();
+        let topic = [31u8; 32];
+        let image_bytes = b"GIF89a fixture bytes".to_vec();
+        let signed = SignedMessage::sign_and_encode(&sender, &Message::ImageShare {
+            name: "sample.gif".into(), hash: *blake3::hash(&image_bytes).as_bytes(),
+        }).unwrap().to_vec();
+        let (author, _, sent_at) = SignedMessage::verify_and_decode(&signed).unwrap();
+        let msg_hash = *blake3::hash(&signed).as_bytes();
+        for _ in 0..2 {
+            persist_inbound_image_bytes(
+                signed.clone(), msg_hash, topic, author, sent_at, "sample.gif".into(),
+                image_bytes.clone(), message_store.clone(), storage.clone(), dir.path().to_path_buf(),
+                *iroh::SecretKey::generate().public().as_bytes(),
+            ).unwrap();
+        }
+        assert_eq!(message_store.count_messages_for_topic(&topic).unwrap(), 1);
+        let row = message_store.find_message_by_hash(&msg_hash).unwrap().unwrap();
+        assert_eq!(row.sender, *author.as_bytes());
+        assert_eq!(row.timestamp_ms, sent_at.saturating_mul(1000) as i64);
+        let identifier = row.image_identifier.expect("image identifier persisted");
+        let saved = std::fs::read(
+            crate::image_store::ImageStore::at(dir.path())
+                .resolve_absolute_path(&author.to_string(), &identifier).unwrap(),
+        ).unwrap();
+        assert_eq!(saved, image_bytes, "GIF must not be recompressed");
+        let event_id = storage.inbound_image_event_id(&msg_hash).unwrap().unwrap();
+        assert_eq!(storage.get_message_attachments(event_id).unwrap().len(), 1);
+
+        // Reopening both independent stores retains the authoritative row and
+        // the retryable Storage crosswalk/attachment projection.
+        drop(storage);
+        drop(message_store);
+        let reopened_messages = crate::store::MessageStore::open(dir.path().join("message_store.db")).unwrap();
+        let reopened_storage = Storage::open(dir.path()).unwrap();
+        assert_eq!(reopened_messages.count_messages_for_topic(&topic).unwrap(), 1);
+        assert_eq!(reopened_storage.inbound_image_event_id(&msg_hash).unwrap(), Some(event_id));
+        assert_eq!(reopened_storage.get_message_attachments(event_id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn inbound_image_projection_recovers_after_authoritative_store_reopen() {
+        use crate::chat_core::{Message, SignedMessage};
+        let dir = tempfile::tempdir().unwrap();
+        let sender = iroh::SecretKey::generate();
+        let topic = [35u8; 32];
+        let image_bytes = b"PNG fixture payload";
+        let signed = SignedMessage::sign_and_encode(&sender, &Message::ImageShare {
+            name: "recover.png".into(), hash: *blake3::hash(image_bytes).as_bytes(),
+        }).unwrap().to_vec();
+        let (author, _, sent_at) = SignedMessage::verify_and_decode(&signed).unwrap();
+        let msg_hash = *blake3::hash(&signed).as_bytes();
+        let identifier = crate::image_store::ImageStore::at(dir.path())
+            .save_image(&author.to_string(), "recover.png", image_bytes).unwrap();
+        // Simulate a process interruption after the authoritative MessageStore
+        // commit and before the separate Storage projection.
+        let messages = crate::store::MessageStore::open(dir.path().join("message_store.db")).unwrap();
+        messages.insert_chat_message(
+            &msg_hash, &topic, author.as_bytes(), sent_at.saturating_mul(1000),
+            "image", "recover.png", Some(&signed), Some(&identifier), &[0; 32],
+        ).unwrap();
+        drop(messages);
+        let reopened_messages = crate::store::MessageStore::open(dir.path().join("message_store.db")).unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        super::recover_inbound_image_projections(&reopened_messages, &storage, dir.path()).unwrap();
+        let event_id = storage.inbound_image_event_id(&msg_hash).unwrap().unwrap();
+        assert_eq!(reopened_messages.count_messages_for_topic(&topic).unwrap(), 1);
+        assert_eq!(storage.inbound_image_event_id(&msg_hash).unwrap(), Some(event_id));
+        assert_eq!(storage.get_message_attachments(event_id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn inbound_image_completions_can_finish_in_reverse_order() {
+        use crate::chat_core::{Message, SignedMessage};
+        let dir = tempfile::tempdir().unwrap();
+        let messages = crate::store::MessageStore::open(dir.path().join("message_store.db")).unwrap();
+        let storage = std::sync::Arc::new(Storage::open(dir.path()).unwrap());
+        let sender = iroh::SecretKey::generate();
+        let topic = [36u8; 32];
+        let make = |name: &str, data: &[u8]| {
+            let signed = SignedMessage::sign_and_encode(&sender, &Message::ImageShare {
+                name: name.into(), hash: *blake3::hash(data).as_bytes(),
+            }).unwrap().to_vec();
+            let (author, _, sent_at) = SignedMessage::verify_and_decode(&signed).unwrap();
+            (signed.clone(), *blake3::hash(&signed).as_bytes(), author, sent_at)
+        };
+        let first = make("first.gif", b"GIF first");
+        let second = make("second.gif", b"GIF second");
+        for (record, name, data) in [(&second, "second.gif", b"GIF second".as_slice()), (&first, "first.gif", b"GIF first".as_slice())] {
+            persist_inbound_image_bytes(
+                record.0.clone(), record.1, topic, record.2, record.3, name.into(), data.to_vec(),
+                messages.clone(), storage.clone(), dir.path().to_path_buf(), [0; 32],
+            ).unwrap();
+        }
+        assert_eq!(messages.count_messages_for_topic(&topic).unwrap(), 2);
+        for record in [&first, &second] {
+            let event_id = storage.inbound_image_event_id(&record.1).unwrap().unwrap();
+            assert_eq!(storage.get_message_attachments(event_id).unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn inbound_image_rejects_invalid_and_malformed_signed_envelopes() {
+        use crate::chat_core::{Message, SignedMessage};
+        let dir = tempfile::tempdir().unwrap();
+        let storage = std::sync::Arc::new(Storage::open(dir.path()).unwrap());
+        let message_store = crate::store::MessageStore::open(dir.path().join("message_store.db")).unwrap();
+        let key = iroh::SecretKey::generate();
+        let valid = SignedMessage::sign_and_encode(&key, &Message::ImageShare {
+            name: "x.gif".into(), hash: [4; 32],
+        }).unwrap().to_vec();
+        let mut altered = valid.clone();
+        *altered.last_mut().unwrap() ^= 0x80;
+        assert!(!super::ingest_room_frame(&altered, [8; 32], &message_store, [9; 32], &dummy_publisher()).unwrap());
+        assert!(!super::ingest_room_frame(b"not a signed envelope", [8; 32], &message_store, [9; 32], &dummy_publisher()).unwrap());
+        assert_eq!(message_store.count_messages_for_topic(&[8; 32]).unwrap(), 0);
+        assert_eq!(storage.inbound_image_event_id(&*blake3::hash(&valid).as_bytes()).unwrap(), None);
+    }
+
+    fn dummy_publisher() -> super::RoomEventPublisher {
+        let (tx, _) = tokio::sync::broadcast::channel(8);
+        let (sequenced_tx, _) = tokio::sync::broadcast::channel(8);
+        super::RoomEventPublisher { tx, journal: crate::ui_events::UiEventJournal::new("test", 8), sequenced_tx }
+    }
 
     #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {

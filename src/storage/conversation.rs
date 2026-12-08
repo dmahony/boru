@@ -2140,6 +2140,109 @@ impl super::Storage {
             updated_at_ms: row.get::<_, i64>(7)? as u64,
         })
     }
+    /// Idempotently project a downloaded inbound image into Storage. The
+    /// signed-envelope hash is the deduplication identity; `content_hash`
+    /// refers only to the processed local image bytes. MessageStore remains
+    /// authoritative and is intentionally committed separately by the caller.
+    pub fn persist_inbound_image_completion(
+        &self,
+        signed_hash: &[u8; 32],
+        topic: &TopicId,
+        sender: &[u8; 32],
+        timestamp_ms: u64,
+        signed_bytes: &[u8],
+        filename: &str,
+        image_bytes: &[u8],
+    ) -> Result<u64> {
+        if blake3::hash(signed_bytes).as_bytes() != signed_hash {
+            return Err(n0_error::anyerr!("signed envelope hash mismatch"));
+        }
+        let (author, message, sent_at) = crate::chat_core::SignedMessage::verify_and_decode(signed_bytes)
+            .map_err(|e| n0_error::anyerr!("invalid signed image envelope: {e}"))?;
+        if author.as_bytes() != sender {
+            return Err(n0_error::anyerr!("signed image author mismatch"));
+        }
+        if sent_at.saturating_mul(1000) != timestamp_ms {
+            return Err(n0_error::anyerr!("signed image timestamp mismatch"));
+        }
+        let crate::chat_core::Message::ImageShare { name, .. } = message else {
+            return Err(n0_error::anyerr!("signed envelope is not an ImageShare"));
+        };
+        if name != filename || image_bytes.is_empty() {
+            return Err(n0_error::anyerr!("image filename mismatch or empty bytes"));
+        }
+        let content_hash = blake3::hash(image_bytes).to_hex().to_string();
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction().std_context("begin inbound image projection")?;
+        if let Some((event_id, existing_hash)) = tx
+            .query_row(
+                "SELECT event_id, content_hash FROM inbound_image_message_links WHERE signed_hash=?1",
+                params![signed_hash.as_slice()],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+            .std_context("lookup inbound image projection")?
+        {
+            if existing_hash != content_hash {
+                return Err(n0_error::anyerr!("signed image hash already projected with different bytes"));
+            }
+            tx.commit().std_context("commit existing inbound image projection")?;
+            return Ok(event_id as u64);
+        }
+        let now = now_ms() as i64;
+        let existing_message: Option<(i64, Vec<u8>, Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT id, topic, sender, signed_bytes FROM chat_messages WHERE msg_hash=?1",
+                params![signed_hash.as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .std_context("resolve inbound image chat row")?;
+        let event_id: i64 = if let Some((id, existing_topic, existing_sender, existing_signed)) = existing_message {
+            if existing_topic != topic.as_bytes() || existing_sender != sender || existing_signed != signed_bytes {
+                return Err(n0_error::anyerr!("signed image chat row has conflicting binding"));
+            }
+            id
+        } else {
+            tx.execute(
+                "INSERT INTO chat_messages(msg_hash, topic, sender, timestamp_ms, signed_bytes) VALUES (?1,?2,?3,?4,?5)",
+                params![signed_hash.as_slice(), topic.as_bytes(), sender.as_slice(), timestamp_ms as i64, signed_bytes],
+            ).std_context("insert inbound image chat row")?;
+            tx.last_insert_rowid()
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO file_objects(content_hash,size,mime_type,filename,created_at_ms,data) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![content_hash, image_bytes.len() as i64, image::guess_format(image_bytes).map(|f| match f {
+                image::ImageFormat::Png => "image/png", image::ImageFormat::Jpeg => "image/jpeg",
+                image::ImageFormat::Gif => "image/gif", image::ImageFormat::WebP => "image/webp",
+                _ => "application/octet-stream",
+            }).unwrap_or("application/octet-stream"), filename, now, image_bytes],
+        ).std_context("insert inbound image file object")?;
+        tx.execute(
+            "INSERT OR IGNORE INTO message_attachments(event_id,content_hash,display_filename,position) VALUES (?1,?2,?3,0)",
+            params![event_id, content_hash, filename],
+        ).std_context("attach inbound image file object")?;
+        tx.execute(
+            "INSERT INTO inbound_image_message_links(signed_hash,event_id,content_hash,created_at_ms) VALUES (?1,?2,?3,?4)",
+            params![signed_hash.as_slice(), event_id, content_hash, now],
+        ).std_context("write inbound image message link")?;
+        tx.commit().std_context("commit inbound image projection")?;
+        Ok(event_id as u64)
+    }
+
+    /// Resolve the Storage event id for an authenticated signed-envelope hash.
+    pub fn inbound_image_event_id(&self, signed_hash: &[u8; 32]) -> Result<Option<u64>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT event_id FROM inbound_image_message_links WHERE signed_hash=?1",
+            params![signed_hash.as_slice()],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .std_context("resolve inbound image event id")
+        .map(|id| id.map(|value| value as u64))
+    }
+
     /// Insert a chat message into the history table for backfill.
     ///
     /// Returns `true` if a new row was inserted, `false` if a duplicate
