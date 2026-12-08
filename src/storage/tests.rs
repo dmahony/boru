@@ -1057,9 +1057,13 @@ fn v2_message_attachments() {
     storage
         .put_file_object("hash1", 100, "image/png", "photo.png", b"binary")
         .unwrap();
+    storage
+        .put_file_object("hash-unrelated", 3, "image/png", "unrelated.png", b"other")
+        .unwrap();
     let att_id = storage
         .attach_file_to_message(42, "hash1", "photo.png", 0)
         .unwrap();
+    storage.attach_file_to_message(99, "hash-unrelated", "unrelated.png", 0).unwrap();
     assert!(att_id > 0);
     let attachments = storage.get_message_attachments(42).unwrap();
     assert_eq!(attachments.len(), 1);

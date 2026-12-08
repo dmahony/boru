@@ -467,7 +467,14 @@ fn persist_inbound_image_bytes(
     let image_bytes = if name.to_ascii_lowercase().ends_with(".gif") {
         downloaded
     } else {
-        crate::image_optimizer::compress_image(&downloaded)
+        #[cfg(feature = "gui")]
+        {
+            crate::image_optimizer::compress_image(&downloaded)
+        }
+        #[cfg(not(feature = "gui"))]
+        {
+            downloaded.clone()
+        }
     };
     let sender = author.to_string();
     let image_identifier = crate::image_store::ImageStore::at(&data_dir)

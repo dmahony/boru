@@ -182,6 +182,20 @@ impl MessageHistoryCursor {
     }
 }
 
+/// Safe metadata and window-scoped capability for a persisted attachment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessageAttachmentDto {
+    /// Opaque capability issued for one desktop window.
+    pub handle: String,
+    /// Sanitized display-only filename.
+    pub filename: String,
+    /// Allowlisted media type; active web content is not accepted.
+    pub content_type: String,
+    /// Stored object size in bytes.
+    pub size: u64,
+}
+
 /// One safe message-history item; cryptographic envelopes and local paths are excluded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +212,9 @@ pub struct MessageHistoryItem {
     pub kind: String,
     /// User-visible content.
     pub body: String,
+    /// Locally persisted attachments authorized for this desktop window.
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachmentDto>,
     /// Current delivery status, absent for incoming or untracked messages.
     #[serde(default)]
     pub delivery_status: Option<DeliveryStatusDto>,
@@ -294,9 +311,9 @@ pub struct MessageDto {
     /// Current delivery status, absent for incoming messages where not tracked.
     #[serde(default)]
     pub delivery_status: Option<DeliveryStatusDto>,
-    /// Optional opaque asset handle; never raw bytes or a filesystem path.
+    /// Locally persisted attachments authorized for this desktop window.
     #[serde(default)]
-    pub attachment_handle: Option<BinaryHandleDto>,
+    pub attachments: Vec<MessageAttachmentDto>,
 }
 
 #[cfg(test)]
@@ -374,10 +391,8 @@ mod tests {
         let contact: ContactDto = serde_json::from_value(value["contact"].clone()).unwrap();
         assert_eq!(contact.status, ContactStatusDto::Accepted);
         assert_eq!(message.delivery_status, Some(DeliveryStatusDto::Delivered));
-        assert_eq!(
-            message.attachment_handle.as_ref().unwrap().as_str(),
-            "asset:fixture-1"
-        );
+        assert_eq!(message.attachments.len(), 1);
+        assert_eq!(message.attachments[0].handle, "asset:fixture-1");
         let encoded = serde_json::to_string(&message).unwrap();
         assert!(!encoded.contains("secret_key"));
         assert!(!encoded.contains("private_key"));

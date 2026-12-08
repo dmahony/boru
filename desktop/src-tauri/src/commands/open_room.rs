@@ -25,9 +25,11 @@ use crate::bridge::AppError;
 
 /// Open a room, returning its summary and first history page.
 #[tauri::command]
-pub async fn open_room(
+pub(crate) async fn open_room<R: tauri::Runtime>(
     state: tauri::State<'_, crate::AppState>,
     conversation_id: String,
+    window: tauri::WebviewWindow<R>,
+    media: tauri::State<'_, crate::MediaState>,
 ) -> Result<crate::bridge::dto::OpenRoomResponse, AppError> {
     let topic = boru_core::proto::TopicId::from_str(&conversation_id).map_err(|_| {
         AppError::InvalidParam {
@@ -39,6 +41,8 @@ pub async fn open_room(
     let runtime_cell = state.runtime.clone();
     let request_id = format!("open_room:{conversation_id}:0");
     let conversation = conversation_id.clone();
+    let media_registry = media.0.clone();
+    let media_session = window.label().to_owned();
     let (room, page, session) = tauri::async_runtime::spawn_blocking(move || {
         let guard = runtime_cell.lock().map_err(crate::db_error)?;
         let runtime = guard
@@ -50,7 +54,7 @@ pub async fn open_room(
             &runtime.message_store(),
             &conversation,
         )?;
-        let page = crate::load_messages_page(runtime, &conversation, None, None, Some(request_id))?;
+        let page = crate::load_messages_page(runtime, &conversation, None, None, Some(request_id), &media_registry, &media_session)?;
         // Owned, `Send` handle: the std runtime guard is dropped before the
         // subscription is awaited.
         let session = runtime.room_sender_session();
@@ -75,7 +79,7 @@ pub async fn open_room(
             kind: item.kind,
             body: item.body,
             delivery_status: item.delivery_status,
-            attachment_handle: None,
+            attachments: item.attachments,
         })
         .collect();
 

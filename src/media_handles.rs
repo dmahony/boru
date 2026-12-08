@@ -269,6 +269,9 @@ mod tests {
         let down = r.register_download("window_1", "image/png", b"abcdef").unwrap();
         assert_eq!(r.read_chunk("window_1", &down, 2, 2).unwrap(), b"cd");
         assert_eq!(r.begin_upload("window_1", "text/html"), Err(MediaHandleError::InvalidContentType));
+        assert_eq!(r.begin_upload("window_1", "image/svg+xml"), Err(MediaHandleError::InvalidContentType));
+        assert_eq!(r.register_download("window_1", "text/html", b"<script>alert(1)</script>"), Err(MediaHandleError::InvalidContentType));
+        assert_eq!(r.register_download("window_1", "image/svg+xml", b"<svg onload='alert(1)'/>"), Err(MediaHandleError::InvalidContentType));
         assert_eq!(r.register_download("window_1", "image/png", &vec![0; 2_000_001]), Err(MediaHandleError::TooLarge));
         assert_eq!(r.finish_upload("window_1", &id).unwrap(), 3);
         assert_eq!(r.read_chunk("window_1", &id, 0, 3).unwrap(), b"abc");

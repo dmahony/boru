@@ -14,7 +14,7 @@ vi.mock("./media-benchmark", () => ({ runRealMediaBenchmark: vi.fn() }));
 import { RoomView } from "./main";
 
 const room: RoomDto = { id: "001122", name: "General", topic: null, participant_count: 2, last_activity_at_ms: null };
-const message: MessageDto = { id: "m1", conversation_id: room.id, sender_id: "peer", timestamp_ms: 1_700_000_000_000, kind: "text", body: "Welcome", delivery_status: "delivered", attachment_handle: null };
+const message: MessageDto = { id: "m1", conversation_id: room.id, sender_id: "peer", timestamp_ms: 1_700_000_000_000, kind: "text", body: "Welcome", delivery_status: "delivered", attachments: [] };
 const snapshot = (rooms: RoomDto[] = [room], unread: AppSnapshotDto["unread"] = [{ conversation_id: room.id, count: 3 }]): AppSnapshotDto => ({
   schema_version: 1, identity: { id: "self", display_name: "Me" }, active_profile: null, rooms, direct_messages: [], unread, activity: [], network_health: null, transfers: [],
 });

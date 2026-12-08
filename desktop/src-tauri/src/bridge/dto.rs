@@ -8,7 +8,7 @@
 pub use boru_core::message_pagination::paginate;
 pub use boru_core::snapshot::{
     ActivitySnapshot, AppSnapshot, BinaryHandleDto, ContactDto, ContactStatusDto,
-    DeliveryStatusDto, DirectMessageSnapshot, IdentitySnapshot, MessageDto, MessageHistoryCursor,
+    DeliveryStatusDto, DirectMessageSnapshot, IdentitySnapshot, MessageAttachmentDto, MessageDto, MessageHistoryCursor,
     MessageHistoryItem, MessageHistoryPage, NetworkHealthSnapshot, ProfileSnapshot, RoomSnapshot,
     TransferSummary, UnreadSnapshot, SNAPSHOT_SCHEMA_VERSION,
 };

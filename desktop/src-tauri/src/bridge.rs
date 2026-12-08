@@ -174,7 +174,7 @@ mod tests {
             kind: "text".into(),
             body: "hello".into(),
             delivery_status: Some(DeliveryStatusDto::Sent),
-            attachment_handle: None,
+            attachments: Vec::new(),
         });
         round_trip(MessageHistoryPage {
             schema_version: SNAPSHOT_SCHEMA_VERSION,
@@ -185,6 +185,7 @@ mod tests {
                 timestamp_ms: 2,
                 kind: "text".into(),
                 body: "hi".into(),
+                attachments: Vec::new(),
                 delivery_status: None,
             }],
             next_cursor: Some(MessageHistoryCursor::new("mh1.ab:cd".into())),

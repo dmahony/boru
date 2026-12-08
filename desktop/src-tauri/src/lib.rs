@@ -335,6 +335,8 @@ fn load_messages_page(
     cursor: Option<String>,
     limit: Option<u32>,
     _request_id: Option<String>,
+    media_registry: &MediaHandleRegistry,
+    media_session: &str,
 ) -> Result<bridge::dto::MessageHistoryPage, bridge::AppError> {
     let params = bridge::PageParams::new(limit)?;
     let cursor = cursor
@@ -396,6 +398,23 @@ fn load_messages_page(
             boru_core::chat_core::Message::Message { text } => ("text".to_owned(), text),
             other => ("event".to_owned(), format!("{other:?}")),
         };
+        let signed_hash = *blake3::hash(&bytes).as_bytes();
+        let event_id = runtime.storage().inbound_image_event_id(&signed_hash).map_err(db_error)?;
+        let mut attachments = Vec::new();
+        if let Some(event_id) = event_id {
+            for (relationship, file) in runtime.storage().get_message_attachment_object(event_id).map_err(db_error)? {
+                let Some(data) = file.data.as_deref() else { continue };
+                let content_type = file.mime_type.to_ascii_lowercase();
+                if let Ok(handle) = media_registry.register_download(media_session, &content_type, data) {
+                    attachments.push(bridge::dto::MessageAttachmentDto {
+                        handle,
+                        filename: boru_core::media_handles::sanitize_display_filename(&relationship.display_filename),
+                        content_type,
+                        size: file.size,
+                    });
+                }
+            }
+        }
         items.push(bridge::dto::MessageHistoryItem {
             id: id.to_string(),
             conversation_id: conversation_id.to_owned(),
@@ -403,6 +422,7 @@ fn load_messages_page(
             timestamp_ms: timestamp.max(0) as u64,
             kind,
             body,
+            attachments,
             delivery_status: match delivery_state.to_ascii_lowercase().as_str() {
                 "queued" => Some(bridge::dto::DeliveryStatusDto::Queued),
                 "sent" => Some(bridge::dto::DeliveryStatusDto::Sent),
@@ -433,12 +453,14 @@ fn load_messages_page(
 }
 
 #[tauri::command]
-async fn get_messages_page(
+async fn get_messages_page<R: tauri::Runtime>(
     state: State<'_, AppState>,
     conversation_id: String,
     cursor: Option<String>,
     limit: Option<u32>,
     request_id: String,
+    window: tauri::WebviewWindow<R>,
+    media: tauri::State<'_, MediaState>,
 ) -> Result<bridge::dto::MessageHistoryPage, bridge::AppError> {
     let request_cancel = page_cancel::RequestCancel::new();
     state
@@ -452,12 +474,14 @@ async fn get_messages_page(
         id: request_id.clone(),
     };
     let runtime = state.runtime.clone();
+    let media_registry = media.0.clone();
+    let media_session = owner(&window);
     let result = page_cancel::run_cancellable_blocking(request_cancel, move || {
         let guard = runtime.lock().map_err(db_error)?;
         let runtime = guard
             .as_ref()
             .ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
-        load_messages_page(runtime, &conversation_id, cursor, limit, Some(request_id))
+        load_messages_page(runtime, &conversation_id, cursor, limit, Some(request_id), &media_registry, &media_session)
     })
     .await;
     result
@@ -513,7 +537,7 @@ async fn update_settings(
 use std::time::Duration;
 use boru_core::media_handles::{MediaHandleError, MediaHandleRegistry, MAX_CHUNK_BYTES};
 
-struct MediaState(Arc<MediaHandleRegistry>);
+pub(crate) struct MediaState(pub(crate) Arc<MediaHandleRegistry>);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -526,20 +550,20 @@ impl From<MediaHandleError> for MediaIpcError {
 #[derive(Serialize)]
 struct MediaHandleDto { handle: String, max_chunk_bytes: usize }
 // Authorization identity is derived from Tauri, never from caller-supplied IPC data.
-fn owner(window: &tauri::WebviewWindow) -> String { window.label().to_owned() }
+fn owner<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> String { window.label().to_owned() }
 
 fn request_header<'a>(request: &'a tauri::ipc::Request<'_>, name: &str) -> Result<&'a str, MediaIpcError> {
     request.headers().get(name).and_then(|value| value.to_str().ok()).ok_or(MediaIpcError::InvalidChunk)
 }
 
 #[tauri::command]
-async fn media_begin_upload(window: tauri::WebviewWindow, state: tauri::State<'_, MediaState>, content_type: String) -> Result<MediaHandleDto, MediaIpcError> {
+async fn media_begin_upload<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, state: tauri::State<'_, MediaState>, content_type: String) -> Result<MediaHandleDto, MediaIpcError> {
     let registry = state.0.clone(); let owner = owner(&window);
     let handle = tauri::async_runtime::spawn_blocking(move || registry.begin_upload(&owner, &content_type)).await.map_err(|_| MediaIpcError::Io)??;
     Ok(MediaHandleDto { handle, max_chunk_bytes: MAX_CHUNK_BYTES })
 }
 #[tauri::command]
-async fn media_write_chunk(window: tauri::WebviewWindow, state: tauri::State<'_, MediaState>, request: tauri::ipc::Request<'_>) -> Result<u64, MediaIpcError> {
+async fn media_write_chunk<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, state: tauri::State<'_, MediaState>, request: tauri::ipc::Request<'_>) -> Result<u64, MediaIpcError> {
     let handle = request_header(&request, "handle")?.to_owned();
     let offset = request_header(&request, "offset")?.parse().map_err(|_| MediaIpcError::InvalidChunk)?;
     let bytes = match request.body() { tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(), tauri::ipc::InvokeBody::Json(_) => return Err(MediaIpcError::InvalidChunk) };
@@ -548,12 +572,12 @@ async fn media_write_chunk(window: tauri::WebviewWindow, state: tauri::State<'_,
     tauri::async_runtime::spawn_blocking(move || registry.write_chunk(&owner, &handle, offset, &bytes)).await.map_err(|_| MediaIpcError::Io)?.map_err(Into::into)
 }
 #[tauri::command]
-async fn media_finish_upload(window: tauri::WebviewWindow, state: tauri::State<'_, MediaState>, handle: String) -> Result<u64, MediaIpcError> {
+async fn media_finish_upload<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, state: tauri::State<'_, MediaState>, handle: String) -> Result<u64, MediaIpcError> {
     let registry = state.0.clone(); let owner = owner(&window);
     tauri::async_runtime::spawn_blocking(move || registry.finish_upload(&owner, &handle)).await.map_err(|_| MediaIpcError::Io)?.map_err(Into::into)
 }
 #[tauri::command]
-async fn media_read_chunk(window: tauri::WebviewWindow, state: tauri::State<'_, MediaState>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, MediaIpcError> {
+async fn media_read_chunk<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, state: tauri::State<'_, MediaState>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, MediaIpcError> {
     let handle = request_header(&request, "handle")?.to_owned();
     let offset = request_header(&request, "offset")?.parse().map_err(|_| MediaIpcError::InvalidChunk)?;
     let limit: usize = request_header(&request, "limit")?.parse().map_err(|_| MediaIpcError::InvalidChunk)?;
@@ -563,7 +587,7 @@ async fn media_read_chunk(window: tauri::WebviewWindow, state: tauri::State<'_, 
     Ok(tauri::ipc::Response::new(bytes))
 }
 #[tauri::command]
-async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, MediaState>, handle: String) -> Result<(), MediaIpcError> {
+async fn media_cancel<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, state: tauri::State<'_, MediaState>, handle: String) -> Result<(), MediaIpcError> {
     let registry = state.0.clone(); let owner = owner(&window);
     tauri::async_runtime::spawn_blocking(move || registry.cancel(&owner, &handle)).await.map_err(|_| MediaIpcError::Io)?.map_err(Into::into)
 }

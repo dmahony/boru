@@ -7,7 +7,7 @@ export interface IdentityDto { id: string; display_name: string | null }
 export interface RoomDto { id: string; name: string; topic: string | null; participant_count: number | null; last_activity_at_ms: number | null }
 export interface ContactDto { id: string; display_name: string; status: ContactStatus }
 export type ContactStatus = "pending" | "accepted" | "blocked";
-export interface MessageDto { id: string; conversation_id: string; sender_id: string; timestamp_ms: number; kind: string; body: string; delivery_status: DeliveryStatus | null; attachment_handle: string | null }
+export interface MessageDto { id: string; conversation_id: string; sender_id: string; timestamp_ms: number; kind: string; body: string; delivery_status: DeliveryStatus | null; attachments: { handle: string; filename: string; content_type: string; size: number }[] }
 export interface MessagePageDto { schema_version: typeof IPC_SCHEMA_VERSION; items: MessageDto[]; next_cursor: string | null }
 export type DeliveryStatus = "queued" | "sent" | "delivered" | "seen" | "failed";
 export interface TransferDto { id: string; direction: "upload" | "download"; file_name: string; state: string; transferred_bytes: number; total_bytes: number | null; handle: string | null }

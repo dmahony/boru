@@ -8,7 +8,7 @@
     "kind": "file",
     "body": "fixture.bin",
     "delivery_status": "delivered",
-    "attachment_handle": "asset:fixture-1"
+    "attachments": [{"handle": "asset:fixture-1", "filename": "fixture.bin", "content_type": "application/octet-stream", "size": 7}]
   },
   "contact": {"id": "peer-fixture", "display_name": "Fixture Peer", "status": "accepted"},
   "settings": {"schema_version": 1, "theme": null}

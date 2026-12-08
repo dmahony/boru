@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface RoomSummary { id: string; name: string; lastMessageSummary: string | null; unreadCount: number }
-export interface MessageDto { id: string; conversationId: string; senderId: string; timestampMs: number; kind: string; body: string; deliveryStatus: string | null; attachmentHandle: string | null }
+export interface MessageDto { id: string; conversationId: string; senderId: string; timestampMs: number; kind: string; body: string; deliveryStatus: string | null; attachments: { handle: string; filename: string; contentType: string; size: number }[] }
 export interface MessageHistoryPage { items: MessageDto[]; nextCursor: string | null }
 export interface OpenRoomResponse { room: RoomSummary; messages: MessageDto[]; nextCursor: string | null }
 export interface SendMessageRequest { idempotencyKey: string; conversationId: number[]; text: string; threadTarget: unknown | null }
