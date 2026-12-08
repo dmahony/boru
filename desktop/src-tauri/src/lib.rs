@@ -10,6 +10,8 @@ mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
+#[cfg(feature = "screen-sharing")]
+mod screen_share;
 
 use std::{
     collections::HashMap,
@@ -98,7 +100,7 @@ async fn replay_ui_events(state: State<'_, AppState>, cursor: CursorDto) -> Resu
 
 /// Shared state for read-only desktop bridge commands.
 pub struct AppState {
-    runtime: Arc<Mutex<Option<DesktopRuntime>>>,
+    pub(crate) runtime: Arc<Mutex<Option<DesktopRuntime>>>,
     pub(crate) tunnel_service: Arc<Mutex<Option<Arc<boru_core::tunnel::service::TunnelService>>>>,
     pub(crate) whisper_handle: Arc<Mutex<Option<boru_core::whisper::WhisperHandle>>>,
     pub(crate) whisper_events_rx: Arc<Mutex<Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<boru_core::whisper::WhisperEvent>>>>>>,
@@ -582,7 +584,14 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
+        .manage(screen_share::ScreenShareState::default())
         .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::start_screen_share,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::stop_screen_share,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::grant_screen_share_control,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -622,6 +631,10 @@ pub fn run() {
     let mut last_flush: Option<std::time::Instant> = None;
     app.run(move |handle, event| match event {
         tauri::RunEvent::WindowEvent { label, event: window_event, .. } if label == "main" => {
+            #[cfg(feature = "screen-sharing")]
+            if matches!(window_event, tauri::WindowEvent::CloseRequested { .. }) {
+                screen_share::stop_all(&handle.state::<screen_share::ScreenShareState>());
+            }
             if matches!(window_event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 if let Some(window) = handle.get_webview_window("main") {
                     if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
@@ -634,6 +647,8 @@ pub fn run() {
             }
         }
         tauri::RunEvent::Exit => {
+            #[cfg(feature = "screen-sharing")]
+            screen_share::stop_all(&handle.state::<screen_share::ScreenShareState>());
             if let Some(geometry) = pending_geometry.take() { persist_window_geometry(handle, geometry); }
             let runtime = { let state = handle.state::<AppState>(); state.runtime.lock().ok().and_then(|mut guard| guard.take()) };
             if let Some(mut runtime) = runtime { let _ = tauri::async_runtime::block_on(runtime.stop()); }
