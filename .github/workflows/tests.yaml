@@ -41,6 +41,8 @@ jobs:
         toolchain: ${{ inputs.rust-version }}
     - name: Verify signed bidirectional chat and durable deduplication
       run: cargo test --locked --test test_peer_chat_e2e --features net,test-utils
+    - name: Verify two-peer room join and metadata/roster convergence
+      run: cargo test --locked --test room_e2e --features net,test-utils
     - name: Verify three-peer gossip mesh
       run: cargo test --locked --test three_peer_mesh --features net,test-utils
     - name: Verify mixed-version baseline chat compatibility
