@@ -45,6 +45,12 @@ jobs:
       run: cargo test --locked --test test_peer_process_storage --features net,test-utils
     - name: Verify two-peer room join and metadata/roster convergence
       run: cargo test --locked --test room_e2e --features net,test-utils
+    - name: Verify offline delivery and duplicate suppression workflows
+      run: cargo test --locked --test test_offline_delivery_integration --features net,test-utils t_aggregate_exactly_once_and_terminal_states
+    - name: Verify file message transfer workflow
+      run: cargo test --locked --test test_message_transfer --features net,test-utils
+    - name: Verify secure tunnel reconnect and enrollment workflows
+      run: cargo test --locked --test tunnel_reconnect --features net,test-utils
     - name: Verify three-peer gossip mesh
       run: cargo test --locked --test three_peer_mesh --features net,test-utils
     - name: Verify mixed-version baseline chat compatibility
