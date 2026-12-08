@@ -1064,6 +1064,12 @@ fn v2_message_attachments() {
     let attachments = storage.get_message_attachments(42).unwrap();
     assert_eq!(attachments.len(), 1);
     assert_eq!(attachments[0].content_hash, "hash1");
+    let projected = storage.get_message_attachment_object(42).unwrap();
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].0.event_id, 42);
+    assert_eq!(projected[0].1.content_hash, "hash1");
+    assert_eq!(projected[0].1.data.as_deref(), Some(&b"binary"[..]));
+    assert!(storage.get_message_attachment_object(43).unwrap().is_empty());
 
     // Find messages referencing a file.
     let msg_ids = storage.find_messages_for_file("hash1").unwrap();

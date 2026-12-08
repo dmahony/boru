@@ -214,6 +214,21 @@ impl MediaHandleRegistry {
     }
 }
 
+/// Convert an untrusted display name to a single safe, printable filename.
+/// Paths, control characters, and executable web suffixes are discarded.
+pub fn sanitize_display_filename(input: &str) -> String {
+    let leaf = input.rsplit(['/', '\\']).next().unwrap_or("");
+    let mut cleaned: String = leaf.chars()
+        .filter(|c| !c.is_control() && *c != '\u{202e}' && *c != '\u{202d}')
+        .take(120)
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
+    if [".html", ".htm", ".svg", ".xhtml", ".js"].iter().any(|suffix| lower.ends_with(suffix)) {
+        cleaned.push_str(".download");
+    }
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." { "attachment".to_owned() } else { cleaned }
+}
+
 fn validate_session(session: &str) -> Result<(), MediaHandleError> {
     if session.is_empty() || session.len() > 128 || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return Err(MediaHandleError::Unauthorized); }
     Ok(())
@@ -242,6 +257,9 @@ mod tests {
     use super::*;
     #[test]
     fn scopes_types_caps_and_streams_chunks() {
+        assert_eq!(sanitize_display_filename("../../evil.svg"), "evil.svg.download");
+        assert_eq!(sanitize_display_filename("C:\\\\private\\\\photo.png"), "photo.png");
+        assert_eq!(sanitize_display_filename("bad\nname.html"), "badname.html.download");
         let r = MediaHandleRegistry::new(Duration::from_secs(60), 2_000_000).unwrap();
         let id = r.begin_upload("window_1", "image/png").unwrap();
         assert_eq!(r.write_chunk("window_1", &id, 0, b"abc").unwrap(), 3);

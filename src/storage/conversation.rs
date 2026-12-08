@@ -1728,6 +1728,48 @@ impl super::Storage {
         let id = conn.last_insert_rowid();
         Ok(id)
     }
+    /// Read an attachment only through the exact message relationship.
+    /// This deliberately does not resolve by content hash alone: shared file
+    /// objects may have unrelated catalogue or message associations.
+    pub fn get_message_attachment_object(
+        &self,
+        event_id: u64,
+    ) -> Result<Vec<(MessageAttachment, super::FileObject)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT ma.id, ma.event_id, ma.content_hash, ma.display_filename, ma.position,
+                    fo.content_hash, fo.size, fo.mime_type, fo.filename, fo.created_at_ms,
+                    fo.data, fo.source_path
+             FROM message_attachments ma
+             JOIN file_objects fo ON fo.content_hash = ma.content_hash
+             WHERE ma.event_id = ?1 ORDER BY ma.position",
+        ).std_context("prepare exact message attachment objects")?;
+        let mut rows = stmt.query(params![event_id as i64])
+            .std_context("query exact message attachment objects")?;
+        let mut result = Vec::new();
+        while let Some(row) = rows.next().std_context("next exact attachment row")? {
+            result.push((
+                MessageAttachment {
+                    id: row.get(0).std_context("get attachment id")?,
+                    event_id: row.get::<_, i64>(1).std_context("get attachment event")? as u64,
+                    content_hash: row.get(2).std_context("get attachment hash")?,
+                    display_filename: row.get(3).std_context("get attachment filename")?,
+                    position: row.get::<_, i64>(4).std_context("get attachment position")? as u32,
+                },
+                super::FileObject {
+                    content_hash: row.get(5).std_context("get object hash")?,
+                    size: row.get::<_, i64>(6).std_context("get object size")? as u64,
+                    mime_type: row.get(7).std_context("get object mime")?,
+                    filename: row.get(8).std_context("get object filename")?,
+                    created_at_ms: row.get::<_, i64>(9).std_context("get object timestamp")? as u64,
+                    data: row.get(10).std_context("get object data")?,
+                    source_path: row.get(11).std_context("get object source path")?,
+                },
+            ));
+        }
+        Ok(result)
+    }
+
     /// List all attachments for a message.
     pub fn get_message_attachments(&self, event_id: u64) -> Result<Vec<MessageAttachment>> {
         let conn = self.conn.lock().unwrap();
