@@ -28,7 +28,7 @@ env:
 jobs:
   peer-integration:
     timeout-minutes: 30
-    name: "Peer integration (signed chat + three-peer mesh)"
+    name: "Peer integration (signed chat, three-peer mesh + compatibility)"
     runs-on: [self-hosted, linux, X64]
     steps:
     - name: Checkout
@@ -43,6 +43,8 @@ jobs:
       run: cargo test --locked --test test_peer_chat_e2e --features net,test-utils
     - name: Verify three-peer gossip mesh
       run: cargo test --locked --test three_peer_mesh --features net,test-utils
+    - name: Verify mixed-version baseline chat compatibility
+      run: cargo test --locked --test test_required_matrix --features net,test-utils mixed_version_old_client_still_chats
 
   companion_protocol_compat:
     timeout-minutes: 15
