@@ -119,7 +119,14 @@ mod tests {
     fn lifecycle_state_is_idle_by_default_and_stop_is_idempotent() {
         let state = ScreenShareState::default();
         assert!(state.0.lock().unwrap().is_none());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (commands, _receiver) = mpsc::channel(1);
+        let thread = std::thread::spawn(|| {});
+        *state.0.lock().unwrap() = Some(HostSession { stop: stop.clone(), commands, _thread: thread });
+        stop_all(&state);
+        stop_all(&state);
+        assert!(stop.load(Ordering::Acquire));
+        assert!(state.0.lock().unwrap().is_none());
         assert_eq!(clip(&"x".repeat(MAX_EVENT_TEXT + 3)).len(), MAX_EVENT_TEXT);
-        assert!(state.0.lock().unwrap().take().is_none());
     }
 }
