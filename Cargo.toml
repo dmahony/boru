@@ -760,3 +760,8 @@ name = "test_required_matrix"
 path = "tests/test_required_matrix.rs"
 required-features = ["net"]
 
+[[test]]
+name = "test_peer_chat_e2e"
+path = "tests/test_peer_chat_e2e.rs"
+required-features = ["net", "test-utils"]
+
