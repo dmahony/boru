@@ -604,6 +604,10 @@ pub fn run() {
             screen_share::revoke_screen_share_control,
             #[cfg(feature = "screen-sharing")]
             screen_share::get_screen_share_frame,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::request_screen_share_control,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::set_screen_share_quality,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])

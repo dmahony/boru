@@ -1,6 +1,6 @@
 use std::{str::FromStr, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread::JoinHandle};
 
-use boru_core::screen_share::{host::{run_host_session, HostCommand}, permissions::{Capability, UnmanagedRoomPermissionHook}, session::SessionEvent};
+use boru_core::screen_share::{host::{run_host_session, HostCommand}, permissions::{Capability, UnmanagedRoomPermissionHook}, session::SessionEvent, presets::QualityPreset};
 use serde::Serialize;
 use boru_core::screen_share::capture::CapturedFrame;
 use tauri::{Emitter, Manager, State};
@@ -24,6 +24,7 @@ pub(crate) struct ViewerState {
     latest_frame: Option<DecodedFrame>,
     pending: std::collections::HashMap<String, boru_core::screen_share::protocol::ScreenShareMessage>,
     ended: std::collections::HashSet<String>,
+    decode_worker: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
 fn clear_viewer_session(viewer: &mut ViewerState, id: &str) {
@@ -31,6 +32,7 @@ fn clear_viewer_session(viewer: &mut ViewerState, id: &str) {
     if viewer.accepted_session.as_deref() == Some(id) {
         viewer.accepted_session = None;
         viewer.latest_frame = None;
+        if let Some(worker) = viewer.decode_worker.take() { worker.abort(); }
     }
     viewer.ended.insert(id.to_owned());
 }
@@ -84,9 +86,12 @@ impl Default for ScreenShareState {
 
 pub fn stop_all(state: &ScreenShareState) {
     if let Ok(mut guard) = state.host.lock() {
-        if let Some(session) = guard.take() { session.stop.store(true, Ordering::Release); }
+        if let Some(session) = guard.take() { session.stop.store(true, Ordering::Release); let _ = session._thread.join(); }
     }
-    if let Ok(mut viewer) = state.viewer.lock() { *viewer = ViewerState::default(); }
+    if let Ok(mut viewer) = state.viewer.lock() {
+        if let Some(worker) = viewer.decode_worker.take() { worker.abort(); }
+        *viewer = ViewerState::default();
+    }
 }
 
 pub fn consume_inbound(app: tauri::AppHandle, app_state: Arc<Mutex<Option<boru_core::desktop_runtime::DesktopRuntimeHandles>>>, viewer: Arc<Mutex<ViewerState>>) {
@@ -169,7 +174,8 @@ fn notice(event: SessionEvent) -> Option<SessionNotice> {
         SessionEvent::SourceChanged { session_id, title, width, height, .. } => (session_id, "sourceChanged", None, Some(format!("{}:{}x{}", clip(&title), width, height))),
         SessionEvent::SourceUnavailable { session_id, reason, .. } => (session_id, "sourceUnavailable", None, Some(clip(&reason))),
         SessionEvent::AudioState { session_id, enabled, error } => (session_id, "audioState", None, Some(error.map(|s| clip(&s)).unwrap_or_else(|| enabled.to_string()))),
-        SessionEvent::ClipboardReceived { .. } | SessionEvent::CursorShape { .. } | SessionEvent::CursorPosition { .. } | SessionEvent::Metrics { .. } => return None,
+        SessionEvent::Metrics { session_id, metrics } => (session_id, "stats", None, Some(format!("{} · {}x{} · {} fps · {} bps · {} · {} fps sent", metrics.codec, metrics.width, metrics.height, metrics.fps, metrics.bitrate_bps, clip(&metrics.backend), metrics.snapshot.sender_fps))),
+        SessionEvent::ClipboardReceived { .. } | SessionEvent::CursorShape { .. } | SessionEvent::CursorPosition { .. } => return None,
     };
     Some(SessionNotice { kind, session_id: session_key(session_id), peer_id, detail })
 }
@@ -201,7 +207,8 @@ pub fn start_screen_share(window: tauri::WebviewWindow, app: tauri::AppHandle, a
                 if let Some(window) = app.get_webview_window(&owner) { let _ = window.emit(EVENT, notice); }
             }
             if ended {
-                if let Ok(mut guard) = state.lock() { guard.take(); }
+                let session = state.lock().ok().and_then(|mut guard| guard.take());
+                if let Some(session) = session { session.stop.store(true, Ordering::Release); let _ = session._thread.join(); }
                 break;
             }
         }
@@ -232,6 +239,8 @@ pub async fn accept_screen_share(app: tauri::AppHandle, app_state: State<'_, sup
     let mut state = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
     if state.pending.remove(&session_id).is_none() { return Err("screen_share_invitation_not_pending".into()); }
     state.ended.remove(&session_id);
+    if let Some(worker) = state.decode_worker.take() { worker.abort(); }
+    state.latest_frame = None;
     state.accepted_session = Some(session_id.clone());
     drop(state);
     start_decode_worker(session_id, id.as_bytes(), media_rx, sessions.viewer.clone(), app, protocol);
@@ -248,7 +257,9 @@ fn start_decode_worker(
 ) {
     let id = *raw_id;
     let session = boru_core::screen_share::session::ScreenShareSessionId::from_bytes(id);
-    tauri::async_runtime::spawn(async move {
+    let worker_viewer = viewer.clone();
+    let worker = tauri::async_runtime::spawn(async move {
+        let viewer = worker_viewer;
         let decoder = match boru_core::screen_share::codec::OpenH264Decoder::default_profile() {
             Ok(d) => d,
             Err(_) => { if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); } return; }
@@ -294,8 +305,9 @@ fn start_decode_worker(
             }
         }
         pipeline.end();
-        if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); }
+        if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); };
     });
+    if let Ok(mut v) = viewer.lock() { v.decode_worker = Some(worker); }
 }
 
 #[tauri::command]
@@ -320,7 +332,7 @@ pub async fn end_view_screen_share(app_state: State<'_, super::AppState>, sessio
         let handles = app_state.runtime_handles.lock().map_err(|_| "runtime_error")?;
         handles.as_ref().ok_or("runtime_unavailable")?.screen_share.clone()
     };
-    let _ = protocol.send_control(id, boru_core::screen_share::protocol::ControlMessage::EndSession { version: boru_core::screen_share::protocol::SCREEN_SHARE_PROTOCOL_VERSION, session_id: id }).await;
+    protocol.send_control(id, boru_core::screen_share::protocol::ControlMessage::EndSession { version: boru_core::screen_share::protocol::SCREEN_SHARE_PROTOCOL_VERSION, session_id: id }).await.map_err(|_| "screen_share_end_failed".to_owned())?;
     let mut viewer = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
     clear_viewer_session(&mut viewer, &session_id);
     Ok(())
@@ -329,8 +341,26 @@ pub async fn end_view_screen_share(app_state: State<'_, super::AppState>, sessio
 #[tauri::command]
 pub fn stop_screen_share(sessions: State<'_, ScreenShareState>) -> Result<(), String> {
     let mut guard = sessions.host.lock().map_err(|_| "screen_share_state_error")?;
-    if let Some(session) = guard.take() { session.stop.store(true, Ordering::Release); }
+    if let Some(session) = guard.take() { session.stop.store(true, Ordering::Release); let _ = session._thread.join(); }
     Ok(())
+}
+
+
+#[tauri::command]
+pub async fn request_screen_share_control(app_state: State<'_, super::AppState>, sessions: State<'_, ScreenShareState>, session_id: String) -> Result<(), String> {
+    let id = parse_session_id(&session_id)?;
+    { let viewer = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
+      if viewer.accepted_session.as_deref() != Some(session_id.as_str()) { return Err("screen_share_not_accepted".into()); } }
+    let protocol = { let handles = app_state.runtime_handles.lock().map_err(|_| "runtime_error")?; handles.as_ref().ok_or("runtime_unavailable")?.screen_share.clone() };
+    protocol.send_control(id, boru_core::screen_share::protocol::ControlMessage::RequestControl { version: boru_core::screen_share::protocol::SCREEN_SHARE_PROTOCOL_VERSION, session_id: id, capabilities: vec![Capability::ControlPointer, Capability::ControlKeyboard] }).await.map_err(|_| "screen_share_control_request_failed".to_owned())
+}
+
+#[tauri::command]
+pub fn set_screen_share_quality(sessions: State<'_, ScreenShareState>, preset: String) -> Result<(), String> {
+    let preset = match preset.as_str() { "auto" => None, "balanced" => Some(QualityPreset::Balanced), "lan-high" => Some(QualityPreset::LanHigh), "relay-conservative" => Some(QualityPreset::RelayConservative), _ => return Err("invalid_quality_preset".into()) };
+    let guard = sessions.host.lock().map_err(|_| "screen_share_state_error")?;
+    let session = guard.as_ref().ok_or("screen_share_not_active")?;
+    session.commands.try_send(HostCommand::SetQualityPreset(preset)).map_err(|_| "screen_share_command_unavailable".into())
 }
 
 #[tauri::command]

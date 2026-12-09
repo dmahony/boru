@@ -17,3 +17,10 @@ This matrix distinguishes compile/unit evidence from real desktop runtime accept
 | Stop/reconnect resource release under real session | NOT RUN | Unit tests cover local idempotent state clearing only; no live host/viewer teardown or disconnect was exercised. |
 
 `git diff --check` passed. No PASS is inferred for platform/runtime acceptance from compile-only checks. BRT-053 and BRT-065 remain gated on the stronger owner-approved native/runtime acceptance and BRT-006 thresholds/baseline evidence.
+
+
+## Follow-up hardening (2026-12-09)
+
+- Added explicit viewer remote-control request and host quality-preset commands; React now exposes both and lets the viewer select an offered resolution instead of hard-coding 1280x720.
+- Host metrics notices are forwarded to the UI.
+- Viewer decode worker handles are retained and aborted on session teardown; host stop/exit signals and joins the host thread before returning. Rust feature check re-run after these changes; native platform sessions and real Tauri stop/reconnect/disconnect remain NOT RUN.
