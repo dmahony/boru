@@ -122,13 +122,13 @@ pub struct DesktopRuntimeHandles {
     pub screen_share: crate::screen_share::protocol::ScreenShareProtocol,
     #[cfg(feature = "screen-sharing")]
     pub screen_share_events:
-        tokio::sync::mpsc::Receiver<crate::screen_share::session::SessionEvent>,
+        std::sync::Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<crate::screen_share::session::SessionEvent>>>,
     #[cfg(feature = "screen-sharing")]
     pub screen_share_media:
-        tokio::sync::mpsc::Receiver<crate::screen_share::protocol::InboundMedia>,
+        std::sync::Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<crate::screen_share::protocol::InboundMedia>>>,
     #[cfg(feature = "screen-sharing")]
     pub screen_share_audio:
-        tokio::sync::mpsc::Receiver<crate::screen_share::protocol::InboundAudio>,
+        std::sync::Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<crate::screen_share::protocol::InboundAudio>>>,
     #[cfg(feature = "screen-sharing")]
     pub screen_share_events_tx:
         tokio::sync::mpsc::Sender<crate::screen_share::session::SessionEvent>,
@@ -773,11 +773,11 @@ impl DesktopRuntime {
             #[cfg(feature = "screen-sharing")]
             screen_share: screen_share.0,
             #[cfg(feature = "screen-sharing")]
-            screen_share_events: screen_share.1,
+            screen_share_events: std::sync::Arc::new(tokio::sync::Mutex::new(screen_share.1)),
             #[cfg(feature = "screen-sharing")]
-            screen_share_media: screen_share.2,
+            screen_share_media: std::sync::Arc::new(tokio::sync::Mutex::new(screen_share.2)),
             #[cfg(feature = "screen-sharing")]
-            screen_share_audio: screen_share.3,
+            screen_share_audio: std::sync::Arc::new(tokio::sync::Mutex::new(screen_share.3)),
             #[cfg(feature = "screen-sharing")]
             screen_share_events_tx: screen_share.4,
         };

@@ -1,0 +1,19 @@
+# BRT-053 React/Tauri screen-sharing verification matrix
+
+This matrix distinguishes compile/unit evidence from real desktop runtime acceptance. Build and unit-test success do not establish native capture or remote-input behavior.
+
+| Platform/path | Status | Exact evidence |
+|---|---|---|
+| Rust Tauri screen-share unit tests | PASS (4 tests) | `rb test --manifest-path desktop/src-tauri/Cargo.toml --lib --features screen-sharing -- screen_share` — 4 passed, 39 filtered out. Covers idle/stop idempotence, pending-vs-accepted state, teardown clearing, and bounded frame contract; does not exercise real QUIC media or decoder output. |
+| Rust Tauri feature check | PASS | `rb check --manifest-path desktop/src-tauri/Cargo.toml --features screen-sharing` — finished successfully. |
+| Rust Tauri build | PASS | `rb build --manifest-path desktop/src-tauri/Cargo.toml --features screen-sharing` — finished successfully. |
+| React screen-share focused + full suite | PASS (44 tests total) | `cd desktop && pnpm test` — 13 files, 44 passed, including `src/screen-share.test.tsx` invitation accept/decline, command wiring, frame pull notification, errors, and listener cleanup. Test frame is an explicit fixture used to verify UI plumbing, not live network evidence. |
+| React typecheck and production build | PASS | `cd desktop && pnpm typecheck`; `cd desktop && pnpm build` — both passed. |
+| Tauri CLI bundle/build invocation | NOT RUN TO COMPLETION | `cd desktop && pnpm tauri build --no-bundle` exceeded the 420s tool timeout; no successful CLI result is claimed. Rust `rb build` above did complete. |
+| Linux native Wayland / xdg-desktop-portal / PipeWire capture | NOT RUN | No native two-peer runtime session was performed. |
+| Linux X11 capture and remote input | NOT RUN | No native two-peer runtime session was performed. |
+| Windows Graphics Capture | NOT RUN | No Windows host/runtime was available for a real session. |
+| Rust protocol QUIC/media integration | PASS (1 test) | `rb test --lib --features screen-sharing -- screen_share::protocol::tests::end_to_end_invite_accept_media_decode` — host sends Hello, viewer receives invitation, explicit accept returns over the same QUIC connection, host sends a real encoded TestPatternCapture frame, and production OpenH264 viewer pipeline returns RGBA pixels (640×360). This validates protocol/media path, not the Tauri app/event bridge. |
+| Stop/reconnect resource release under real session | NOT RUN | Unit tests cover local idempotent state clearing only; no live host/viewer teardown or disconnect was exercised. |
+
+`git diff --check` passed. No PASS is inferred for platform/runtime acceptance from compile-only checks. BRT-053 and BRT-065 remain gated on the stronger owner-approved native/runtime acceptance and BRT-006 thresholds/baseline evidence.

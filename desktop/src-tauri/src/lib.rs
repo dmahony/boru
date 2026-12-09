@@ -572,7 +572,7 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 
 pub fn run() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
@@ -583,15 +583,27 @@ pub fn run() {
             sent_command_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             data_dir: Arc::new(Mutex::new(None)),
         })
-        .manage(MediaState(media_registry))
-        .manage(screen_share::ScreenShareState::default())
+        .manage(MediaState(media_registry));
+    #[cfg(feature = "screen-sharing")]
+    let builder = builder.manage(screen_share::ScreenShareState::default());
+    let app = builder
         .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "screen-sharing")]
             screen_share::start_screen_share,
             #[cfg(feature = "screen-sharing")]
+            screen_share::accept_screen_share,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::decline_screen_share,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::end_view_screen_share,
+            #[cfg(feature = "screen-sharing")]
             screen_share::stop_screen_share,
             #[cfg(feature = "screen-sharing")]
             screen_share::grant_screen_share_control,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::revoke_screen_share_control,
+            #[cfg(feature = "screen-sharing")]
+            screen_share::get_screen_share_frame,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
@@ -623,6 +635,8 @@ pub fn run() {
                     }}
                 });
             }
+            #[cfg(feature = "screen-sharing")]
+            screen_share::consume_inbound(app.handle().clone(), app.state::<AppState>().runtime_handles.clone(), app.state::<screen_share::ScreenShareState>().viewer.clone());
             restore_window_geometry(app)?;
             Ok(())
         })
