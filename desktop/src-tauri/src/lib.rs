@@ -29,6 +29,21 @@ const PEER_PROJECTION_EVENT: &str = "boru://peer-projection";
 
 type PeerProjectionStore = Arc<Mutex<boru_core::discovery_presence_projection::DiscoveryPresenceProjection>>;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendRequestSummary { request_id: String, peer_id: String, direction: &'static str, message: Option<String>, created_at_unix_ms: u64 }
+
+#[tauri::command]
+async fn list_friend_requests(state: State<'_, AppState>) -> Result<Vec<FriendRequestSummary>, bridge::AppError> {
+    with_runtime(state, |runtime| {
+        let local = runtime.endpoint().id().to_string();
+        let requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir()).map_err(db_error)?;
+        let mut rows = requests.list_incoming_by_status(&local, boru_core::friend_request::FriendRequestStatus::Pending).into_iter().map(|r| FriendRequestSummary { request_id: r.id.clone(), peer_id: r.requester.clone(), direction: "incoming", message: r.message.clone(), created_at_unix_ms: r.created_at_unix_ms }).collect::<Vec<_>>();
+        rows.extend(requests.list_outgoing_by_status(&local, boru_core::friend_request::FriendRequestStatus::Pending).into_iter().map(|r| FriendRequestSummary { request_id: r.id.clone(), peer_id: r.recipient.clone(), direction: "outgoing", message: r.message.clone(), created_at_unix_ms: r.created_at_unix_ms }));
+        Ok(rows)
+    }).await
+}
+
 #[tauri::command]
 fn list_peer_projections(state: State<'_, AppState>) -> Result<Vec<boru_core::discovery_presence_projection::PeerProjection>, String> {
     state.peer_projections.lock().map(|p| p.list()).map_err(|_| "peer projection lock poisoned".to_owned())
@@ -712,7 +727,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_peer_projections, get_peer_profile, start_direct_message, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
+        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_peer_projections, list_friend_requests, get_peer_profile, start_direct_message, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
