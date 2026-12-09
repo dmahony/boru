@@ -136,8 +136,13 @@ async fn child_peer_process() {
     let peer_address: iroh::EndpointAddr = serde_json::from_str(&read_parent_line())
         .expect("parent sends peer's serialized EndpointAddr");
     lookup.set_endpoint_info(peer_address.clone());
+    let bootstrap_peers = if role == "bob" {
+        vec![peer_address.id]
+    } else {
+        Vec::new()
+    };
     let mut subscription = gossip
-        .subscribe(topic, vec![peer_address.id])
+        .subscribe(topic, bootstrap_peers)
         .await
         .expect("subscribe to shared gossip topic");
     timeout(JOIN_TIMEOUT, async {
