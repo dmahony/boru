@@ -1,297 +1,550 @@
-#![cfg(feature = "net")]
-
-//! Real gossip round-trip coverage for the signed chat-message envelope.
-//!
-//! This is a deterministic in-process network test, not a Tauri process/GUI
-//! test. It verifies signed text reaches the other peer in both directions and
-//! that replaying the same signed envelope creates no second SQLite row.
-
+//! Process-isolated signed gossip and SQLite persistence acceptance test.
 use std::{
-    io::Write,
-    process::{Command, Stdio},
-    time::Duration,
+    io::{BufRead, BufReader, BufWriter, Read, Write},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{mpsc, Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
 };
 
 use boru_core::{
+    api::{Event as GossipEvent, GossipTopic},
     chat_core::{message_hash, Message, SignedMessage},
     net::{Gossip, GOSSIP_ALPN},
     proto::TopicId,
     store::MessageStore,
 };
 use iroh::{
-    address_lookup::memory::MemoryLookup, endpoint::presets, protocol::Router, tls::CaTlsConfig,
-    Endpoint, RelayMode, SecretKey,
+    address_lookup::memory::MemoryLookup, endpoint::presets, protocol::Router, Endpoint, RelayMap,
+    RelayMode, SecretKey,
 };
-use n0_error::Result;
 use n0_future::StreamExt;
+use tempfile::TempDir;
+use tokio::time::timeout;
 
-// Child-side startup probe: invoke this exact test with --nocapture and read READY.
-#[tokio::test]
-async fn process_endpoint_ready_worker() {
-    let Ok(config) = std::env::var("BORU_RELAY_CONFIG") else {
+const PREFIX: &str = "BORU_E2E";
+const JOIN_TIMEOUT: Duration = Duration::from_secs(25);
+const MESSAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn emit(line: &str) {
+    println!("{PREFIX}:{line}");
+    std::io::stdout()
+        .flush()
+        .expect("flush child protocol line");
+}
+
+fn read_parent_line() -> String {
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .expect("read parent command");
+    assert!(!line.is_empty(), "parent closed child stdin unexpectedly");
+    line.trim_end().to_owned()
+}
+
+async fn next_signed_message(topic: &mut GossipTopic) -> Vec<u8> {
+    timeout(MESSAGE_TIMEOUT, async {
+        loop {
+            match topic.next().await {
+                Some(Ok(GossipEvent::Received(message))) => return message.content,
+                Some(Ok(_)) => continue,
+                Some(Err(error)) => panic!("gossip receive failed: {error}"),
+                None => panic!("gossip stream ended before expected message"),
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for signed gossip message")
+    .to_vec()
+}
+
+fn persist_received(
+    store: &MessageStore,
+    payload: &[u8],
+    topic: &TopicId,
+    local: &iroh::PublicKey,
+    kind: &str,
+    body: &str,
+) -> ([u8; 32], bool) {
+    let (sender, _message, sent_at) = SignedMessage::verify_and_decode(payload)
+        .expect("received envelope signature and payload must verify");
+    let row_hash = *blake3::hash(payload).as_bytes();
+    let inserted = store
+        .insert_chat_message(
+            &row_hash,
+            topic.as_bytes(),
+            sender.as_bytes(),
+            sent_at.saturating_mul(1000),
+            kind,
+            body,
+            Some(payload),
+            None,
+            local.as_bytes(),
+        )
+        .expect("persist received signed message");
+    (row_hash, inserted)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_peer_process() {
+    let Some(role) = std::env::var_os("BORU_E2E_ROLE") else {
         return;
     };
-    let relay_config: iroh::RelayConfig = serde_json::from_str(&config).expect("relay config");
-    let relay = iroh::RelayMap::from(relay_config);
+    let role = role.to_string_lossy().into_owned();
+    let secret_bytes: [u8; 32] = hex::decode(std::env::var("BORU_E2E_SECRET").unwrap())
+        .unwrap()
+        .try_into()
+        .expect("secret key must have 32 bytes");
+    let secret = SecretKey::from_bytes(&secret_bytes);
+    let topic_bytes: [u8; 32] = hex::decode(std::env::var("BORU_E2E_TOPIC").unwrap())
+        .unwrap()
+        .try_into()
+        .expect("topic must have 32 bytes");
+    let topic = TopicId::from_bytes(topic_bytes);
+    let db_path = std::env::var("BORU_E2E_DB").unwrap();
+    let relay_url: iroh::RelayUrl = std::env::var("BORU_E2E_RELAY")
+        .unwrap()
+        .parse()
+        .expect("parse local test relay URL");
+
+    let lookup = MemoryLookup::new();
     let endpoint = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Custom(relay))
-        .secret_key(SecretKey::generate())
-        .alpns(vec![GOSSIP_ALPN.to_vec()])
-        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .secret_key(secret.clone())
+        .address_lookup(lookup.clone())
+        .relay_mode(RelayMode::Custom(RelayMap::from(relay_url)))
+        .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+        .bind_addr("127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap())
+        .expect("configure loopback endpoint")
         .bind()
         .await
-        .expect("bind endpoint");
-    println!(
-        "READY {}",
-        serde_json::to_string(&endpoint.addr()).expect("encode address")
-    );
-    std::io::stdout().flush().expect("flush READY line");
-    // Keep this startup probe bounded: endpoint bind/READY is the rendezvous contract.
-}
-
-#[tokio::test]
-async fn subprocess_endpoint_start_probe_reports_rendezvous() -> Result<()> {
-    let (relay_map, relay_url, _guard) = iroh::test_utils::run_relay_server().await?;
-    let relay_config = relay_map.get(&relay_url).expect("relay config");
-    let relay_json = serde_json::to_string(relay_config.as_ref()).expect("serialize relay config");
-    let executable = std::env::current_exe()?;
-    let argv = ["--exact", "process_endpoint_ready_worker", "--nocapture"];
-    let output = Command::new("timeout")
-        .args(["30s", executable.to_str().expect("test exe")])
-        .args(argv)
-        .env("BORU_RELAY_CONFIG", relay_json)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "argv={argv:?}, status={}, stdout={stdout}, stderr={stderr}",
-        output.status
-    );
-    let ready = stdout
-        .lines()
-        .find(|line| line.starts_with("READY "))
-        .unwrap_or_else(|| {
-            panic!(
-                "argv={argv:?}, status={}, stdout={stdout}, stderr={stderr}",
-                output.status
-            )
-        });
-    let address: iroh::EndpointAddr =
-        serde_json::from_str(ready.trim_start_matches("READY ")).expect("decode address");
-    assert_eq!(address.id.as_bytes().len(), 32);
-    Ok(())
-}
-
-async fn endpoint(relay: iroh::RelayMap, secret: SecretKey) -> Result<Endpoint> {
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Custom(relay))
-        .secret_key(secret)
-        .alpns(vec![GOSSIP_ALPN.to_vec()])
-        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
-        .bind()
-        .await?;
+        .expect("bind child Iroh endpoint");
     endpoint.online().await;
-    Ok(endpoint)
-}
-
-async fn receive_text(
-    receiver: &mut boru_core::api::GossipReceiver,
-    store: &MessageStore,
-    topic: &[u8; 32],
-    local: &[u8; 32],
-    expected_sender: iroh::PublicKey,
-    expected_text: &str,
-) -> Result<[u8; 32]> {
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(20), receiver.next())
-            .await
-            .expect("gossip message timeout")
-            .expect("gossip stream closed")?;
-        let boru_core::api::Event::Received(envelope) = event else {
-            continue;
-        };
-        let (sender, message, sent_at, message_id) =
-            SignedMessage::verify_and_decode_with_id(&envelope.content)?;
-        let Message::Message { text } = message else {
-            continue;
-        };
-        if sender != expected_sender || text != expected_text {
-            continue;
-        }
-        let content_hash = message_hash(&Message::Message { text: text.clone() });
-        let is_new = store.insert_chat_message(
-            &content_hash,
-            topic,
-            sender.as_bytes(),
-            sent_at.saturating_mul(1_000),
-            "text",
-            &text,
-            Some(&envelope.content),
-            None,
-            local,
-        )?;
-        assert!(is_new, "first delivery must insert a durable row");
-        // A duplicate network delivery must be acknowledged by storage as a no-op.
-        assert!(
-            !store.insert_chat_message(
-                &content_hash,
-                topic,
-                sender.as_bytes(),
-                sent_at.saturating_mul(1_000),
-                "text",
-                &text,
-                Some(&envelope.content),
-                None,
-                local,
-            )?,
-            "replayed envelope must not create another durable row"
-        );
-        return Ok(message_id);
-    }
-}
-
-async fn receive_exact_receipt(
-    receiver: &mut boru_core::api::GossipReceiver,
-    expected_sender: iroh::PublicKey,
-    expected_id: [u8; 32],
-) -> Result<()> {
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(20), receiver.next())
-            .await
-            .expect("read receipt timeout")
-            .expect("gossip stream closed")?;
-        let boru_core::api::Event::Received(envelope) = event else {
-            continue;
-        };
-        let (sender, message, _, _) = SignedMessage::verify_and_decode_with_id(&envelope.content)?;
-        if sender == expected_sender
-            && matches!(message, Message::ReadReceiptExact { message_id, .. } if message_id == expected_id)
-        {
-            return Ok(());
-        }
-    }
-}
-
-#[tokio::test]
-async fn signed_chat_text_is_bidirectional_and_persisted_once() -> Result<()> {
-    let (relay_map, relay_url, _relay_guard) = iroh::test_utils::run_relay_server().await?;
-    let lookup = MemoryLookup::new();
-    let key_a = SecretKey::generate();
-    let key_b = SecretKey::generate();
-    let endpoint_a = endpoint(relay_map.clone(), key_a.clone()).await?;
-    let endpoint_b = endpoint(relay_map.clone(), key_b.clone()).await?;
-    lookup.add_endpoint_info(endpoint_a.addr().with_relay_url(relay_url.clone()));
-    lookup.add_endpoint_info(endpoint_b.addr().with_relay_url(relay_url));
-    endpoint_a.address_lookup()?.add(lookup.clone());
-    endpoint_b.address_lookup()?.add(lookup);
-
-    let gossip_a = Gossip::builder().spawn(endpoint_a.clone());
-    let gossip_b = Gossip::builder().spawn(endpoint_b.clone());
-    let _router_a = Router::builder(endpoint_a.clone())
-        .accept(GOSSIP_ALPN, gossip_a.clone())
+    let gossip = Gossip::builder().spawn(endpoint.clone());
+    let _router = Router::builder(endpoint.clone())
+        .accept(GOSSIP_ALPN, gossip.clone())
         .spawn();
-    let _router_b = Router::builder(endpoint_b.clone())
-        .accept(GOSSIP_ALPN, gossip_b.clone())
-        .spawn();
-    let topic = TopicId::from_bytes(*blake3::hash(b"signed-chat-roundtrip").as_bytes());
-    let (joined_a, joined_b) = tokio::try_join!(
-        gossip_a.subscribe_and_join(topic, vec![]),
-        gossip_b.subscribe_and_join(topic, vec![endpoint_a.id()]),
-    )?;
-    let (sender_a, mut receiver_a) = joined_a.split();
-    let (sender_b, mut receiver_b) = joined_b.split();
+    let local = endpoint.id();
+    let local_addr = endpoint.addr();
+    emit(&format!(
+        "READY {role} {} {}",
+        local,
+        serde_json::to_string(&local_addr).unwrap()
+    ));
 
-    let dir = tempfile::tempdir()?;
-    let store_a = MessageStore::open(dir.path().join("peer-a.sqlite"))?;
-    let store_b = MessageStore::open(dir.path().join("peer-b.sqlite"))?;
-
-    let text_a = "real signed text from peer A";
-    let signed_a = SignedMessage::sign_and_encode(
-        &key_a,
-        &Message::Message {
-            text: text_a.into(),
-        },
-    )?;
-    sender_a.broadcast(signed_a.clone()).await?;
-    let id_a_at_b = receive_text(
-        &mut receiver_b,
-        &store_b,
-        topic.as_bytes(),
-        key_b.public().as_bytes(),
-        key_a.public(),
-        text_a,
-    )
-    .await?;
-    assert_eq!(
-        store_b
-            .get_messages_for_topic(topic.as_bytes(), 10, 0)?
-            .len(),
-        1
-    );
-
-    let receipt = SignedMessage::sign_and_encode(
-        &key_b,
-        &Message::ReadReceiptExact {
-            message_hash: message_hash(&Message::Message {
-                text: text_a.into(),
-            }),
-            message_id: id_a_at_b,
-        },
-    )?;
-    sender_b.broadcast(receipt).await?;
-    receive_exact_receipt(&mut receiver_a, key_b.public(), id_a_at_b).await?;
-
-    let text_b = "real signed text from peer B";
-    let signed_b = SignedMessage::sign_and_encode(
-        &key_b,
-        &Message::Message {
-            text: text_b.into(),
-        },
-    )?;
-    sender_b.broadcast(signed_b.clone()).await?;
-    receive_text(
-        &mut receiver_a,
-        &store_a,
-        topic.as_bytes(),
-        key_a.public().as_bytes(),
-        key_b.public(),
-        text_b,
-    )
-    .await?;
-    assert_eq!(
-        store_a
-            .get_messages_for_topic(topic.as_bytes(), 10, 0)?
-            .len(),
-        1
-    );
-
-    // Re-deliver the exact signed envelope to exercise the duplicate path
-    // independently of gossip's own transport-level deduplication.
-    let (_, Message::Message { text }, sent_at, _) =
-        SignedMessage::verify_and_decode_with_id(&signed_a)?
-    else {
-        unreachable!("encoded text envelope decodes as text")
+    let peer_address: iroh::EndpointAddr = serde_json::from_str(&read_parent_line())
+        .expect("parent sends peer's serialized EndpointAddr");
+    lookup.set_endpoint_info(peer_address.clone());
+    let bootstrap_peers = if role == "bob" {
+        vec![peer_address.id]
+    } else {
+        Vec::new()
     };
-    let hash = message_hash(&Message::Message { text: text.clone() });
-    assert!(!store_b.insert_chat_message(
-        &hash,
-        topic.as_bytes(),
-        key_a.public().as_bytes(),
-        sent_at.saturating_mul(1_000),
-        "text",
-        &text,
-        Some(&signed_a),
-        None,
-        key_b.public().as_bytes(),
-    )?);
+    let mut subscription = gossip
+        .subscribe(topic, bootstrap_peers)
+        .await
+        .expect("subscribe to shared gossip topic");
+    timeout(JOIN_TIMEOUT, async {
+        while !subscription.is_joined() {
+            match subscription.next().await {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => panic!("gossip join failed: {error}"),
+                None => panic!("gossip stream ended before joining"),
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for gossip neighbor");
+    emit(&format!("JOINED {role}"));
+
+    let store = MessageStore::open(db_path).expect("open child SQLite message store");
+    for _phase in 0..2 {
+        let command = read_parent_line();
+        match (role.as_str(), command.as_str()) {
+            ("alice", "TEXT_A") => {
+                let text = "signed message Alice to Bob";
+                let message = Message::Message { text: text.into() };
+                let expected_hash = message_hash(&message);
+                let signed =
+                    SignedMessage::sign_and_encode(&secret, &message).expect("sign Alice message");
+                subscription
+                    .broadcast(signed)
+                    .await
+                    .expect("broadcast Alice message");
+                let receipt_bytes = next_signed_message(&mut subscription).await;
+                let (sender, receipt, sent_at) = SignedMessage::verify_and_decode(&receipt_bytes)
+                    .expect("verify Bob's signed receipt");
+                assert_eq!(sender, peer_address.id, "receipt must be signed by Bob");
+                assert!(
+                    matches!(receipt, Message::ReadReceipt { message_hash } if message_hash == expected_hash),
+                    "Bob must acknowledge the exact Alice message"
+                );
+                let (_, inserted) = persist_received(
+                    &store,
+                    &receipt_bytes,
+                    &topic,
+                    &local,
+                    "receipt",
+                    &hex::encode(expected_hash),
+                );
+                assert!(inserted, "Alice must durably record Bob's receipt");
+                assert_eq!(
+                    store.count_messages_for_topic(topic.as_bytes()).unwrap(),
+                    1,
+                    "Alice's store must contain the receipt received so far"
+                );
+                let receipt_hash = *blake3::hash(&receipt_bytes).as_bytes();
+                let row = store
+                    .find_message_by_hash(&receipt_hash)
+                    .unwrap()
+                    .expect("receipt row exists");
+                assert_eq!(row.kind, "receipt");
+                assert_eq!(row.body, hex::encode(expected_hash));
+                assert_eq!(row.signed_bytes.as_deref(), Some(receipt_bytes.as_slice()));
+                assert_eq!(sent_at.saturating_mul(1000) as i64, row.timestamp_ms);
+                emit("RESULT alice_receipt_persisted");
+            }
+            ("bob", "TEXT_A") => {
+                let payload = next_signed_message(&mut subscription).await;
+                let (sender, message, _) =
+                    SignedMessage::verify_and_decode(&payload).expect("verify Alice's signed text");
+                assert_eq!(sender, peer_address.id, "Alice message sender identity");
+                let Message::Message { text } = message else {
+                    panic!("expected Alice's signed text message")
+                };
+                assert_eq!(text, "signed message Alice to Bob");
+                let (hash, inserted) =
+                    persist_received(&store, &payload, &topic, &local, "text", &text);
+                assert!(inserted, "Bob must persist Alice's received message");
+                let before = store.count_messages_for_topic(topic.as_bytes()).unwrap();
+                assert_eq!(before, 1);
+                // Replay the same received envelope through the durable
+                // receiver insertion path to exercise at-least-once delivery.
+                let (duplicate_hash, duplicate_inserted) =
+                    persist_received(&store, &payload, &topic, &local, "text", &text);
+                assert_eq!(duplicate_hash, hash);
+                assert!(!duplicate_inserted, "redelivery must be deduplicated");
+                assert_eq!(
+                    store.count_messages_for_topic(topic.as_bytes()).unwrap(),
+                    before
+                );
+                let receipt = SignedMessage::sign_and_encode(
+                    &secret,
+                    &Message::ReadReceipt {
+                        message_hash: message_hash(&Message::Message { text }),
+                    },
+                )
+                .expect("sign exact read receipt");
+                subscription
+                    .broadcast(receipt)
+                    .await
+                    .expect("broadcast Bob's signed receipt");
+                emit("RESULT bob_received_a_and_sent_receipt");
+            }
+            ("bob", "TEXT_B") => {
+                let text = "signed message Bob to Alice";
+                let payload = SignedMessage::sign_and_encode(
+                    &secret,
+                    &Message::Message { text: text.into() },
+                )
+                .expect("sign Bob message");
+                subscription
+                    .broadcast(payload)
+                    .await
+                    .expect("broadcast Bob message");
+                emit("RESULT bob_sent_reverse_text");
+            }
+            ("alice", "TEXT_B") => {
+                let payload = next_signed_message(&mut subscription).await;
+                let (sender, message, _) = SignedMessage::verify_and_decode(&payload)
+                    .expect("verify Bob's signed reverse text");
+                assert_eq!(sender, peer_address.id, "reverse message sender identity");
+                let Message::Message { text } = message else {
+                    panic!("expected Bob's signed reverse text")
+                };
+                assert_eq!(text, "signed message Bob to Alice");
+                let (_, inserted) =
+                    persist_received(&store, &payload, &topic, &local, "text", &text);
+                assert!(inserted, "Alice must persist Bob's received message");
+                let before = store.count_messages_for_topic(topic.as_bytes()).unwrap();
+                assert_eq!(before, 2, "Alice store has receipt plus reverse text");
+                let (_, duplicate_inserted) =
+                    persist_received(&store, &payload, &topic, &local, "text", &text);
+                assert!(!duplicate_inserted, "reverse text redelivery deduplicates");
+                assert_eq!(
+                    store.count_messages_for_topic(topic.as_bytes()).unwrap(),
+                    before
+                );
+                emit("RESULT alice_received_b");
+            }
+            _ => panic!("unexpected role/command combination: {role}/{command}"),
+        }
+    }
+
     assert_eq!(
-        store_b
-            .get_messages_for_topic(topic.as_bytes(), 10, 0)?
-            .len(),
-        1
+        read_parent_line(),
+        "STOP",
+        "parent must explicitly stop child"
     );
+    drop(subscription);
+    drop(store);
+    endpoint.close().await;
+    emit(&format!("DONE {role}"));
+}
+
+struct ChildProcess {
+    role: &'static str,
+    child: Child,
+    input: BufWriter<ChildStdin>,
+    lines: mpsc::Receiver<String>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+}
+
+impl ChildProcess {
+    fn start(
+        role: &'static str,
+        db_path: &std::path::Path,
+        secret: [u8; 32],
+        topic: [u8; 32],
+        relay: &str,
+    ) -> Self {
+        let exe = std::env::current_exe().expect("current integration test executable");
+        let mut child = Command::new(exe)
+            .args(["--exact", "child_peer_process", "--nocapture"])
+            .env("BORU_E2E_ROLE", role)
+            .env("BORU_E2E_DB", db_path)
+            .env(
+                "XDG_DATA_HOME",
+                db_path.parent().expect("app-data directory"),
+            )
+            .env("APPDATA", db_path.parent().expect("app-data directory"))
+            .env("BORU_E2E_SECRET", hex::encode(secret))
+            .env("BORU_E2E_TOPIC", hex::encode(topic))
+            .env("BORU_E2E_RELAY", relay)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|error| panic!("spawn {role} child process: {error}"));
+        let input = BufWriter::new(child.stdin.take().expect("child stdin"));
+        let stdout = child.stdout.take().expect("child stdout");
+        let (tx, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                match line {
+                    Ok(line) => {
+                        let _ = tx.send(line);
+                    }
+                    Err(error) => {
+                        let _ = tx.send(format!("__STDOUT_ERROR__ {error}"));
+                        break;
+                    }
+                }
+            }
+        });
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let stderr_reader = child.stderr.take().expect("child stderr");
+        let stderr_capture = Arc::clone(&stderr);
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stderr_reader);
+            let mut bytes = Vec::new();
+            let _ = reader.read_to_end(&mut bytes);
+            *stderr_capture.lock().expect("stderr lock") = bytes;
+        });
+        Self {
+            role,
+            child,
+            input,
+            lines,
+            stderr,
+        }
+    }
+
+    fn send(&mut self, message: &str) {
+        writeln!(self.input, "{message}").expect("write child command");
+        self.input.flush().expect("flush child command");
+    }
+
+    fn wait_for(&self, prefix: &str, duration: Duration) -> String {
+        let deadline = Instant::now() + duration;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "{} did not emit {prefix}; stderr: {}",
+                self.role,
+                self.stderr_text()
+            );
+            match self.lines.recv_timeout(remaining) {
+                Ok(line) if line.starts_with(prefix) => return line,
+                Ok(line) if line.starts_with("__STDOUT_ERROR__") => panic!(
+                    "{} stdout failed: {line}; stderr: {}",
+                    self.role,
+                    self.stderr_text()
+                ),
+                Ok(line) if line.contains("FAILED") || line.contains("panicked at") => {
+                    let mut context = vec![line];
+                    while context.len() < 10 {
+                        match self.lines.recv_timeout(Duration::from_millis(100)) {
+                            Ok(next) => context.push(next),
+                            Err(_) => break,
+                        }
+                    }
+                    panic!(
+                        "{} child failed before {prefix}: {}; stderr: {}",
+                        self.role,
+                        context.join("\\n"),
+                        self.stderr_text()
+                    );
+                }
+                Ok(_) => continue,
+                Err(error) => panic!(
+                    "{} timed out waiting for {prefix}: {error}; stderr: {}",
+                    self.role,
+                    self.stderr_text()
+                ),
+            }
+        }
+    }
+
+    fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.stderr.lock().expect("stderr lock")).into_owned()
+    }
+
+    fn wait_success(&mut self) {
+        let deadline = Instant::now() + CHILD_EXIT_TIMEOUT;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("poll child exit") {
+                assert!(
+                    status.success(),
+                    "{} child exited {status}; stderr: {}",
+                    self.role,
+                    self.stderr_text()
+                );
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{} child did not exit within {CHILD_EXIT_TIMEOUT:?}; stderr: {}",
+                self.role,
+                self.stderr_text()
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+impl Drop for ChildProcess {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn endpoint_from_ready(line: &str, relay_url: &iroh::RelayUrl) -> iroh::EndpointAddr {
+    let fields: Vec<_> = line.splitn(4, ' ').collect();
+    assert_eq!(fields.len(), 4, "READY line format: {line:?}");
+    let node_id: iroh::PublicKey = fields[2].parse().expect("parse reported NodeId");
+    let mut address: iroh::EndpointAddr =
+        serde_json::from_str(fields[3]).expect("parse actual EndpointAddr JSON");
+    assert_eq!(address.id, node_id, "reported NodeId matches EndpointAddr");
+    address = address.with_relay_url(relay_url.clone());
+    address
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bidirectional_signed_messages_receipt_and_sqlite_persistence() -> anyhow::Result<()> {
+    let (relay_map, relay_url, _relay_guard) = iroh::test_utils::run_relay_server().await?;
+    drop(relay_map); // Children reconstruct the same relay map from its URL and trust its test TLS cert explicitly.
+    let dir = TempDir::new()?;
+    let alice_dir = dir.path().join("alice-data");
+    let bob_dir = dir.path().join("bob-data");
+    std::fs::create_dir_all(&alice_dir)?;
+    std::fs::create_dir_all(&bob_dir)?;
+    let alice_db = alice_dir.join("message_store.db");
+    let bob_db = bob_dir.join("message_store.db");
+    let alice_secret = [0x31; 32];
+    let bob_secret = [0x72; 32];
+    let topic = [0xA5; 32];
+
+    let mut alice = ChildProcess::start(
+        "alice",
+        &alice_db,
+        alice_secret,
+        topic,
+        &relay_url.to_string(),
+    );
+    let mut bob = ChildProcess::start("bob", &bob_db, bob_secret, topic, &relay_url.to_string());
+    let alice_ready = alice.wait_for("BORU_E2E:READY alice ", JOIN_TIMEOUT);
+    let bob_ready = bob.wait_for("BORU_E2E:READY bob ", JOIN_TIMEOUT);
+    let alice_addr = endpoint_from_ready(&alice_ready, &relay_url);
+    let bob_addr = endpoint_from_ready(&bob_ready, &relay_url);
+    assert_ne!(
+        alice_addr.id, bob_addr.id,
+        "isolated processes must have distinct identities"
+    );
+    alice.send(&serde_json::to_string(&bob_addr)?);
+    bob.send(&serde_json::to_string(&alice_addr)?);
+    alice.wait_for("BORU_E2E:JOINED alice", JOIN_TIMEOUT);
+    bob.wait_for("BORU_E2E:JOINED bob", JOIN_TIMEOUT);
+
+    alice.send("TEXT_A");
+    bob.send("TEXT_A");
+    alice.wait_for(
+        "BORU_E2E:RESULT alice_receipt_persisted",
+        MESSAGE_TIMEOUT + Duration::from_secs(5),
+    );
+    bob.wait_for(
+        "BORU_E2E:RESULT bob_received_a_and_sent_receipt",
+        MESSAGE_TIMEOUT + Duration::from_secs(5),
+    );
+
+    alice.send("TEXT_B");
+    bob.send("TEXT_B");
+    alice.wait_for(
+        "BORU_E2E:RESULT alice_received_b",
+        MESSAGE_TIMEOUT + Duration::from_secs(5),
+    );
+    bob.wait_for(
+        "BORU_E2E:RESULT bob_sent_reverse_text",
+        MESSAGE_TIMEOUT + Duration::from_secs(5),
+    );
+    alice.send("STOP");
+    bob.send("STOP");
+    alice.wait_for("BORU_E2E:DONE alice", CHILD_EXIT_TIMEOUT);
+    bob.wait_for("BORU_E2E:DONE bob", CHILD_EXIT_TIMEOUT);
+    alice.wait_success();
+    bob.wait_success();
+
+    let alice_store = MessageStore::open(&alice_db)?;
+    let bob_store = MessageStore::open(&bob_db)?;
+    let alice_rows = alice_store.get_messages_for_topic(&topic, 20, 0)?;
+    let bob_rows = bob_store.get_messages_for_topic(&topic, 20, 0)?;
+    assert_eq!(
+        alice_rows.len(),
+        2,
+        "Alice durably stores the receipt and Bob's reverse message"
+    );
+    assert_eq!(
+        bob_rows.len(),
+        1,
+        "Bob durably stores Alice's message exactly once"
+    );
+    assert!(alice_rows.iter().any(|row| row.kind == "receipt"
+        && row.body
+            == hex::encode(message_hash(&Message::Message {
+                text: "signed message Alice to Bob".into()
+            }))));
+    assert!(alice_rows
+        .iter()
+        .any(|row| row.kind == "text" && row.body == "signed message Bob to Alice"));
+    assert!(bob_rows
+        .iter()
+        .any(|row| row.kind == "text" && row.body == "signed message Alice to Bob"));
+    assert_eq!(alice_store.count_messages_for_topic(&topic)?, 2);
+    assert_eq!(bob_store.count_messages_for_topic(&topic)?, 1);
     Ok(())
 }
