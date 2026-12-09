@@ -368,6 +368,11 @@ path = "tests/sim.rs"
 required-features = ["test-utils"]
 
 [[test]]
+name = "test_peer_chat_e2e"
+path = "tests/test_peer_chat_e2e.rs"
+required-features = ["net", "test-utils"]
+
+[[test]]
 name = "room_e2e"
 path = "tests/room_e2e.rs"
 required-features = ["net", "test-utils"]
