@@ -6,7 +6,11 @@
 //! test. It verifies signed text reaches the other peer in both directions and
 //! that replaying the same signed envelope creates no second SQLite row.
 
-use std::time::Duration;
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    time::Duration,
+};
 
 use boru_core::{
     chat_core::{message_hash, Message, SignedMessage},
@@ -20,6 +24,66 @@ use iroh::{
 };
 use n0_error::Result;
 use n0_future::StreamExt;
+
+// Child-side startup probe: invoke this exact test with --nocapture and read READY.
+#[tokio::test]
+async fn process_endpoint_ready_worker() {
+    let Ok(config) = std::env::var("BORU_RELAY_CONFIG") else {
+        return;
+    };
+    let relay_config: iroh::RelayConfig = serde_json::from_str(&config).expect("relay config");
+    let relay = iroh::RelayMap::from(relay_config);
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Custom(relay))
+        .secret_key(SecretKey::generate())
+        .alpns(vec![GOSSIP_ALPN.to_vec()])
+        .ca_tls_config(CaTlsConfig::insecure_skip_verify())
+        .bind()
+        .await
+        .expect("bind endpoint");
+    println!(
+        "READY {}",
+        serde_json::to_string(&endpoint.addr()).expect("encode address")
+    );
+    std::io::stdout().flush().expect("flush READY line");
+    // Keep this startup probe bounded: endpoint bind/READY is the rendezvous contract.
+}
+
+#[tokio::test]
+async fn subprocess_endpoint_start_probe_reports_rendezvous() -> Result<()> {
+    let (relay_map, relay_url, _guard) = iroh::test_utils::run_relay_server().await?;
+    let relay_config = relay_map.get(&relay_url).expect("relay config");
+    let relay_json = serde_json::to_string(relay_config.as_ref()).expect("serialize relay config");
+    let executable = std::env::current_exe()?;
+    let argv = ["--exact", "process_endpoint_ready_worker", "--nocapture"];
+    let output = Command::new("timeout")
+        .args(["30s", executable.to_str().expect("test exe")])
+        .args(argv)
+        .env("BORU_RELAY_CONFIG", relay_json)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "argv={argv:?}, status={}, stdout={stdout}, stderr={stderr}",
+        output.status
+    );
+    let ready = stdout
+        .lines()
+        .find(|line| line.starts_with("READY "))
+        .unwrap_or_else(|| {
+            panic!(
+                "argv={argv:?}, status={}, stdout={stdout}, stderr={stderr}",
+                output.status
+            )
+        });
+    let address: iroh::EndpointAddr =
+        serde_json::from_str(ready.trim_start_matches("READY ")).expect("decode address");
+    assert_eq!(address.id.as_bytes().len(), 32);
+    Ok(())
+}
 
 async fn endpoint(relay: iroh::RelayMap, secret: SecretKey) -> Result<Endpoint> {
     let endpoint = Endpoint::builder(presets::Minimal)
