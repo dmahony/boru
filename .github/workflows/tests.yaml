@@ -41,6 +41,8 @@ jobs:
         toolchain: ${{ inputs.rust-version }}
     - name: Verify signed bidirectional chat and durable deduplication
       run: cargo test --locked --test test_peer_chat_e2e --features net,test-utils
+    - name: Verify three-process signed broadcast persistence and deduplication
+      run: cargo test --locked --test test_peer_chat_e2e --features net,test-utils three_process_signed_broadcasts_persist_and_deduplicate -- --exact
     - name: Verify isolated OS-process storage and receipt persistence
       run: cargo test --locked --test test_peer_process_storage --features net,test-utils
     - name: Verify two-peer room join and metadata/roster convergence

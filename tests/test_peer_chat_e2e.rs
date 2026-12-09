@@ -133,11 +133,23 @@ async fn child_peer_process() {
         serde_json::to_string(&local_addr).unwrap()
     ));
 
-    let peer_address: iroh::EndpointAddr = serde_json::from_str(&read_parent_line())
-        .expect("parent sends peer's serialized EndpointAddr");
-    lookup.set_endpoint_info(peer_address.clone());
+    let peer_addresses: Vec<iroh::EndpointAddr> = if role.starts_with("peer") {
+        serde_json::from_str(&read_parent_line()).expect("parent sends peer addresses")
+    } else {
+        vec![serde_json::from_str(&read_parent_line())
+            .expect("parent sends peer's serialized EndpointAddr")]
+    };
+    for address in &peer_addresses {
+        lookup.set_endpoint_info(address.clone());
+    }
+    let peer_address = peer_addresses
+        .first()
+        .cloned()
+        .expect("at least one rendezvous peer address");
     let bootstrap_peers = if role == "bob" {
         vec![peer_address.id]
+    } else if role.starts_with("peer") {
+        peer_addresses.iter().map(|address| address.id).collect()
     } else {
         Vec::new()
     };
@@ -159,6 +171,49 @@ async fn child_peer_process() {
     emit(&format!("JOINED {role}"));
 
     let store = MessageStore::open(db_path).expect("open child SQLite message store");
+    if role.starts_with("peer") {
+        assert_eq!(
+            read_parent_line(),
+            "THREE",
+            "parent starts three-peer round"
+        );
+        let text = format!("signed broadcast from {role}");
+        let payload =
+            SignedMessage::sign_and_encode(&secret, &Message::Message { text: text.clone() })
+                .expect("sign three-peer broadcast");
+        subscription
+            .broadcast(payload)
+            .await
+            .expect("broadcast three-peer message");
+        let mut senders = std::collections::HashSet::new();
+        for _ in 0..2 {
+            let payload = next_signed_message(&mut subscription).await;
+            let (sender, message, _) = SignedMessage::verify_and_decode(&payload)
+                .expect("verify received three-peer signed message");
+            assert!(peer_addresses.iter().any(|address| address.id == sender));
+            let Message::Message { text } = message else {
+                panic!("expected three-peer signed text")
+            };
+            assert_ne!(text, format!("signed broadcast from {role}"));
+            assert!(senders.insert(sender), "each other peer sends once");
+            let (hash, inserted) =
+                persist_received(&store, &payload, &topic, &local, "text", &text);
+            assert!(inserted, "persist each peer's broadcast");
+            let (duplicate_hash, duplicate_inserted) =
+                persist_received(&store, &payload, &topic, &local, "text", &text);
+            assert_eq!(duplicate_hash, hash);
+            assert!(!duplicate_inserted, "duplicate delivery is suppressed");
+        }
+        assert_eq!(senders.len(), 2);
+        assert_eq!(store.count_messages_for_topic(topic.as_bytes()).unwrap(), 2);
+        emit(&format!("RESULT {role}_persisted_two"));
+        assert_eq!(read_parent_line(), "STOP");
+        drop(subscription);
+        drop(store);
+        endpoint.close().await;
+        emit(&format!("DONE {role}"));
+        return;
+    }
     for _phase in 0..2 {
         let command = read_parent_line();
         match (role.as_str(), command.as_str()) {
@@ -453,6 +508,81 @@ fn endpoint_from_ready(line: &str, relay_url: &iroh::RelayUrl) -> iroh::Endpoint
     assert_eq!(address.id, node_id, "reported NodeId matches EndpointAddr");
     address = address.with_relay_url(relay_url.clone());
     address
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn three_process_signed_broadcasts_persist_and_deduplicate() -> anyhow::Result<()> {
+    let (relay_map, relay_url, _relay_guard) = iroh::test_utils::run_relay_server().await?;
+    drop(relay_map);
+    let dir = TempDir::new()?;
+    let topic = [0xC3; 32];
+    let mut peers = Vec::new();
+    for (index, role) in ["peer0", "peer1", "peer2"].into_iter().enumerate() {
+        let data_dir = dir.path().join(role);
+        std::fs::create_dir_all(&data_dir)?;
+        peers.push(ChildProcess::start(
+            role,
+            &data_dir.join("message_store.db"),
+            [0x40 + index as u8; 32],
+            topic,
+            &relay_url.to_string(),
+        ));
+    }
+    let ready: Vec<_> = peers
+        .iter()
+        .map(|peer| peer.wait_for(&format!("BORU_E2E:READY {} ", peer.role), JOIN_TIMEOUT))
+        .collect();
+    let addresses: Vec<_> = ready
+        .iter()
+        .map(|line| endpoint_from_ready(line, &relay_url))
+        .collect();
+    assert_eq!(
+        addresses
+            .iter()
+            .map(|addr| addr.id)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3
+    );
+    for index in 0..3 {
+        let others: Vec<_> = addresses
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(_, a)| a)
+            .cloned()
+            .collect();
+        peers[index].send(&serde_json::to_string(&others)?);
+    }
+    for peer in &peers {
+        peer.wait_for(&format!("BORU_E2E:JOINED {}", peer.role), JOIN_TIMEOUT);
+    }
+    for peer in &mut peers {
+        peer.send("THREE");
+    }
+    for peer in &peers {
+        peer.wait_for(
+            &format!("BORU_E2E:RESULT {}_persisted_two", peer.role),
+            MESSAGE_TIMEOUT + Duration::from_secs(5),
+        );
+    }
+    for peer in &mut peers {
+        peer.send("STOP");
+    }
+    for peer in &peers {
+        peer.wait_for(&format!("BORU_E2E:DONE {}", peer.role), CHILD_EXIT_TIMEOUT);
+    }
+    for peer in &mut peers {
+        peer.wait_success();
+    }
+    for role in ["peer0", "peer1", "peer2"] {
+        let store = MessageStore::open(dir.path().join(role).join("message_store.db"))?;
+        let rows = store.get_messages_for_topic(&topic, 10, 0)?;
+        assert_eq!(rows.len(), 2, "{role} stores both other peers' messages");
+        assert_eq!(store.count_messages_for_topic(&topic)?, 2);
+        assert!(rows.iter().all(|row| row.kind == "text"));
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
