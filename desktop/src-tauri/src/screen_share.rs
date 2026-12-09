@@ -27,14 +27,22 @@ pub(crate) struct ViewerState {
     decode_worker: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
-fn clear_viewer_session(viewer: &mut ViewerState, id: &str) {
+fn clear_viewer_session(viewer: &mut ViewerState, id: &str) -> Option<tauri::async_runtime::JoinHandle<()>> {
     viewer.pending.remove(id);
-    if viewer.accepted_session.as_deref() == Some(id) {
+    let worker = if viewer.accepted_session.as_deref() == Some(id) {
         viewer.accepted_session = None;
         viewer.latest_frame = None;
-        if let Some(worker) = viewer.decode_worker.take() { worker.abort(); }
-    }
+        viewer.decode_worker.take()
+    } else { None };
     viewer.ended.insert(id.to_owned());
+    worker
+}
+
+async fn abort_and_join(worker: Option<tauri::async_runtime::JoinHandle<()>>) {
+    if let Some(worker) = worker {
+        worker.abort();
+        let _ = worker.await;
+    }
 }
 
 fn session_key(id: boru_core::screen_share::session::ScreenShareSessionId) -> String {
@@ -84,14 +92,15 @@ impl Default for ScreenShareState {
     fn default() -> Self { Self { host: Arc::new(Mutex::new(None)), viewer: Arc::new(Mutex::new(ViewerState::default())) } }
 }
 
-pub fn stop_all(state: &ScreenShareState) {
-    if let Ok(mut guard) = state.host.lock() {
-        if let Some(session) = guard.take() { session.stop.store(true, Ordering::Release); let _ = session._thread.join(); }
-    }
-    if let Ok(mut viewer) = state.viewer.lock() {
-        if let Some(worker) = viewer.decode_worker.take() { worker.abort(); }
+pub async fn stop_all(state: &ScreenShareState) {
+    let host = state.host.lock().ok().and_then(|mut guard| guard.take());
+    if let Some(session) = host { session.stop.store(true, Ordering::Release); let _ = session._thread.join(); }
+    let worker = state.viewer.lock().ok().and_then(|mut viewer| {
+        let worker = viewer.decode_worker.take();
         *viewer = ViewerState::default();
-    }
+        worker
+    });
+    abort_and_join(worker).await;
 }
 
 pub fn consume_inbound(app: tauri::AppHandle, app_state: Arc<Mutex<Option<boru_core::desktop_runtime::DesktopRuntimeHandles>>>, viewer: Arc<Mutex<ViewerState>>) {
@@ -116,15 +125,16 @@ pub fn consume_inbound(app: tauri::AppHandle, app_state: Arc<Mutex<Option<boru_c
                 _ => None,
             };
             if let Some(ref id) = id {
-                if let Ok(mut state) = viewer.lock() {
+                let worker = if let Ok(mut state) = viewer.lock() {
                     match &event {
-                        SessionEvent::NegotiationInvitation { offer, .. } => { state.ended.remove(id); state.pending.insert(id.clone(), offer.clone()); }
-                        SessionEvent::Accepted { .. } => {}
+                        SessionEvent::NegotiationInvitation { offer, .. } => { state.ended.remove(id); state.pending.insert(id.clone(), offer.clone()); None }
+                        SessionEvent::Accepted { .. } => None,
                         SessionEvent::Rejected { .. } | SessionEvent::Ended { .. } => clear_viewer_session(&mut state, id),
-                        SessionEvent::Reconnecting { .. } => { if state.accepted_session.as_deref() == Some(id) { state.latest_frame = None; } }
-                        _ => {}
+                        SessionEvent::Reconnecting { .. } => { if state.accepted_session.as_deref() == Some(id) { state.latest_frame = None; } None }
+                        _ => None,
                     }
-                }
+                } else { None };
+                abort_and_join(worker).await;
             }
             if let Some(notice) = notice(event) {
                 let _ = app.emit(EVENT, notice);
@@ -236,13 +246,15 @@ pub async fn accept_screen_share(app: tauri::AppHandle, app_state: State<'_, sup
         let handles = app_state.runtime_handles.lock().map_err(|_| "runtime_error")?;
         handles.as_ref().ok_or("runtime_unavailable")?.screen_share_media.clone()
     };
-    let mut state = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
-    if state.pending.remove(&session_id).is_none() { return Err("screen_share_invitation_not_pending".into()); }
-    state.ended.remove(&session_id);
-    if let Some(worker) = state.decode_worker.take() { worker.abort(); }
-    state.latest_frame = None;
-    state.accepted_session = Some(session_id.clone());
-    drop(state);
+    let old_worker = {
+        let mut state = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
+        if state.pending.remove(&session_id).is_none() { return Err("screen_share_invitation_not_pending".into()); }
+        state.ended.remove(&session_id);
+        state.latest_frame = None;
+        state.accepted_session = Some(session_id.clone());
+        state.decode_worker.take()
+    };
+    abort_and_join(old_worker).await;
     start_decode_worker(session_id, id.as_bytes(), media_rx, sessions.viewer.clone(), app, protocol);
     Ok(())
 }
@@ -262,11 +274,11 @@ fn start_decode_worker(
         let viewer = worker_viewer;
         let decoder = match boru_core::screen_share::codec::OpenH264Decoder::default_profile() {
             Ok(d) => d,
-            Err(_) => { if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); } return; }
+            Err(_) => { if let Ok(mut v) = viewer.lock() { let _ = clear_viewer_session(&mut v, &session_id); } return; }
         };
         let mut pipeline = match boru_core::screen_share::viewer::ViewerPipeline::new(decoder, id, 2) {
             Ok(p) => p,
-            Err(_) => { if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); } return; }
+            Err(_) => { if let Ok(mut v) = viewer.lock() { let _ = clear_viewer_session(&mut v, &session_id); } return; }
         };
         loop {
             if viewer.lock().map(|v| v.accepted_session.as_deref() != Some(session_id.as_str())).unwrap_or(true) { break; }
@@ -288,7 +300,7 @@ fn start_decode_worker(
                 }).await;
             }
             if pipeline.decode_errors() > errors_before {
-                if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); }
+                if let Ok(mut v) = viewer.lock() { let _ = clear_viewer_session(&mut v, &session_id); }
                 let _ = app.emit(EVENT, serde_json::json!({"kind":"decodeFailed","sessionId":session_id}));
                 return;
             }
@@ -300,12 +312,12 @@ fn start_decode_worker(
                         }
                         let _ = app.emit(EVENT, serde_json::json!({"kind":"frameAvailable","sessionId":session_id}));
                     }
-                    Err(_) => { if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); } return; }
+                    Err(_) => { if let Ok(mut v) = viewer.lock() { let _ = clear_viewer_session(&mut v, &session_id); } return; }
                 }
             }
         }
         pipeline.end();
-        if let Ok(mut v) = viewer.lock() { clear_viewer_session(&mut v, &session_id); };
+        if let Ok(mut v) = viewer.lock() { let _ = clear_viewer_session(&mut v, &session_id); };
     });
     if let Ok(mut v) = viewer.lock() { v.decode_worker = Some(worker); }
 }
@@ -320,8 +332,8 @@ pub async fn decline_screen_share(app_state: State<'_, super::AppState>, session
     };
     let message = protocol.negotiations().lock().await.reject(id, "declined by user", &events).map_err(|_| "screen_share_invitation_not_pending".to_owned())?;
     protocol.send_screen_share(id, message).await.map_err(|_| "screen_share_decline_failed".to_owned())?;
-    let mut viewer = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
-    clear_viewer_session(&mut viewer, &session_id);
+    let worker = { let mut viewer = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?; clear_viewer_session(&mut viewer, &session_id) };
+    abort_and_join(worker).await;
     Ok(())
 }
 
@@ -333,8 +345,8 @@ pub async fn end_view_screen_share(app_state: State<'_, super::AppState>, sessio
         handles.as_ref().ok_or("runtime_unavailable")?.screen_share.clone()
     };
     protocol.send_control(id, boru_core::screen_share::protocol::ControlMessage::EndSession { version: boru_core::screen_share::protocol::SCREEN_SHARE_PROTOCOL_VERSION, session_id: id }).await.map_err(|_| "screen_share_end_failed".to_owned())?;
-    let mut viewer = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?;
-    clear_viewer_session(&mut viewer, &session_id);
+    let worker = { let mut viewer = sessions.viewer.lock().map_err(|_| "screen_share_state_error")?; clear_viewer_session(&mut viewer, &session_id) };
+    abort_and_join(worker).await;
     Ok(())
 }
 
@@ -403,12 +415,33 @@ mod tests {
         let (commands, _receiver) = mpsc::channel(1);
         let thread = std::thread::spawn(|| {});
         *state.host.lock().unwrap() = Some(HostSession { stop: stop.clone(), commands, _thread: thread });
-        stop_all(&state);
-        stop_all(&state);
+        tauri::async_runtime::block_on(stop_all(&state));
+        tauri::async_runtime::block_on(stop_all(&state));
         assert!(stop.load(Ordering::Acquire));
         assert!(state.host.lock().unwrap().is_none());
         assert_eq!(clip(&"x".repeat(MAX_EVENT_TEXT + 3)).len(), MAX_EVENT_TEXT);
     }
+    #[test]
+    fn decoder_worker_is_joined_before_async_teardown_returns() {
+        struct ExitSignal(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for ExitSignal {
+            fn drop(&mut self) { self.0.store(true, Ordering::Release); }
+        }
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task_completed = completed.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let worker = tauri::async_runtime::spawn(async move {
+            let _signal = ExitSignal(task_completed);
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+        });
+        tauri::async_runtime::block_on(async {
+            let _ = started_rx.await;
+            abort_and_join(Some(worker)).await;
+            assert!(completed.load(Ordering::Acquire), "worker must be dropped before teardown returns");
+        });
+    }
+
     #[test]
     fn viewer_pending_is_not_authorized_and_accept_is_one_shot() {
         let mut viewer = ViewerState::default();
@@ -425,8 +458,8 @@ mod tests {
         assert!(viewer.pending.remove(&id).is_some());
         viewer.accepted_session = Some(id.clone());
         assert!(viewer.pending.remove(&id).is_none(), "a second accept/reject is not pending");
-        clear_viewer_session(&mut viewer, &id);
-        clear_viewer_session(&mut viewer, &id);
+        tauri::async_runtime::block_on(async { abort_and_join(clear_viewer_session(&mut viewer, &id)).await; });
+        tauri::async_runtime::block_on(async { abort_and_join(clear_viewer_session(&mut viewer, &id)).await; });
         assert!(viewer.accepted_session.is_none());
         assert!(viewer.latest_frame.is_none());
         assert!(viewer.pending.is_empty());
@@ -442,8 +475,8 @@ mod tests {
             conversation_id: 1, codecs: vec!["h264".into()], resolutions: vec![(640, 480)],
             frame_rate_min: 15, frame_rate_max: 30, target_bitrate_bps: 1_000_000, remote_control: false,
         });
-        clear_viewer_session(&mut viewer, &id);
-        clear_viewer_session(&mut viewer, &id);
+        tauri::async_runtime::block_on(async { abort_and_join(clear_viewer_session(&mut viewer, &id)).await; });
+        tauri::async_runtime::block_on(async { abort_and_join(clear_viewer_session(&mut viewer, &id)).await; });
         assert!(!viewer.pending.contains_key(&id));
         assert!(viewer.ended.contains(&id));
         assert!(parse_session_id("bad").is_err());

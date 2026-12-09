@@ -4,7 +4,7 @@ This matrix distinguishes compile/unit evidence from real desktop runtime accept
 
 | Platform/path | Status | Exact evidence |
 |---|---|---|
-| Rust Tauri screen-share unit tests | PASS (4 tests) | `rb test --manifest-path desktop/src-tauri/Cargo.toml --lib --features screen-sharing -- screen_share` — 4 passed, 39 filtered out. Covers idle/stop idempotence, pending-vs-accepted state, teardown clearing, and bounded frame contract; does not exercise real QUIC media or decoder output. |
+| Rust Tauri screen-share unit tests | PASS (5 tests) | `rb test --manifest-path desktop/src-tauri/Cargo.toml --lib --features screen-sharing -- screen_share` — 5 passed. Includes decoder cancellation-and-join ordering via a task-drop signal; does not exercise a real Tauri application session. |
 | Rust Tauri feature check | PASS | `rb check --manifest-path desktop/src-tauri/Cargo.toml --features screen-sharing` — finished successfully. |
 | Rust Tauri build | PASS | `rb build --manifest-path desktop/src-tauri/Cargo.toml --features screen-sharing` — finished successfully. |
 | React screen-share focused + full suite | PASS (44 tests total) | `cd desktop && pnpm test` — 13 files, 44 passed, including `src/screen-share.test.tsx` invitation accept/decline, command wiring, frame pull notification, errors, and listener cleanup. Test frame is an explicit fixture used to verify UI plumbing, not live network evidence. |
@@ -14,7 +14,7 @@ This matrix distinguishes compile/unit evidence from real desktop runtime accept
 | Linux X11 capture and remote input | NOT RUN | No native two-peer runtime session was performed. |
 | Windows Graphics Capture | NOT RUN | No Windows host/runtime was available for a real session. |
 | Rust protocol QUIC/media integration | PASS (1 test) | `rb test --lib --features screen-sharing -- screen_share::protocol::tests::end_to_end_invite_accept_media_decode` — host sends Hello, viewer receives invitation, explicit accept returns over the same QUIC connection, host sends a real encoded TestPatternCapture frame, and production OpenH264 viewer pipeline returns RGBA pixels (640×360). This validates protocol/media path, not the Tauri app/event bridge. |
-| Stop/reconnect resource release under real session | NOT RUN | Unit tests cover local idempotent state clearing only; no live host/viewer teardown or disconnect was exercised. |
+| Stop/reconnect resource release under real session | NOT RUN | Async local teardown aborts and awaits decoder task completion; app exit uses the same joined async cleanup via Tauri runtime `block_on`. Regression test proves task drop before helper return. No live host/viewer stop, reconnect, or disconnect session was exercised. |
 
 `git diff --check` passed. No PASS is inferred for platform/runtime acceptance from compile-only checks. BRT-053 and BRT-065 remain gated on the stronger owner-approved native/runtime acceptance and BRT-006 thresholds/baseline evidence.
 
