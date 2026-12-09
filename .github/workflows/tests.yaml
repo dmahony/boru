@@ -26,6 +26,40 @@ env:
   IROH_FORCE_STAGING_RELAYS: "1"
 
 jobs:
+  peer-integration:
+    timeout-minutes: 30
+    name: "Peer integration (signed chat, three-peer mesh + compatibility)"
+    runs-on: [self-hosted, linux, X64]
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+      with:
+        ref: ${{ inputs.git-ref }}
+    - name: Install ${{ inputs.rust-version }} rust
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ inputs.rust-version }}
+    - name: Verify signed bidirectional chat and durable deduplication
+      run: cargo test --locked --test test_peer_chat_e2e --features net,test-utils
+    - name: Verify three-process signed broadcast persistence and deduplication
+      run: cargo test --locked --test test_peer_chat_e2e --features net,test-utils three_process_signed_broadcasts_persist_and_deduplicate -- --exact
+    - name: Verify isolated OS-process storage and receipt persistence
+      run: cargo test --locked --test test_peer_process_storage --features net,test-utils
+    - name: Verify two-peer room join and metadata/roster convergence
+      run: cargo test --locked --test room_e2e --features net,test-utils
+    - name: Verify offline delivery and duplicate suppression workflows
+      run: cargo test --locked --test test_offline_delivery_integration --features net,test-utils t_aggregate_exactly_once_and_terminal_states
+    - name: Verify file message transfer workflow
+      run: cargo test --locked --test test_message_transfer --features net,test-utils
+    - name: Verify secure tunnel reconnect and enrollment workflows
+      run: cargo test --locked --test tunnel_reconnect --features net,test-utils
+    - name: Verify three-peer gossip mesh
+      run: cargo test --locked --test three_peer_mesh --features net,test-utils
+    - name: Verify mixed-version baseline chat compatibility
+      run: cargo test --locked --test test_required_matrix --features net,test-utils mixed_version_old_client_still_chats
+    - name: Verify the Iced frontend still builds
+      run: cargo check --locked --features gui --bin boru
+
   companion_protocol_compat:
     timeout-minutes: 15
     name: "Companion protocol compatibility"
