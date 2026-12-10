@@ -10,6 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use fs2::FileExt;
 use iroh::{
     address_lookup::{AddrFilter, DnsAddressLookup, PkarrResolver},
@@ -26,6 +27,7 @@ use crate::{
     application_commands::ApplicationCommands,
     application_service::ConversationApplicationService,
     net::{Gossip, GOSSIP_ALPN},
+    discovery_service::DiscoveryService,
     storage::Storage,
     ui_events::UiEvent,
 };
@@ -43,12 +45,40 @@ pub struct DesktopRuntimeConfig {
     pub publish_direct_addresses: bool,
 }
 
+/// Presence status reported for a peer.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum PeerStatus {
+    Online,
+    Offline,
+}
+
+/// Network path used to reach a peer.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum PeerPath {
+    Relay,
+    Direct,
+}
+
+/// Small, serialisable presence update suitable for forwarding to a frontend.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub struct PeerUpdate {
+    pub peer_id: iroh::EndpointId,
+    pub status: PeerStatus,
+    pub path: Option<PeerPath>,
+    pub last_seen: u64,
+    pub latency_ms: Option<u64>,
+}
+
 /// Headless-capable core transport and persistence runtime.
 #[allow(missing_debug_implementations)]
 pub struct DesktopRuntime {
     endpoint: Option<Endpoint>,
     router: Option<iroh::protocol::Router>,
     gossip: Gossip,
+    discovery_service: Option<DiscoveryService>,
     message_store: crate::store::MessageStore,
     secret_key: iroh::SecretKey,
     room_senders: std::sync::Arc<
@@ -67,6 +97,7 @@ pub struct DesktopRuntime {
     storage: std::sync::Arc<Storage>,
     data_dir: PathBuf,
     transfer_store: std::sync::Arc<crate::transfer_state_projection::TransferStateStore>,
+    peer_update_tx: broadcast::Sender<PeerUpdate>,
     ui_event_tx: broadcast::Sender<UiEvent>,
     ui_events: broadcast::Receiver<UiEvent>,
     event_journal: crate::ui_events::UiEventJournal,
@@ -184,6 +215,7 @@ pub struct RoomSenderSession {
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    peer_update_tx: broadcast::Sender<PeerUpdate>,
     message_store: crate::store::MessageStore,
     local_user_id: [u8; 32],
     cancellation: CancellationToken,
@@ -231,6 +263,7 @@ impl RoomSenderSession {
                 self.publisher.clone(),
                 topic,
                 self.members.clone(),
+                self.peer_update_tx.clone(),
                 self.cancellation.child_token(),
             ));
             pumps.insert(topic, handle);
@@ -320,21 +353,54 @@ fn update_room_members(
     members: &std::sync::Mutex<
         std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
     >,
+    updates: &broadcast::Sender<PeerUpdate>,
     topic: crate::TopicId,
     event: &crate::api::Event,
 ) {
-    let mut members = members.lock().unwrap();
-    match event {
-        crate::api::Event::NeighborUp(peer) => {
-            members.entry(topic).or_default().insert(*peer);
-        }
-        crate::api::Event::NeighborDown(peer) => {
-            if let Some(peers) = members.get_mut(&topic) {
-                peers.remove(peer);
+    let transition = {
+        let mut members = members.lock().unwrap();
+        match event {
+            crate::api::Event::NeighborUp(peer) => {
+                let was_online = members.values().any(|peers| peers.contains(peer));
+                let inserted = members.entry(topic).or_default().insert(*peer);
+                (!was_online && inserted).then_some((*peer, PeerStatus::Online))
             }
+            crate::api::Event::NeighborDown(peer) => {
+                let removed = members
+                    .get_mut(&topic)
+                    .is_some_and(|peers| peers.remove(peer));
+                let still_online = members.values().any(|peers| peers.contains(peer));
+                (removed && !still_online).then_some((*peer, PeerStatus::Offline))
+            }
+            _ => None,
         }
-        _ => {}
+    };
+    if let Some((peer_id, status)) = transition {
+        publish_peer_update(updates, peer_id, status);
     }
+}
+
+fn clear_room_members(
+    members: &std::sync::Mutex<
+        std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
+    >,
+    updates: &broadcast::Sender<PeerUpdate>,
+    topic: crate::TopicId,
+) {
+    let offline = {
+        let mut members = members.lock().unwrap();
+        let removed = members.remove(&topic).unwrap_or_default();
+        removed.into_iter().filter(|peer| !members.values().any(|peers| peers.contains(peer))).collect::<Vec<_>>()
+    };
+    for peer in offline {
+        publish_peer_update(updates, peer, PeerStatus::Offline);
+    }
+}
+
+fn publish_peer_update(updates: &broadcast::Sender<PeerUpdate>, peer_id: iroh::EndpointId, status: PeerStatus) {
+    let last_seen = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis() as u64;
+    let _ = updates.send(PeerUpdate { peer_id, status, path: None, last_seen, latency_ms: None });
 }
 
 /// Persist one room's traffic and publish exactly-once UI events.
@@ -350,6 +416,7 @@ async fn pump_room_events(
             std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         >,
     >,
+    peer_updates: broadcast::Sender<PeerUpdate>,
     cancel: CancellationToken,
 ) {
     use n0_future::StreamExt as _;
@@ -360,7 +427,7 @@ async fn pump_room_events(
         };
         let Some(Ok(event)) = next else { break };
         if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
-            update_room_members(&members, topic, &event);
+            update_room_members(&members, &peer_updates, topic, &event);
             continue;
         }
         let message = match event {
@@ -376,7 +443,7 @@ async fn pump_room_events(
             &publisher,
         );
     }
-    members.lock().unwrap().remove(&topic);
+    clear_room_members(&members, &peer_updates, topic);
 }
 
 /// Persist one room frame and publish its exactly-once UI events.
@@ -625,6 +692,21 @@ impl DesktopRuntime {
         let runtime_data_dir = data_dir.clone();
         let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let discovery_service = match DiscoveryService::start(
+            &gossip,
+            crate::discovery_topic::BORU_DISCOVERY_TOPIC_V1,
+            Vec::new(),
+            local_public,
+            secret_key.clone(),
+        )
+        .await
+        {
+            Ok(service) => Some(service.with_endpoint(endpoint.clone())),
+            Err(error) => {
+                tracing::warn!(%error, "failed to start runtime discovery service");
+                None
+            }
+        };
         let blobs = FsStore::load(data_dir.join("blobs")).await?;
         let (event_sender, provider_events) = EventSender::channel(
             128,
@@ -716,8 +798,9 @@ impl DesktopRuntime {
             screen_share.0.clone(),
         );
         let router = router_builder.spawn();
-        let (ui_event_tx, ui_events) = broadcast::channel(256);
-        let (sequenced_event_tx, _) = broadcast::channel(256);
+        let (peer_update_tx, _) = tokio::sync::broadcast::channel(256);
+        let (ui_event_tx, ui_events) = tokio::sync::broadcast::channel(256);
+        let (sequenced_event_tx, _) = tokio::sync::broadcast::channel(256);
         let event_journal = crate::ui_events::UiEventJournal::new(
             format!(
                 "{}:{}",
@@ -733,6 +816,7 @@ impl DesktopRuntime {
             endpoint: Some(endpoint),
             router: Some(router),
             gossip,
+            discovery_service,
             message_store,
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -745,6 +829,7 @@ impl DesktopRuntime {
             storage,
             data_dir: runtime_data_dir,
             transfer_store: transfer_store.clone(),
+            peer_update_tx,
             ui_event_tx,
             ui_events,
             event_journal,
@@ -855,12 +940,29 @@ impl DesktopRuntime {
             .relay_mode(RelayMode::Default)
             .bind()
             .await?;
+        let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let discovery_service = match DiscoveryService::start(
+            &gossip,
+            crate::discovery_topic::BORU_DISCOVERY_TOPIC_V1,
+            Vec::new(),
+            local_public,
+            secret_key.clone(),
+        )
+        .await
+        {
+            Ok(service) => Some(service.with_endpoint(endpoint.clone())),
+            Err(error) => {
+                tracing::warn!(%error, "failed to start runtime discovery service");
+                None
+            }
+        };
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
             .spawn();
-        let (ui_event_tx, ui_events) = broadcast::channel(256);
-        let (sequenced_event_tx, _) = broadcast::channel(256);
+        let (peer_update_tx, _) = tokio::sync::broadcast::channel(256);
+        let (ui_event_tx, ui_events) = tokio::sync::broadcast::channel(256);
+        let (sequenced_event_tx, _) = tokio::sync::broadcast::channel(256);
         let event_journal = crate::ui_events::UiEventJournal::new(
             format!(
                 "{}:{}",
@@ -876,6 +978,7 @@ impl DesktopRuntime {
             endpoint: Some(endpoint),
             router: Some(router),
             gossip,
+            discovery_service,
             message_store,
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -890,6 +993,7 @@ impl DesktopRuntime {
             transfer_store: std::sync::Arc::new(
                 crate::transfer_state_projection::TransferStateStore::new(256),
             ),
+            peer_update_tx,
             ui_event_tx,
             ui_events,
             event_journal,
@@ -977,6 +1081,7 @@ impl DesktopRuntime {
             broadcast_recorder: self.broadcast_recorder.clone(),
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
+            peer_update_tx: self.peer_update_tx.clone(),
             message_store: self.message_store.clone(),
             local_user_id: *self.secret_key.public().as_bytes(),
             cancellation: self.cancellation.child_token(),
@@ -988,9 +1093,26 @@ impl DesktopRuntime {
         }
     }
 
+    /// Return this runtime's profile data directory.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     /// Access the shared SQLite store.
     pub fn storage(&self) -> &std::sync::Arc<Storage> {
         &self.storage
+    }
+
+    /// Subscribe directly to discovery's typed Seen/Advertised/Expired updates.
+    pub fn subscribe_discovery_updates(
+        &self,
+    ) -> Option<broadcast::Receiver<crate::discovery_service::PeerUpdate>> {
+        self.discovery_service.as_ref().map(DiscoveryService::peer_updates)
+    }
+
+    /// Subscribe to typed peer presence updates.
+    pub fn subscribe_peer_updates(&self) -> broadcast::Receiver<PeerUpdate> {
+        self.peer_update_tx.subscribe()
     }
 
     /// Read the persisted conversation catalog.
@@ -1089,6 +1211,11 @@ impl DesktopRuntime {
         }
         self.stopped = true;
         let mut shutdown_error = None;
+        // Discovery owns background tasks tied to gossip/endpoint; consume and
+        // await it before shutting down the router or closing the endpoint.
+        if let Some(service) = self.discovery_service.take() {
+            service.stop().await;
+        }
         // Stop accepting protocol traffic before cancelling and joining pumps.
         if let Some(router) = self.router.take() {
             if let Err(error) = router.shutdown().await {
@@ -1557,30 +1684,176 @@ pub async fn install_inbox_replay_callbacks(
 
 #[cfg(test)]
 mod tests {
-    use super::{update_room_members, DesktopRuntime};
+    use super::{
+        clear_room_members, update_room_members, DesktopRuntime, DiscoveryService, PeerPath, PeerStatus, PeerUpdate,
+    };
+
+    #[test]
+    fn peer_update_round_trips_through_json() {
+        let update = PeerUpdate {
+            peer_id: iroh::EndpointId::from(iroh::SecretKey::generate().public()),
+            status: PeerStatus::Online,
+            path: Some(PeerPath::Direct),
+            last_seen: 1_735_689_600,
+            latency_ms: Some(42),
+        };
+        let encoded = serde_json::to_string(&update).unwrap();
+        let decoded: PeerUpdate = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, update);
+    }
+
+    #[tokio::test]
+    async fn discovery_updates_are_forwarded_unchanged_and_close_on_runtime_stop() {
+        use crate::{
+            discovery::peer_registry::PeerSource,
+            discovery_message::DiscoveryMessage,
+            discovery_service::{IncomingOutcome, PeerUpdate as DiscoveryPeerUpdate},
+        };
+        use std::{collections::HashSet, time::Duration};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
+
+        // Replace the network-backed service with an offline subscription so
+        // the test exercises the same runtime API without depending on peers.
+        if let Some(service) = runtime.discovery_service.take() {
+            service.stop().await;
+        }
+        let local = iroh::SecretKey::generate().public();
+        let (command_tx, _command_rx) =
+            irpc::channel::mpsc::channel::<crate::api::Command>(64);
+        let (_event_tx, event_rx) = irpc::channel::mpsc::channel::<crate::api::Event>(64);
+        runtime.discovery_service = Some(
+            DiscoveryService::from_subscription(
+                crate::discovery_topic::BORU_DISCOVERY_TOPIC_V1,
+                crate::api::GossipSender::new(command_tx),
+                crate::api::GossipReceiver::new(event_rx),
+                local,
+            )
+            .with_presence_ttl(Duration::from_millis(500))
+            .with_presence_sweep_interval(Duration::from_millis(10)),
+        );
+
+        let mut updates = runtime
+            .subscribe_discovery_updates()
+            .expect("runtime owns a discovery service");
+        let peer = iroh::SecretKey::generate().public();
+        let advertiser = iroh::SecretKey::generate().public();
+        let advertised = iroh::SecretKey::generate().public();
+        let service = runtime.discovery_service.as_ref().unwrap();
+
+        let hello = postcard::to_stdvec(&DiscoveryMessage::hello(peer)).unwrap();
+        assert_eq!(
+            service.handle_incoming(&hello, peer),
+            IncomingOutcome::Processed
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            DiscoveryPeerUpdate::Seen {
+                node_id: peer,
+                source: PeerSource::Hello,
+            }
+        );
+
+        let advertisement =
+            postcard::to_stdvec(&DiscoveryMessage::peer_advertisement(advertiser, advertised))
+                .unwrap();
+        assert_eq!(
+            service.handle_incoming(&advertisement, advertiser),
+            IncomingOutcome::Processed
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            DiscoveryPeerUpdate::Seen {
+                node_id: advertiser,
+                source: PeerSource::PeerAdvertisement,
+            }
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            DiscoveryPeerUpdate::Advertised {
+                node_id: advertiser,
+                advertised,
+            }
+        );
+
+        let expected_expired = HashSet::from([peer, advertiser]);
+        let mut expired = HashSet::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while expired.len() < expected_expired.len() {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, updates.recv())
+                .await
+                .expect("expiry updates arrive before deadline")
+                .expect("runtime subscriber remains open before shutdown");
+            let DiscoveryPeerUpdate::Expired { node_id } = update else {
+                panic!("unexpected discovery update before expiry: {update:?}");
+            };
+            assert!(expected_expired.contains(&node_id));
+            assert!(expired.insert(node_id), "peer expires only once");
+        }
+        assert_eq!(expired, expected_expired);
+
+        runtime.stop().await.unwrap();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv()).await,
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed))
+        ));
+    }
 
     #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
     }
 
     #[test]
     fn room_members_neighbor_down_decrements_count_without_underflow() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
         let unseen = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
-        update_room_members(&members, topic, &crate::api::Event::NeighborDown(unseen));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborDown(unseen));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
-        update_room_members(&members, topic, &crate::api::Event::NeighborDown(peer));
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborDown(peer));
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn room_peer_presence_tracks_overlap_disconnect_and_cleanup() {
+        let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (tx, mut rx) = tokio::sync::broadcast::channel(16);
+        let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
+        let a = crate::TopicId::from_bytes([211; 32]);
+        let b = crate::TopicId::from_bytes([212; 32]);
+        update_room_members(&members, &tx, a, &crate::api::Event::NeighborUp(peer));
+        assert_eq!(rx.try_recv().unwrap().status, PeerStatus::Online);
+        update_room_members(&members, &tx, b, &crate::api::Event::NeighborUp(peer));
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        update_room_members(&members, &tx, a, &crate::api::Event::NeighborDown(peer));
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        clear_room_members(&members, &tx, b);
+        assert_eq!(rx.try_recv().unwrap().status, PeerStatus::Offline);
+        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
     }
 
     #[test]
@@ -1598,10 +1871,11 @@ mod tests {
     #[test]
     fn room_members_room_close_clears_topic_set() {
         let members = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, topic, &crate::api::Event::NeighborUp(peer));
-        members.lock().unwrap().remove(&topic);
+        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        clear_room_members(&members, &updates, topic);
         assert_eq!(members.lock().unwrap().get(&topic), None);
     }
 
