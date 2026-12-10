@@ -19,7 +19,7 @@ const snapshot = (rooms: RoomDto[] = [room], unread: AppSnapshotDto["unread"] = 
   schema_version: 1, identity: { id: "self", display_name: "Me" }, active_profile: null, rooms, direct_messages: [], unread, activity: [], network_health: null, transfers: [],
 });
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllEnvs(); window.history.replaceState({}, "", "/"); });
 beforeEach(() => { invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined); });
 
 describe("RoomView bridge interactions", () => {
@@ -37,6 +37,25 @@ describe("RoomView bridge interactions", () => {
     expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
     expect(invoke).toHaveBeenCalledWith("mark_read", { request: { conversationId: [0, 17, 34] } });
     expect(resync).toHaveBeenCalled();
+  });
+
+  it("renders the disposable fixture through RoomView and keeps composer edits local", async () => {
+    const { createMessageProfileFixture, MESSAGE_PROFILE_FIXTURE_COUNT } = await import("./message-profile-fixture");
+    vi.stubEnv("VITE_MESSAGE_PROFILE_FIXTURE", "1");
+    window.history.replaceState({}, "", "/?disposable-profile=1");
+    const fixtureMessages = createMessageProfileFixture();
+    const fixtureRoom: RoomDto = { id: "profiling-disposable-room", name: "Disposable profiling room", topic: null, participant_count: 2, last_activity_at_ms: null };
+    const onPersist = vi.fn();
+    render(<RoomView snapshot={snapshot()} fixture={{ room: fixtureRoom, messages: fixtureMessages }} onPersist={onPersist} />);
+    fireEvent.click(screen.getByRole("button", { name: /Disposable profiling room/ }));
+    expect(await screen.findByText("Deterministic profiling message 1")).toBeTruthy();
+    expect(screen.getAllByText(/^Deterministic profiling message /)).toHaveLength(MESSAGE_PROFILE_FIXTURE_COUNT);
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "unsent profiling draft" } });
+    expect((input as HTMLInputElement).value).toBe("unsent profiling draft");
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(onPersist).not.toHaveBeenCalled();
   });
 
   it("sends a message through IPC and clears the draft on success", async () => {
