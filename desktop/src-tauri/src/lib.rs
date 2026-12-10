@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod ipc_metrics;
 pub mod ui_preferences;
 pub mod settings;
 pub mod rooms;
@@ -608,8 +609,14 @@ pub fn run() {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     loop { match receiver.recv().await {
-                        Ok(event) => { let _ = handle.emit(UI_EVENT, envelope(&event)); }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = handle.emit("boru://resnapshot-required", ()); }
+                        Ok(event) => {
+                            let payload = envelope(&event);
+                            let bytes = serde_json::to_vec(&payload).map_or(0, |value| value.len());
+                            let _ = ipc_metrics::measure("event:boru://ui-event", bytes, || handle.emit(UI_EVENT, payload));
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let _ = ipc_metrics::measure("event:boru://resnapshot-required", 0, || handle.emit("boru://resnapshot-required", ()));
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }}
                 });
