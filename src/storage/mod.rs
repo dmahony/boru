@@ -55,7 +55,7 @@ use crate::store::{DeliveryStatus, MessageId, OutboxRow, StoredEnvelope};
 // ── Current schema version ────────────────────────────────────────────────
 
 /// Bump every time a new migration is added.
-pub const CURRENT_SCHEMA_VERSION: u32 = 29;
+pub const CURRENT_SCHEMA_VERSION: u32 = 30;
 
 mod search;
 mod pins;
@@ -631,6 +631,15 @@ pub struct DmMessageRow {
     pub created_at_ms: u64,
 }
 
+/// Persisted direct-message conversation catalog entry.
+#[allow(missing_docs)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmConversationRow {
+    pub conversation_id: [u8; 32],
+    pub peer: PublicKey,
+    pub created_at_ms: u64,
+}
+
 #[allow(missing_docs)]
 #[derive(Debug, Clone)]
 pub struct DmOutboxRow {
@@ -681,6 +690,19 @@ impl Storage {
     {
         let conn = self.conn.lock().unwrap();
         f(&conn)
+    }
+
+    /// Run a group of SQLite writes as one commit. The closure's error rolls
+       /// the transaction back; callers must publish in-memory state afterwards.
+    pub fn with_transaction<F, T>(&self, f: F) -> Result<T>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
+    {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction().std_context("begin shared storage transaction")?;
+        let value = f(&tx)?;
+        tx.commit().std_context("commit shared storage transaction")?;
+        Ok(value)
     }
 
     /// Persist an explicitly accepted, owner-pinned bootstrap for a managed room.

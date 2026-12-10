@@ -456,6 +456,22 @@ impl super::Storage {
             Ok(DmMessageRow { message_id: *message_id, conversation_id, sender: PublicKey::try_from(sender_bytes.as_slice()).map_err(|_| rusqlite::Error::InvalidQuery)?, recipient: PublicKey::try_from(recipient_bytes.as_slice()).map_err(|_| rusqlite::Error::InvalidQuery)?, sequence: row.get::<_, i64>(3)? as u64, request_key: row.get(4)?, plaintext: row.get(5)?, created_at_ms: row.get::<_, i64>(6)? as u64 })
         }).optional().std_context("get dm message")
     }
+    /// List persisted direct-message conversations in creation order.
+    pub fn list_dm_conversations(&self) -> Result<Vec<DmConversationRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT conversation_id, peer_id, created_at_ms FROM dm_conversations ORDER BY created_at_ms ASC, conversation_id ASC",
+        ).std_context("prepare list dm conversations")?;
+        let rows = stmt.query_map([], |row| {
+            let id: Vec<u8> = row.get(0)?;
+            let peer: Vec<u8> = row.get(1)?;
+            let conversation_id = id.try_into().map_err(|_| rusqlite::Error::InvalidQuery)?;
+            let peer = PublicKey::try_from(peer.as_slice()).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            Ok(DmConversationRow { conversation_id, peer, created_at_ms: row.get::<_, i64>(2)? as u64 })
+        }).std_context("query dm conversations")?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>().std_context("collect dm conversations")?)
+    }
+
     /// List direct-message history using a clock-independent, deterministic
     /// order. A sender's persistent sequence is the primary key; sender and
     /// message id are stable tie-breakers for messages from different senders.
