@@ -410,11 +410,13 @@ async fn friend_lifecycle_commands_enforce_blocking_and_typed_errors() {
     );
     assert!(block.is_ok(), "blocking the peer should succeed: {block:?}");
 
+    // Model an untrusted JavaScript caller invoking the Tauri command directly,
+    // bypassing the disabled/hidden UI controls. The backend must still deny it.
     let blocked_request = harness.invoke(
         "friend_request",
         serde_json::json!({"args":{"peerId":peer_id,"message":"must fail"}}),
     );
-    let error = blocked_request.expect_err("blocked peer must be rejected server-side");
+    let error = blocked_request.expect_err("direct JavaScript-style invoke must not bypass blocking");
     assert!(error.contains("BLOCKED_PEER"), "expected BLOCKED_PEER, got {error}");
 
     let invalid_identity = harness.invoke(
