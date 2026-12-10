@@ -30,6 +30,41 @@ describe("ContactsPanel", () => {
     await waitFor(() => expect(onStartDm).toHaveBeenCalledWith("topic-a"));
   });
 
+  it("drives accept, decline, block, and rejects JS attempts to bypass blocked-peer policy", async () => {
+    const acceptedRequest = { requestId: "accept-1", peerId: "peer-in", direction: "incoming", message: null, createdAtUnixMs: 1 };
+    const declinedRequest = { requestId: "decline-1", peerId: "peer-out", direction: "incoming", message: null, createdAtUnixMs: 2 };
+    let friends = [contact];
+    let requests = [acceptedRequest, declinedRequest];
+    let blocked = false;
+    invoke.mockImplementation((command: string, payload?: { args?: { peerId?: string; requestId?: string } }) => {
+      if (command === "get_contacts") return Promise.resolve(friends);
+      if (command === "list_friend_requests") return Promise.resolve(requests);
+      if (command === "list_peer_projections") return Promise.resolve([]);
+      if (command === "accept_friend_request") {
+        requests = requests.filter(r => r.requestId !== payload?.args?.requestId);
+        friends = [...friends, { id: "peer-in", display_name: "Incoming", status: "accepted" as const }];
+      }
+      if (command === "decline_friend_request") requests = requests.filter(r => r.requestId !== payload?.args?.requestId);
+      if (command === "block_friend") { blocked = true; friends = friends.filter(c => c.id !== payload?.args?.peerId); }
+      if (command === "friend_request" && blocked && payload?.args?.peerId === "peer-a") return Promise.reject("BLOCKED_PEER");
+      return Promise.resolve("ok");
+    });
+    render(<ContactsPanel ownProfile={null} onStartDm={() => {}} />);
+    expect(await screen.findByText("peer-in")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_friend_request", { args: { requestId: "accept-1" } }));
+    await waitFor(() => expect(screen.getByText("Incoming")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("decline_friend_request", { args: { requestId: "decline-1" } }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Block" })[0]);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("block_friend", { args: { peerId: "peer-a", message: null } }));
+    fireEvent.change(screen.getByLabelText("Peer public key"), { target: { value: "peer-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("BLOCKED_PEER");
+    expect(invoke).toHaveBeenCalledWith("friend_request", { args: { peerId: "peer-a", message: null } });
+    expect(blocked).toBe(true);
+  });
+
   it("shows the local profile and discovery empty state", async () => {
     render(<ContactsPanel ownProfile={{ id: "local", display_name: "Me", description: "Hello" }} onStartDm={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Discover (0)" }));
