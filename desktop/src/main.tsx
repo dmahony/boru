@@ -8,6 +8,7 @@ import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
+import { createMessageProfileFixture, isDisposableMessageProfileEnabled, runRouteOpenCloseWorkload } from "./message-profile-fixture";
 import { defaultUiPreferences, loadUiPreferences, saveUiPreferences, type UiPreferences } from "./uiPreferences";
 import { HomeDashboard } from "./HomeDashboard";
 import { PrivacyInformation } from "./privacy-onboarding";
@@ -227,6 +228,18 @@ function BenchmarkPanel() {
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result], { type: "application/json" })); a.download = "media-rendering-linux-webkitgtk.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   return <section aria-label="Benchmark"><h2>WebKitGTK media benchmark (test surface)</h2><button disabled={running} onClick={() => void run()}>{running ? "Benchmark running…" : "Run 5-trial benchmark"}</button>{result && <button onClick={exportJson}>Export raw JSON</button>}<p>One warm-up followed by five trials; media bytes use the real opaque-handle IPC.</p><canvas ref={canvas} width={640} height={360} /><div ref={gallery} className="gallery" /><div ref={video} /><pre id="benchmark-results">{result}</pre></section>;
 }
+function MessageProfileFixturePanel() {
+  const [messages, setMessages] = useState<ReturnType<typeof createMessageProfileFixture>>([]);
+  const [cycles, setCycles] = useState(1);
+  const [running, setRunning] = useState(false);
+  async function run() {
+    setRunning(true);
+    try { await runRouteOpenCloseWorkload({ cycles, open: () => setMessages(createMessageProfileFixture()), close: () => setMessages([]) }); }
+    finally { setRunning(false); }
+  }
+  return <section aria-label="Message profiling fixture"><h2>Disposable message profiling fixture</h2><p>In-memory only; no IPC or persistence. Open route loads exactly 10,000 deterministic messages.</p><label>Open/close cycles <input type="number" min="1" max="10000" value={cycles} onChange={event => setCycles(Number(event.target.value))} /></label><button disabled={running} onClick={() => setMessages(createMessageProfileFixture())}>Open fixture route</button><button disabled={running} onClick={() => void run()}>Run route open/close workload</button><button disabled={running} onClick={() => setMessages([])}>Close fixture route</button><p role="status">{messages.length ? `Fixture route open: ${messages.length} messages` : "Fixture route closed"}</p>{messages.length > 0 && <div className="messages" aria-label="Fixture messages">{messages.map(message => <article className="message" key={message.id}><p>{message.body}</p></article>)}</div>}</section>;
+}
+
 function WorkspaceApp() {
   const [state, setState] = useState<SnapshotState>();
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
@@ -268,6 +281,7 @@ function WorkspaceApp() {
       <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
         {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
+        {isDisposableMessageProfileEnabled() && <MessageProfileFixturePanel />}
         <DialogGallery />
       </section>
     </div>
