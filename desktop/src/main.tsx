@@ -147,8 +147,9 @@ function MediaPanel() {
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
-export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void }) {
-  const rooms = snapshot.rooms;
+export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist, fixture }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void; fixture?: { room: RoomDto; messages: MessageDto[] } }) {
+  const enabledFixture = isDisposableMessageProfileEnabled() ? fixture : undefined;
+  const rooms = enabledFixture ? [...snapshot.rooms.filter(room => room.id !== enabledFixture.room.id), enabledFixture.room] : snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -175,15 +176,16 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     if (entry) { const next = { ...drafts }; if (entry.text) next[entry.id] = entry.text; else delete next[entry.id]; persistDrafts(next); }
   }, []);
   async function loadRoom(room: RoomDto) {
+    if (enabledFixture && room.id === enabledFixture.room.id) { setMessages(enabledFixture.messages); return; }
     const opened = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
     setMessages(opened.messages.slice().reverse());
   }
   async function openRoom(room: RoomDto, markRead = true) {
     setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
-    onPersist?.({ activeConversationId: room.id });
+    if (!(enabledFixture && room.id === enabledFixture.room.id)) onPersist?.({ activeConversationId: room.id });
     try {
       await loadRoom(room);
-      if (markRead) {
+      if (markRead && !(enabledFixture && room.id === enabledFixture.room.id)) {
         const conversationId = Array.from(room.id.matchAll(/../g), match => Number.parseInt(match[0], 16));
         await invoke("mark_read", { request: { conversationId } });
       }
@@ -204,7 +206,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   }, [snapshot]);
   async function send(event: React.FormEvent) {
     event.preventDefault();
-    const text = draft.trim(); if (!text || !selected || sending) return;
+    const text = draft.trim(); if (!text || !selected || sending || (enabledFixture && selected.id === enabledFixture.room.id)) return;
     setSending(true); setError("");
     try {
       const conversationId = Array.from(selected.id.matchAll(/../g), match => Number.parseInt(match[0], 16));
@@ -218,7 +220,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected && !(enabledFixture && selected.id === enabledFixture.room.id)) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending || Boolean(enabledFixture && selected.id === enabledFixture.room.id)}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
@@ -229,16 +231,18 @@ function BenchmarkPanel() {
   function exportJson() { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([result], { type: "application/json" })); a.download = "media-rendering-linux-webkitgtk.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
   return <section aria-label="Benchmark"><h2>WebKitGTK media benchmark (test surface)</h2><button disabled={running} onClick={() => void run()}>{running ? "Benchmark running…" : "Run 5-trial benchmark"}</button>{result && <button onClick={exportJson}>Export raw JSON</button>}<p>One warm-up followed by five trials; media bytes use the real opaque-handle IPC.</p><canvas ref={canvas} width={640} height={360} /><div ref={gallery} className="gallery" /><div ref={video} /><pre id="benchmark-results">{result}</pre></section>;
 }
-function MessageProfileFixturePanel() {
+function MessageProfileFixturePanel({ snapshot }: { snapshot: AppSnapshotDto }) {
   const [messages, setMessages] = useState<ReturnType<typeof createMessageProfileFixture>>([]);
   const [cycles, setCycles] = useState(1);
   const [running, setRunning] = useState(false);
+  const [open, setOpen] = useState(false);
+  const fixtureRoom: RoomDto = { id: "profiling-disposable-room", name: "Disposable profiling room", topic: null, participant_count: 2, last_activity_at_ms: null };
   async function run() {
     setRunning(true);
-    try { await runRouteOpenCloseWorkload({ cycles, open: () => setMessages(createMessageProfileFixture()), close: () => setMessages([]) }); }
+    try { await runRouteOpenCloseWorkload({ cycles, open: () => { setMessages(createMessageProfileFixture()); setOpen(true); }, close: () => { setOpen(false); setMessages([]); } }); }
     finally { setRunning(false); }
   }
-  return <section aria-label="Message profiling fixture"><h2>Disposable message profiling fixture</h2><p>In-memory only; no IPC or persistence. Open route loads exactly 10,000 deterministic messages.</p><label>Open/close cycles <input type="number" min="1" max="10000" value={cycles} onChange={event => setCycles(Number(event.target.value))} /></label><button disabled={running} onClick={() => setMessages(createMessageProfileFixture())}>Open fixture route</button><button disabled={running} onClick={() => void run()}>Run route open/close workload</button><button disabled={running} onClick={() => setMessages([])}>Close fixture route</button><p role="status">{messages.length ? `Fixture route open: ${messages.length} messages` : "Fixture route closed"}</p>{messages.length > 0 && <div className="messages" aria-label="Fixture messages">{messages.map(message => <article className="message" key={message.id}><p>{message.body}</p></article>)}</div>}</section>;
+  return <section aria-label="Message profiling fixture"><h2>Disposable message profiling fixture</h2><p>In-memory only; no IPC or persistence. Open route loads exactly 10,000 deterministic messages.</p><label>Open/close cycles <input aria-label="Open/close cycles" type="number" min="1" max="10000" value={cycles} onChange={event => setCycles(Number(event.target.value))} /></label><button disabled={running} onClick={() => { setMessages(createMessageProfileFixture()); setOpen(true); }}>Open fixture route</button><button disabled={running} onClick={() => void run()}>Run route open/close workload</button><button disabled={running || !open} onClick={() => { setOpen(false); setMessages([]); }}>Close fixture route</button><p role="status">{open ? `Fixture route open: ${messages.length} messages` : "Fixture route closed"}</p>{open && <RoomView key="fixture" snapshot={snapshot} fixture={{ room: fixtureRoom, messages }} />}</section>;
 }
 
 function WorkspaceApp() {
@@ -282,7 +286,7 @@ function WorkspaceApp() {
       <section className="main-content" aria-label={section === "chats" ? "Chats" : section === "media" ? "Shared media" : "Settings"}>
         {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
-        {isDisposableMessageProfileEnabled() && <MessageProfileFixturePanel />}
+        {isDisposableMessageProfileEnabled() && state && <MessageProfileFixturePanel snapshot={state.snapshot} />}
         <IpcMetricsPanel />
         <DialogGallery />
       </section>
