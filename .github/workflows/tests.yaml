@@ -53,6 +53,8 @@ jobs:
       run: cargo test --locked --test tunnel_reconnect --features net,test-utils
     - name: Verify mixed-version baseline chat compatibility
       run: cargo test --locked --test test_required_matrix --features net,test-utils mixed_version_old_client_still_chats
+    - name: Verify authenticated Tauri diagnostics test seam
+      run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test diagnostics_test::tests
     - name: Verify the Iced frontend still builds
       run: cargo check --locked --features gui --bin boru
 

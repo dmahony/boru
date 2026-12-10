@@ -584,7 +584,9 @@ pub fn run() {
         .manage(MediaState(media_registry))
         .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
             #[cfg(feature = "diagnostics-test")]
-            diagnostics_test::test_diagnostics_ping
+            diagnostics_test::test_diagnostics_ping,
+            #[cfg(feature = "diagnostics-test")]
+            diagnostics_test::test_diagnostics_snapshot
         ])
         .setup(|app| {
             // Tauri's application config directory is stable across launches;
