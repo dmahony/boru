@@ -9574,6 +9574,13 @@ impl IcedChat {
                 }
                 Ok(())
             }
+            GuiTestCommand::SendFriendRequest { peer_id }
+            | GuiTestCommand::AcceptFriendRequest { peer_id } => {
+                peer_id.parse::<PublicKey>().map_err(|parse_error| {
+                    error(GuiActionErrorCode::InvalidArgument, format!("Invalid peer_id: {parse_error}"))
+                })?;
+                Ok(())
+            }
             GuiTestCommand::OpenConversation { conversation_id } => {
                 if !self
                     .conversation_store
@@ -12338,6 +12345,40 @@ impl IcedChat {
                     let _ = self
                         .gui_action_history
                         .set_expected_state(&action_id, expected);
+                }
+
+                if let GuiTestCommand::SendFriendRequest { peer_id }
+                | GuiTestCommand::AcceptFriendRequest { peer_id } = &command
+                {
+                    if let Err(error) = self.validate_gui_test_command(&command) {
+                        let _ = self.gui_action_history.set_error(&action_id, error);
+                        let _ = self.gui_action_history.set_state(&action_id, GuiActionState::Rejected);
+                        return iced::Task::none();
+                    }
+                    let peer = peer_id.parse::<PublicKey>().expect("validated peer id");
+                    let message = match command {
+                        GuiTestCommand::SendFriendRequest { .. } => AppMessage::SendFriendRequest(peer),
+                        GuiTestCommand::AcceptFriendRequest { .. } => {
+                            let local_pk = self.local_public.to_string();
+                            let peer_pk = peer.to_string();
+                            let request_id = self.friend_request_store
+                                .list_incoming_by_status(&local_pk, FriendRequestStatus::Pending)
+                                .into_iter()
+                                .find(|request| request.requester == peer_pk)
+                                .map(|request| request.id.clone());
+                            let Some(request_id) = request_id else {
+                                let _ = self.gui_action_history.set_error(&action_id,
+                                    GuiActionError::new(GuiActionErrorCode::InvalidArgument,
+                                        "No pending incoming request from peer".to_string()));
+                                let _ = self.gui_action_history.set_state(&action_id, GuiActionState::Rejected);
+                                return iced::Task::none();
+                            };
+                            AppMessage::IncomingFriendRequestAccept { request_id, peer }
+                        }
+                        _ => unreachable!(),
+                    };
+                    let _ = self.gui_action_history.set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(message);
                 }
 
                 if let GuiTestCommand::OpenConversation { conversation_id } = &command {

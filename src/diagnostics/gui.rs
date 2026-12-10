@@ -1066,6 +1066,16 @@ pub enum GuiTestCommand {
     },
     /// Open the friend requests screen.
     OpenFriends,
+    /// Send a friend request through the normal contact handler.
+    SendFriendRequest {
+        /// Peer public key as a hex string.
+        peer_id: String,
+    },
+    /// Accept a pending incoming request through the normal contact handler.
+    AcceptFriendRequest {
+        /// Peer public key as a hex string.
+        peer_id: String,
+    },
     /// Open the settings screen.
     OpenSettings,
     /// Open the file sharing dashboard screen.
@@ -1287,6 +1297,10 @@ impl GuiTestCommand {
             GuiTestCommand::OpenConversation { conversation_id } => {
                 validate_gui_identifier(conversation_id, "conversation_id")
             }
+            GuiTestCommand::SendFriendRequest { peer_id }
+            | GuiTestCommand::AcceptFriendRequest { peer_id } => {
+                validate_gui_identifier(peer_id, "peer_id")
+            }
             GuiTestCommand::SetComposerText { text } => validate_gui_text(text, "Composer text"),
             GuiTestCommand::SelectPeer { peer_id } => validate_gui_identifier(peer_id, "peer_id"),
             GuiTestCommand::ToggleDarkMode { .. } => Ok(()),
@@ -1430,6 +1444,7 @@ impl GuiTestCommand {
             GuiTestCommand::ToggleDarkMode { enabled } => Some(ExpectedState::DarkModeIs(*enabled)),
             GuiTestCommand::ToggleHelp => Some(ExpectedState::HelpVisible(true)),
             GuiTestCommand::OpenFriends => Some(ExpectedState::ScreenIs("FriendRequests".into())),
+            GuiTestCommand::SendFriendRequest { .. } | GuiTestCommand::AcceptFriendRequest { .. } => None,
             GuiTestCommand::OpenSettings => Some(ExpectedState::ScreenIs("Settings".into())),
             GuiTestCommand::OpenFileSharing => Some(ExpectedState::ScreenIs("FileSharing".into())),
             // CloseDialog: depends on what screen was behind the dialog.
