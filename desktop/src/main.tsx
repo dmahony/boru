@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ipcInvoke as invoke } from "./ipc-metrics";
+import { IpcMetricsPanel } from "./ipc-metrics-panel";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 import { createRoot } from "react-dom/client";
 import { appSubscriptions, type SnapshotState } from "./subscriptions";
@@ -282,6 +283,7 @@ function WorkspaceApp() {
         {section === "chats" ? state ? <><HomeDashboard snapshot={state.snapshot} onOpenRoom={() => document.querySelector(".room-list")?.scrollIntoView({ behavior: "smooth" })} onOpenMedia={() => setSection("media")} /><RoomView snapshot={state.snapshot} initialConversationId={uiPreferences?.reopenLastConversation ? uiPreferences.activeConversationId : null} drafts={uiPreferences?.drafts ?? {}} onPersist={persistPreferences} /></> : <div className="loading-state" role="status">Connecting to your conversations…</div> : section === "media" ? <MediaPanel /> : <AppearanceSettings />}
         {import.meta.env.VITE_MEDIA_BENCHMARK === "1" && <BenchmarkPanel />}
         {isDisposableMessageProfileEnabled() && <MessageProfileFixturePanel />}
+        <IpcMetricsPanel />
         <DialogGallery />
       </section>
     </div>
