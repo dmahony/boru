@@ -45,7 +45,12 @@ static DEBUG_STATE: OnceLock<Mutex<DebugLog>> = OnceLock::new();
 struct DebugLog {
     file: File,
     local_id: String,
+    max_bytes: u64,
+    limit_reported: bool,
 }
+
+const MAX_LOG_BYTES: u64 = 128 * 1024 * 1024;
+const LIMIT_MARKER: &str = "[gossip_debug] size limit reached; further logging disabled";
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -99,7 +104,12 @@ pub fn init(local_id: &str) {
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
 
-    let log = DebugLog { file, local_id };
+    let log = DebugLog {
+        file,
+        local_id,
+        max_bytes: MAX_LOG_BYTES,
+        limit_reported: false,
+    };
 
     // `OnceLock` guarantees we only do this once.
     let _ = DEBUG_STATE.set(Mutex::new(log));
@@ -131,7 +141,7 @@ pub fn log_event(kind: &str, topic: Option<&str>, peer: Option<&str>, size: Opti
     };
 
     let local_id = log.local_id.clone();
-    write_event(&mut log.file, &local_id, kind, topic, peer, size);
+    write_event_limited(&mut log, &local_id, kind, topic, peer, size);
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +153,11 @@ pub fn log_event(kind: &str, topic: Option<&str>, peer: Option<&str>, size: Opti
 /// Debug builds: enabled by default, disabled with `BORU_DEBUG=0`.
 /// Release builds: enabled only with `BORU_DEBUG=1`.
 fn env_is_enabled() -> bool {
-    match std::env::var("BORU_DEBUG").as_deref() {
+    env_value_is_enabled(std::env::var("BORU_DEBUG").as_deref())
+}
+
+fn env_value_is_enabled(value: Result<&str, &std::env::VarError>) -> bool {
+    match value {
         Ok("0") => false,
         Ok("1") => true,
         _ => cfg!(debug_assertions),
@@ -175,14 +189,13 @@ fn log_path() -> PathBuf {
 ///
 /// Missing fields are omitted (the tab separators are still present for
 /// machine-parseability).
-fn write_event(
-    file: &mut File,
+fn format_event(
     local_id: &str,
     kind: &str,
     topic: Option<&str>,
     peer: Option<&str>,
     size: Option<usize>,
-) {
+) -> Vec<u8> {
     let ts = timestamp();
 
     // Build the line as a single write to minimise syscalls.
@@ -213,13 +226,35 @@ fn write_event(
     }
 
     line.push('\n');
+    line.into_bytes()
+}
 
-    if let Err(e) = file.write_all(line.as_bytes()) {
-        eprintln!("[gossip_debug] write error: {e}");
+fn write_event_limited(
+    log: &mut DebugLog,
+    local_id: &str,
+    kind: &str,
+    topic: Option<&str>,
+    peer: Option<&str>,
+    size: Option<usize>,
+) {
+    let line = format_event(local_id, kind, topic, peer, size);
+    let current = log
+        .file
+        .metadata()
+        .map(|m| m.len())
+        .unwrap_or(log.max_bytes);
+    if current >= log.max_bytes || line.len() as u64 > log.max_bytes.saturating_sub(current) {
+        if !log.limit_reported {
+            eprintln!("{LIMIT_MARKER}");
+            log.limit_reported = true;
+        }
+        return;
     }
-
-    // Flush immediately so the log is durable on crash.
-    let _ = file.flush();
+    if let Err(e) = log.file.write_all(&line) {
+        eprintln!("[gossip_debug] write error: {e}");
+        return;
+    }
+    let _ = log.file.flush();
 }
 
 /// ISO-8601 timestamp with microseconds.
@@ -369,6 +404,91 @@ mod tests {
             is_enabled() == cfg!(debug_assertions),
             "debug-build default mismatch"
         );
+    }
+
+    fn test_log(path: &std::path::Path, max_bytes: u64) -> DebugLog {
+        let file = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        DebugLog {
+            file,
+            local_id: "local".into(),
+            max_bytes,
+            limit_reported: false,
+        }
+    }
+
+    #[test]
+    fn explicit_zero_disables_without_global_environment_mutation() {
+        assert!(!env_value_is_enabled(Ok("0")));
+    }
+
+    #[test]
+    fn size_cap_allows_below_limit_and_rejects_overflow_without_partial_write() {
+        let dir = std::env::temp_dir().join(format!(
+            "boru-gossip-cap-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("debug.log");
+        let mut log = test_log(&path, 512);
+        let event = format_event("local", "Event", None, None, None);
+        log.max_bytes = event.len() as u64 + 1;
+        write_event_limited(&mut log, "local", "Event", None, None, None);
+        assert_eq!(log.file.metadata().unwrap().len(), event.len() as u64);
+        write_event_limited(&mut log, "local", "Second", None, None, None);
+        assert_eq!(log.file.metadata().unwrap().len(), event.len() as u64);
+        assert!(log.limit_reported);
+        drop(log);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn exact_limit_write_is_allowed() {
+        let dir = std::env::temp_dir().join(format!(
+            "boru-gossip-exact-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("debug.log");
+        let event = format_event("local", "Event", None, None, None);
+        let mut log = test_log(&path, event.len() as u64);
+        write_event_limited(&mut log, "local", "Event", None, None, None);
+        assert_eq!(log.file.metadata().unwrap().len(), event.len() as u64);
+        assert!(!log.limit_reported);
+        drop(log);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn preexisting_at_or_above_limit_is_untouched() {
+        for initial in [4u64, 5] {
+            let dir = std::env::temp_dir().join(format!(
+                "boru-gossip-existing-{}-{}",
+                std::process::id(),
+                timestamp()
+            ));
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join("debug.log");
+            fs::write(&path, vec![b'x'; initial as usize]).unwrap();
+            let file = OpenOptions::new().append(true).open(&path).unwrap();
+            let mut log = DebugLog {
+                file,
+                local_id: "local".into(),
+                max_bytes: 4,
+                limit_reported: false,
+            };
+            write_event_limited(&mut log, "local", "Event", None, None, None);
+            assert_eq!(log.file.metadata().unwrap().len(), initial);
+            assert!(log.limit_reported);
+            drop(log);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
