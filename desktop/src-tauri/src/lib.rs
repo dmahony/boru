@@ -622,13 +622,10 @@ pub fn run() {
     let mut last_flush: Option<std::time::Instant> = None;
     app.run(move |handle, event| match event {
         tauri::RunEvent::WindowEvent { label, event: window_event, .. } if label == "main" => {
-<<<<<<< HEAD
-=======
             #[cfg(feature = "screen-sharing")]
             if matches!(window_event, tauri::WindowEvent::CloseRequested { .. }) {
                 tauri::async_runtime::block_on(screen_share::stop_all(&handle.state::<screen_share::ScreenShareState>()));
             }
->>>>>>> 578bdc598 (fix(desktop): join screen-share decoder teardown)
             if matches!(window_event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 if let Some(window) = handle.get_webview_window("main") {
                     if let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) {
@@ -641,11 +638,8 @@ pub fn run() {
             }
         }
         tauri::RunEvent::Exit => {
-<<<<<<< HEAD
-=======
             #[cfg(feature = "screen-sharing")]
             tauri::async_runtime::block_on(screen_share::stop_all(&handle.state::<screen_share::ScreenShareState>()));
->>>>>>> 578bdc598 (fix(desktop): join screen-share decoder teardown)
             if let Some(geometry) = pending_geometry.take() { persist_window_geometry(handle, geometry); }
             let runtime = { let state = handle.state::<AppState>(); state.runtime.lock().ok().and_then(|mut guard| guard.take()) };
             if let Some(mut runtime) = runtime { let _ = tauri::async_runtime::block_on(runtime.stop()); }

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./instrumentation";
 
 export interface MediaHandle { handle: string; max_chunk_bytes: number }
 export type MediaErrorCode = "invalid_handle" | "expired" | "unauthorized" | "wrong_type" | "invalid_content_type" | "too_large" | "invalid_chunk" | "cancelled" | "io" | "unknown";
