@@ -4,8 +4,8 @@
 
 ## Source and implemented harness
 
-- Worktree source before harness integration: `ad9d1357fe4e4a9e54ca839da7288173bb6dbdd4`.
-- Harness scaffold integrated as commit `704925fe8` (cherry-pick of `c4ecc4cfc403df72ca6990c56739edf5b087de6c`).
+- Current task worktree source SHA: `2ce17157bd4d6a2fce9d9da335dca2b5d087c423` (`wt/brt-prep-03`).
+- It contains the profile UI seam (`ad9d1357f`), harness scaffold (`704925fe8`), and initial evidence (`2ce17157b`).
 - The required BRT-028 README, launcher, and driver were inspected. That fixture is room-specific and seeds a room catalog; it is not used or represented as relationship acceptance.
 - Distinct friend-specific files: `friend_lifecycle_README.md`, `friend_lifecycle_driver.py`, `friend_lifecycle_two_peer.sh`, and `test_friend_lifecycle_driver.py`.
 - The scaffold is deliberately gated. It currently has placeholder friend-MCP method names and aria-label selectors, only provisions one Tauri app plus an Iced/CLI peer, and does not start/bind the selected WebDriver port. It is therefore **not a runnable integrated E2E fixture** and must not be enabled by setting `BORU_FRIEND_E2E_ENABLED=1`.
@@ -14,9 +14,13 @@
 
 - `python3 -m unittest scripts/e2e/test_friend_lifecycle_driver.py -v`: 3 tests passed. These test fail-closed control checking and bypass-result validation with fakes; they are driver unit tests, not live app evidence.
 - `bash -n scripts/e2e/friend_lifecycle_two_peer.sh`: passed (syntax only).
-- `python3 -m py_compile scripts/e2e/friend_lifecycle_driver.py`: passed (syntax only).
-- `git diff --check`: passed.
-- No `rb` build or DEBSRV run was performed in this attempt. No remote source SHA was verified.
+- `python3 -m py_compile scripts/e2e/friend_lifecycle_driver.py scripts/e2e/test_friend_lifecycle_driver.py`: passed (syntax only).
+- `cd desktop && pnpm test`: 13 files / 45 tests passed (component tests; invoke is mocked).
+- `cd desktop && pnpm typecheck`: passed.
+- `cd desktop && pnpm build`: passed; Vite transformed 124 modules.
+- `cargo test --manifest-path desktop/src-tauri/Cargo.toml friend_lifecycle_commands_enforce_blocking_and_typed_errors`: 1 passed, 41 filtered. This is isolated IPC/store harness evidence (the test seeds its own harness data), not live peer/UI evidence. The generated Cargo.lock version-only mutation was reverted.
+- `git diff --check`: passed before evidence-report update.
+- DEBSRV: `/home/dan/bin/rb build --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop` was attempted from source SHA `2ce17157bd4d6a2fce9d9da335dca2b5d087c423`; it exited `255` after printing only `Updating crates.io index`. No remote artifact/source SHA was established; therefore no live run was attempted.
 - No Boru processes or ports were started/attached to; no profile/database or relationship state was touched. Consequently no cleanup claim is made for a live run.
 
 ## Acceptance rows
