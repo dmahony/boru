@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./instrumentation";
 
 export interface WindowGeometry { x: number; y: number; width: number; height: number }
 export interface UiPreferences {
