@@ -65,6 +65,15 @@ describe("ContactsPanel", () => {
     expect(blocked).toBe(true);
   });
 
+  it("saves own profile display name via the authorized Tauri command", async () => {
+    render(<ContactsPanel ownProfile={{ id: "local", display_name: "Me", description: "Hello" }} onStartDm={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "My profile" }));
+    fireEvent.change(screen.getByLabelText("Profile display name"), { target: { value: "Updated name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_alias", { displayName: "Updated name" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Profile saved");
+  });
+
   it("shows the local profile and discovery empty state", async () => {
     render(<ContactsPanel ownProfile={{ id: "local", display_name: "Me", description: "Hello" }} onStartDm={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Discover (0)" }));
