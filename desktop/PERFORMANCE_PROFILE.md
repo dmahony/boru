@@ -54,4 +54,10 @@ The Rust hermetic test fixture in `desktop/src-tauri/src/test_fixture.rs` is sep
 4. Runtime IPC sample counts, latency, and payload sizes: no runtime snapshot reader and no observable runtime session.
 5. Reproduction of the isolated profile setup: exact launch command/path were not included in the runtime handoff.
 
-No product optimization conclusions are drawn from this attempt. A successful compile or unit test does not establish runtime responsiveness or IPC performance.
+No performance conclusion can be drawn from this attempt. A successful compile or unit test does not establish runtime responsiveness or IPC performance.
+
+## Current task status (2026-12-11)
+
+Integrated profiling fixture source: `0eff8431db7a46d1a06416d475d19a9e48534d97`. The fixture panel now wraps the fixture `RoomView` in React `Profiler` and exposes a JSON output (`#message-profile-render-observations`) containing React commit phase, `actualDuration`, start/commit timestamps, and total route workload elapsed time. These are React commit observations, not browser paint timings. This is dev-fixture-only instrumentation; it does not alter production behavior. Cycle count and elapsed time are deterministic workload parameters, but commits occur asynchronously and must be interpreted as observed React commits rather than exact per-cycle paint.
+
+A fresh runtime run and resulting IPC measurements have not yet been captured for this instrumentation revision. Existing run3c values above are historical and must not be attributed to this source. Real IPC aggregate command metrics from run3c were present, but event-handler samples were zero and Rust-side metrics were not exposed. The current run's IPC payload sizes/latencies, per-cycle UI observations, browser paint, and event samples: **NOT MEASURED** until the fresh run is performed and its redacted result is appended here.

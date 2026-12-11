@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Profiler, useEffect, useRef, useState } from "react";
 import { ipcInvoke as invoke } from "./ipc-metrics";
 import { IpcMetricsPanel } from "./ipc-metrics-panel";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
@@ -236,13 +236,22 @@ function MessageProfileFixturePanel({ snapshot }: { snapshot: AppSnapshotDto }) 
   const [cycles, setCycles] = useState(1);
   const [running, setRunning] = useState(false);
   const [open, setOpen] = useState(false);
+  const [observations, setObservations] = useState<Array<{ phase: string; actualDurationMs: number; startTimeMs: number; commitTimeMs: number }>>([]);
+  const cycleRef = useRef(0);
+  const startedAtRef = useRef(0);
   const fixtureRoom: RoomDto = { id: "profiling-disposable-room", name: "Disposable profiling room", topic: null, participant_count: 2, last_activity_at_ms: null };
+  function observeRender(_id: string, phase: "mount" | "update" | "nested-update", actualDuration: number, _baseDuration: number, startTime: number, commitTime: number) {
+    setObservations(current => [...current, { phase, actualDurationMs: actualDuration, startTimeMs: startTime, commitTimeMs: commitTime }]);
+  }
   async function run() {
     setRunning(true);
-    try { await runRouteOpenCloseWorkload({ cycles, open: () => { setMessages(createMessageProfileFixture()); setOpen(true); }, close: () => { setOpen(false); setMessages([]); } }); }
+    setObservations([]);
+    cycleRef.current = 0;
+    startedAtRef.current = performance.now();
+    try { await runRouteOpenCloseWorkload({ cycles, open: () => { cycleRef.current += 1; setMessages(createMessageProfileFixture()); setOpen(true); }, close: () => { setOpen(false); setMessages([]); } }); }
     finally { setRunning(false); }
   }
-  return <section aria-label="Message profiling fixture"><h2>Disposable message profiling fixture</h2><p>In-memory only; no IPC or persistence. Open route loads exactly 10,000 deterministic messages.</p><label>Open/close cycles <input aria-label="Open/close cycles" type="number" min="1" max="10000" value={cycles} onChange={event => setCycles(Number(event.target.value))} /></label><button disabled={running} onClick={() => { setMessages(createMessageProfileFixture()); setOpen(true); }}>Open fixture route</button><button disabled={running} onClick={() => void run()}>Run route open/close workload</button><button disabled={running || !open} onClick={() => { setOpen(false); setMessages([]); }}>Close fixture route</button><p role="status">{open ? `Fixture route open: ${messages.length} messages` : "Fixture route closed"}</p>{open && <RoomView key="fixture" snapshot={snapshot} fixture={{ room: fixtureRoom, messages }} />}</section>;
+  return <section aria-label="Message profiling fixture"><h2>Disposable message profiling fixture</h2><p>In-memory only; no IPC or persistence. Open route loads exactly 10,000 deterministic messages.</p><label>Open/close cycles <input aria-label="Open/close cycles" type="number" min="1" max="10000" value={cycles} onChange={event => setCycles(Number(event.target.value))} /></label><button disabled={running} onClick={() => { setMessages(createMessageProfileFixture()); setOpen(true); }}>Open fixture route</button><button disabled={running} onClick={() => void run()}>Run route open/close workload</button><button disabled={running || !open} onClick={() => { setOpen(false); setMessages([]); }}>Close fixture route</button><p role="status">{open ? `Fixture route open: ${messages.length} messages` : "Fixture route closed"}</p><output aria-label="Render observations" id="message-profile-render-observations">{JSON.stringify({ elapsedMs: startedAtRef.current ? performance.now() - startedAtRef.current : 0, commits: observations.length, observations })}</output>{open && <Profiler id={`fixture-cycle-${cycleRef.current}`} onRender={observeRender}><RoomView key="fixture" snapshot={snapshot} fixture={{ room: fixtureRoom, messages }} /></Profiler>}</section>;
 }
 
 function WorkspaceApp() {
