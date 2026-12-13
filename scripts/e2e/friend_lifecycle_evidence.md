@@ -4,7 +4,7 @@
 
 ## Source and implemented harness
 
-- Current task worktree source SHA verified for this run: `1504be0f489b76e1f2aab0fa30a197583c91f6f7` (`wt/brt-prep-03`).
+- Current task worktree source SHA for this run: `0b34019b6c10b452c2aa0e9c5ca0861878560c6c` (`wt/brt-prep-03`; worktree had no pre-run source modifications).
 - The current worktree includes the profile UI seam, friend runner scaffold, and evidence report; the inspected launcher and driver do not yet constitute a runnable live fixture.
 - The required BRT-028 README, launcher, and driver were inspected. That fixture is room-specific and seeds a room catalog; it is not used or represented as relationship acceptance.
 - Distinct friend-specific files: `friend_lifecycle_README.md`, `friend_lifecycle_driver.py`, `friend_lifecycle_two_peer.sh`, and `test_friend_lifecycle_driver.py`.
@@ -15,8 +15,9 @@
 - Current run: `python3 -m unittest scripts/e2e/test_friend_lifecycle_driver.py -v`: **3 passed** (fake-based driver contract tests only).
 - Current run: `bash -n scripts/e2e/friend_lifecycle_two_peer.sh`, `python3 -m py_compile scripts/e2e/friend_lifecycle_driver.py scripts/e2e/test_friend_lifecycle_driver.py`, and `git diff --check`: passed.
 - Current run from `desktop/`: `pnpm test`: **13 files / 45 tests passed**; `pnpm typecheck`: passed; `pnpm build`: passed, Vite transformed **124 modules**. Tests mock Tauri invoke and are component evidence, not live IPC.
-- Current run: `cargo test --manifest-path desktop/src-tauri/Cargo.toml profile_alias_survives_runtime_reopen` exited 0 but selected **0 tests** (42 filtered across the current lib/main targets). It is **not** Rust reopen evidence. Cargo updated the generated workspace `Cargo.lock` during resolution; this generated mutation was reverted and is not part of the task diff.
-- DEBSRV build/source provenance and live run: **NOT RUN in this continuation**. No confirmation of remote artifact/source SHA, and no live fixture execution.
+- Current run: `/home/dan/bin/rb build --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop` exited **255**. Output reached `Compiling boru-core v0.263.0` and `Compiling boru-desktop`; the remote build did not complete, and remote source/artifact SHA could not be verified. `ssh debsrv '/home/dan/bin/rb --help'` also returned `/home/dan/bin/rb: No such file or directory` (the executable is available in this worker environment, not at that path on the SSH target).
+- Current run: `cargo test --manifest-path desktop/src-tauri/Cargo.toml profile_alias_survives_runtime_reopen -- --exact --nocapture` exited 0 but selected **0 tests** (42 filtered across the current lib/main targets). It is **not** Rust reopen evidence. Cargo updated the generated `desktop/src-tauri/Cargo.lock` during resolution; this generated mutation was reverted.
+- No DEBSRV live test command was run: the required binaries were not produced by the failed remote build, and source provenance was not established. No fixture was started.
 - No Boru processes or ports were started/attached to; no established profile/database or relationship state was touched. Therefore no live cleanup claim is made.
 
 ## Acceptance rows
