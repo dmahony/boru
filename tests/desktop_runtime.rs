@@ -374,3 +374,132 @@ fn desktop_runtime_owns_full_alpn_graph_without_gui() {
         "the provider consumer must be a runtime-owned, cancellation-aware worker"
     );
 }
+
+/// The whisper pump must project an authenticated control exactly once and must
+/// reject a control whose signer is not the peer that transported it.
+///
+/// This drives the real receiver: a loopback whisper client sends signed
+/// controls through the production `start_from_config` graph, so the assertion
+/// covers signature verification, transport/signer binding, and duplicate
+/// suppression in the runtime-owned pump rather than a helper in isolation.
+#[tokio::test]
+async fn whisper_pump_projects_authenticated_control_once_and_rejects_mismatch() {
+    use boru_core::contact::{ContactAction, SignedContactMessage};
+    use boru_core::ui_events::UiEvent;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().expect("temporary data directory");
+    let config = boru_core::desktop_runtime::DesktopRuntimeConfig {
+        data_dir: dir.path().to_path_buf(),
+        secret_key: None,
+        relay_mode: iroh::RelayMode::Disabled,
+        bind_port: 0,
+        enable_mdns: false,
+        enable_dht: false,
+        publish_direct_addresses: false,
+    };
+    let (mut runtime, _handles) =
+        boru_core::desktop_runtime::DesktopRuntime::start_from_config(config)
+            .await
+            .expect("config-based runtime starts");
+    let addr = runtime.endpoint().addr();
+    let local_id = runtime.endpoint().secret_key().public();
+
+    let client_key = iroh::SecretKey::generate();
+    let client = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(client_key.clone())
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .expect("loopback client endpoint binds");
+    let (client_whisper, _client_events) =
+        boru_core::whisper::WhisperBuilder::new(client.clone(), client_key.clone()).spawn();
+    let mut events = runtime.subscribe_ui_events();
+    client_whisper
+        .connect_to(addr.id, addr)
+        .await
+        .expect("client connects to the runtime whisper protocol");
+
+    /// Drain the UI broadcast for `window`, panicking if a typed control
+    /// projection appears.
+    async fn assert_no_control(
+        events: &mut tokio::sync::broadcast::Receiver<UiEvent>,
+        window: Duration,
+        context: &str,
+    ) {
+        let idle = tokio::time::sleep(window);
+        tokio::pin!(idle);
+        loop {
+            tokio::select! {
+                _ = &mut idle => return,
+                received = events.recv() => match received {
+                    Ok(UiEvent::ContactControl { from, action }) => {
+                        panic!("{context}: unexpected projection from {from} of {action:?}")
+                    }
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(error) => panic!("{context}: runtime UI event channel closed: {error}"),
+                },
+            }
+        }
+    }
+
+    // A control signed by a key that is not the transporting peer must be
+    // dropped before projection.
+    let forged_key = iroh::SecretKey::generate();
+    let accept = ContactAction::FriendRequestAccepted;
+    let forged = SignedContactMessage::sign(&forged_key, &accept).expect("forged control signs");
+    client_whisper
+        .send_control(local_id, bytes::Bytes::from(forged))
+        .await
+        .expect("forged control is transported");
+    assert_no_control(
+        &mut events,
+        Duration::from_millis(1200),
+        "signer/transport mismatch must not project",
+    )
+    .await;
+
+    // The same action signed by the real transport peer projects once.
+    let signed = bytes::Bytes::from(
+        SignedContactMessage::sign(&client_key, &accept).expect("control signs and encodes"),
+    );
+    client_whisper
+        .send_control(local_id, signed.clone())
+        .await
+        .expect("authenticated control is transported");
+    let projection = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(event @ UiEvent::ContactControl { .. }) => break event,
+                Ok(_) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(error) => panic!("runtime UI event channel closed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("authenticated control reaches the headless subscriber");
+    match projection {
+        UiEvent::ContactControl { from, action } => {
+            assert_eq!(from, client_key.public(), "projected signer is the transport peer");
+            assert_eq!(action, accept);
+        }
+        other => panic!("expected typed contact projection, got {other:?}"),
+    }
+
+    // A byte-identical replay must not project a second time.
+    client_whisper
+        .send_control(local_id, signed)
+        .await
+        .expect("replayed control is transported");
+    assert_no_control(
+        &mut events,
+        Duration::from_millis(1200),
+        "duplicate control must not project",
+    )
+    .await;
+
+    runtime.stop().await.expect("runtime shuts down cleanly");
+    client.close().await;
+}

@@ -81,6 +81,19 @@ pub enum UiEvent {
     },
     /// The friends list was modified (friend added/removed/blocked).
     FriendsListChanged,
+    /// An inbound whisper control was authenticated and is ready to be applied.
+    ///
+    /// The runtime pump decodes the signed control and checks that its signer is
+    /// the transport peer that delivered it; it never persists relationship
+    /// state. `from` is that verified signer. The frontend that owns the friend
+    /// and request stores is the only applier, and it must treat a repeated
+    /// action idempotently rather than rewriting state twice.
+    ContactControl {
+        /// Signer of the control, verified to match the transport peer.
+        from: PublicKey,
+        /// Decoded signed contact action.
+        action: crate::contact::ContactAction,
+    },
     /// A production protocol or blob-provider event forwarded by DesktopRuntime.
     ProtocolEvent {
         /// Protocol subsystem that emitted the event.

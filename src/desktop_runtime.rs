@@ -30,6 +30,7 @@ use crate::{
     discovery_service::DiscoveryService,
     storage::Storage,
     ui_events::UiEvent,
+    whisper::WhisperEvent,
 };
 
 /// Production startup settings for a desktop runtime.
@@ -538,6 +539,98 @@ fn ingest_room_frame(
     Ok(true)
 }
 
+/// `UiEvent` source label used by the whisper receiver pump.
+const WHISPER_EVENT_SOURCE: &str = "whisper";
+
+/// Number of recently projected control payloads retained per runtime.
+const CONTROL_PROJECTION_CAPACITY: usize = 512;
+
+/// Bounded, process-local memory of signed control payloads already projected.
+///
+/// Whisper can deliver the same frame more than once (retransmission, or a peer
+/// replaying captured bytes). A byte-identical control must be projected at most
+/// once. This is a duplicate-suppression window, **not** a durable replay store:
+/// it is empty again after a restart, and relationship authority still lives
+/// with the frontend that owns the friend and request stores.
+#[derive(Debug)]
+struct ControlProjectionWindow {
+    fingerprints: std::collections::VecDeque<[u8; 32]>,
+    capacity: usize,
+}
+
+impl ControlProjectionWindow {
+    fn new(capacity: usize) -> Self {
+        Self {
+            fingerprints: std::collections::VecDeque::new(),
+            capacity: capacity.max(1),
+        }
+    }
+
+    /// Record `payload` and report whether it is new to this window.
+    fn admit(&mut self, payload: &[u8]) -> bool {
+        let fingerprint = *blake3::hash(payload).as_bytes();
+        if self.fingerprints.contains(&fingerprint) {
+            return false;
+        }
+        if self.fingerprints.len() == self.capacity {
+            self.fingerprints.pop_front();
+        }
+        self.fingerprints.push_back(fingerprint);
+        true
+    }
+}
+
+/// Project one whisper event into the ordered UI events the runtime publishes.
+///
+/// Only signed controls are decoded. A control whose signature does not verify,
+/// whose signer is not the transport peer that delivered it, whose timestamp is
+/// outside the replay window, or whose payload was already projected is dropped
+/// before publication: no typed projection and no refresh request reach the
+/// frontend. Every other whisper event keeps the pre-existing generic refresh.
+fn project_whisper_event(
+    event: &WhisperEvent,
+    controls: &mut ControlProjectionWindow,
+) -> Vec<UiEvent> {
+    match event {
+        WhisperEvent::Control { from, content } => {
+            let (signer, action) =
+                match crate::contact::SignedContactMessage::verify(content, Some(*from)) {
+                    Ok(verified) => verified,
+                    Err(error) => {
+                        tracing::warn!(
+                            transport_peer = %from.fmt_short(),
+                            %error,
+                            "whisper control rejected: signer is not the transport peer, or the signature/timestamp is invalid"
+                        );
+                        return Vec::new();
+                    }
+                };
+            if !controls.admit(content) {
+                tracing::debug!(
+                    signer = %signer.fmt_short(),
+                    "duplicate whisper control suppressed before projection"
+                );
+                return Vec::new();
+            }
+            vec![
+                UiEvent::ContactControl {
+                    from: signer,
+                    action,
+                },
+                UiEvent::ProtocolEvent {
+                    source: WHISPER_EVENT_SOURCE,
+                    detail: "authenticated control projected; the owning frontend applies it"
+                        .into(),
+                },
+            ]
+        }
+        _ => vec![UiEvent::ProtocolEvent {
+            source: WHISPER_EVENT_SOURCE,
+            detail: "state changed; refresh the authoritative projection".into(),
+        }],
+    }
+}
+
 impl DesktopRuntime {
     /// Build production-owned identity, endpoint, and stores, then start the runtime.
     pub async fn start_from_config(
@@ -869,7 +962,10 @@ impl DesktopRuntime {
         // Each source has its own ordered pump; workers are runtime-owned and
         // cancellation-aware, so startup never waits for protocol traffic.
         runtime.pump_events("friend", handles.friend_events_rx.clone());
-        runtime.pump_events("whisper", handles.whisper_events_rx.clone());
+        // Whisper owns a typed projection: inbound signed controls are
+        // authenticated here before the frontend that owns friend state sees
+        // them. This stays the runtime's only whisper receiver consumer.
+        runtime.pump_whisper_events(handles.whisper_events_rx.clone());
         runtime.pump_events("inbox", handles.inbox_events_rx.clone());
         runtime.pump_events("call", handles.call_events_rx.clone());
         // Runtime construction owns the outbound blob-provider consumer: it
@@ -916,6 +1012,42 @@ impl DesktopRuntime {
                             let item = journal.append(event.clone());
                             let _ = sequenced_tx.send(item);
                             let _ = tx.send(event);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        });
+    }
+
+    /// Own the whisper receiver and project authenticated controls.
+    ///
+    /// This is the runtime's only whisper receiver consumer. It holds no friend
+    /// or request store: a validated control is forwarded through the shared
+    /// sequenced [`UiEvent`] broadcast as a typed projection, and the frontend
+    /// that owns those stores applies the atomic transition. Nothing here writes
+    /// relationship state, so a forged or replayed control cannot mutate it from
+    /// the runtime side.
+    fn pump_whisper_events(
+        &mut self,
+        receiver: std::sync::Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<WhisperEvent>>>,
+    ) {
+        let tx = self.ui_event_tx.clone();
+        let journal = self.event_journal.clone();
+        let sequenced_tx = self.sequenced_event_tx.clone();
+        self.spawn_worker(move |cancel| async move {
+            let mut receiver = receiver.lock().await;
+            let mut controls = ControlProjectionWindow::new(CONTROL_PROJECTION_CAPACITY);
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    event = receiver.recv() => match event {
+                        Some(event) => {
+                            for event in project_whisper_event(&event, &mut controls) {
+                                let item = journal.append(event.clone());
+                                let _ = sequenced_tx.send(item);
+                                let _ = tx.send(event);
+                            }
                         }
                         None => break,
                     }
@@ -2172,5 +2304,138 @@ mod tests {
             config_body.contains("AddrFilter::unfiltered()"),
             "publish_direct_addresses must select the unfiltered DHT address filter"
         );
+    }
+
+    // ── inbound authenticated control projection ──────────────────────────
+
+    fn signed_control(
+        key: &iroh::SecretKey,
+        action: &crate::contact::ContactAction,
+    ) -> bytes::Bytes {
+        bytes::Bytes::from(
+            crate::contact::SignedContactMessage::sign(key, action)
+                .expect("control signs and encodes"),
+        )
+    }
+
+    /// A control whose signer is not the peer that delivered it is rejected
+    /// before anything is projected; a byte-identical replay is projected once.
+    #[test]
+    fn whisper_control_projection_verifies_signer_and_suppresses_replay() {
+        use super::{project_whisper_event, ControlProjectionWindow};
+        use crate::{
+            contact::{direct_topic, ContactAction, SignedContactMessage},
+            ui_events::UiEvent,
+            whisper::WhisperEvent,
+        };
+
+        let signer = iroh::SecretKey::generate();
+        let other = iroh::SecretKey::generate();
+        let peer = signer.public();
+        let action = ContactAction::ConversationInvite {
+            topic: direct_topic(&peer, &other.public()),
+            addrs: Vec::new(),
+        };
+        let payload = bytes::Bytes::from(
+            SignedContactMessage::sign(&signer, &action).expect("control signs and encodes"),
+        );
+        let mut window = ControlProjectionWindow::new(8);
+
+        // Signer does not match the transport peer: nothing is projected, so a
+        // forged control cannot reach the frontend that owns relationship state.
+        let forged = WhisperEvent::Control {
+            from: other.public(),
+            content: payload.clone(),
+        };
+        assert!(
+            project_whisper_event(&forged, &mut window).is_empty(),
+            "signer/transport mismatch must not project any event"
+        );
+
+        // Undecodable content from the real peer is rejected the same way.
+        let malformed = WhisperEvent::Control {
+            from: peer,
+            content: bytes::Bytes::from_static(b"not a signed contact message"),
+        };
+        assert!(project_whisper_event(&malformed, &mut window).is_empty());
+
+        // The authenticated control projects the typed variant exactly once.
+        let valid = WhisperEvent::Control {
+            from: peer,
+            content: payload.clone(),
+        };
+        let projected = project_whisper_event(&valid, &mut window);
+        assert_eq!(projected.len(), 2, "typed projection plus refresh");
+        match &projected[0] {
+            UiEvent::ContactControl {
+                from,
+                action: projected_action,
+            } => {
+                assert_eq!(*from, peer);
+                assert_eq!(projected_action, &action);
+            }
+            other => panic!("expected typed contact projection, got {other:?}"),
+        }
+        assert!(matches!(
+            &projected[1],
+            UiEvent::ProtocolEvent {
+                source: "whisper",
+                ..
+            }
+        ));
+
+        // Byte-identical replay projects nothing at all.
+        assert!(
+            project_whisper_event(&valid, &mut window).is_empty(),
+            "duplicate control must not project a second event"
+        );
+
+        // A freshly signed control from the same peer still projects.
+        let accepted = WhisperEvent::Control {
+            from: peer,
+            content: signed_control(&signer, &ContactAction::FriendRequestAccepted),
+        };
+        let projected = project_whisper_event(&accepted, &mut window);
+        assert!(matches!(
+            projected.first(),
+            Some(UiEvent::ContactControl {
+                action: ContactAction::FriendRequestAccepted,
+                ..
+            })
+        ));
+    }
+
+    /// The duplicate window is bounded: it never grows past its capacity.
+    #[test]
+    fn control_projection_window_stays_bounded() {
+        use super::ControlProjectionWindow;
+        let mut window = ControlProjectionWindow::new(2);
+        assert!(window.admit(b"one"));
+        assert!(window.admit(b"two"));
+        assert!(!window.admit(b"one"), "recent payload is a duplicate");
+        assert!(window.admit(b"three"), "oldest fingerprint is evicted");
+        assert!(!window.admit(b"three"));
+        assert_eq!(window.fingerprints.len(), 2);
+    }
+
+    /// Non-control whisper traffic keeps the generic refresh projection.
+    #[test]
+    fn whisper_non_control_events_keep_generic_refresh() {
+        use super::{project_whisper_event, ControlProjectionWindow};
+        use crate::{ui_events::UiEvent, whisper::WhisperEvent};
+
+        let mut window = ControlProjectionWindow::new(8);
+        let connected = WhisperEvent::Connected {
+            peer: iroh::SecretKey::generate().public(),
+        };
+        let projected = project_whisper_event(&connected, &mut window);
+        assert!(matches!(
+            projected.as_slice(),
+            [UiEvent::ProtocolEvent {
+                source: "whisper",
+                ..
+            }]
+        ));
+        assert!(window.fingerprints.is_empty());
     }
 }
