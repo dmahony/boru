@@ -57,6 +57,17 @@ jobs:
       run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test diagnostics_test::tests
     - name: Verify isolated app-process harness and typed GUI test controls
       run: cargo test --locked --features gui --test test_app_process_harness
+    - name: Build the Iced binary for the live acceptance test
+      run: cargo build --locked --features gui --bin boru
+    - name: Run the real two-process acceptance test on a private Xvfb
+      run: BORU_BIN="$PWD/target/debug/boru" BORU_EVIDENCE="$PWD/tests/artifacts/ci-two-peer-acceptance.json" cargo test --locked --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1
+    - name: Upload the two-process acceptance evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: two-peer-acceptance-evidence
+        path: tests/artifacts/ci-two-peer-acceptance.json
+        if-no-files-found: warn
     - name: Verify the Iced frontend still builds
       run: cargo check --locked --features gui --bin boru
 
