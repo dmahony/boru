@@ -23,6 +23,7 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import time
 from typing import Iterable
 
@@ -36,6 +37,8 @@ FOCUSED_SCALES = (3.0,)
 CROP_PAD = 24
 # Iced drops keys sent faster than ~40 ms apart; 60 ms keeps long keys intact.
 TYPING_DELAY_MS = 60
+# Iced drops the first keystrokes that arrive before it handles the focus event.
+FOCUS_SETTLE_SECONDS = 0.6
 BAND_HEIGHT = 224
 BAND_OVERLAP = 64
 MERGE_DISTANCE = 48
@@ -210,10 +213,14 @@ def locate_token(tsv: str, token: str) -> tuple[int, int, int, int]:
 # ── PID-owned window control ─────────────────────────────────────────────────
 
 def _run(argv: list[str], env: dict, timeout: float, stdin: bytes | None = None,
-         capture: bool = True) -> subprocess.CompletedProcess:
+         capture: bool = True, require_success: bool = False) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(argv, input=stdin, capture_output=capture, timeout=timeout,
-                              env=env, stdin=subprocess.DEVNULL if stdin is None else None)
+        completed = subprocess.run(argv, input=stdin, capture_output=capture, timeout=timeout,
+                                   env=env,
+                                   stdin=subprocess.DEVNULL if stdin is None else None)
+        if require_success and completed.returncode != 0:
+            raise OwnerUiError("bounded X11 command failed")
+        return completed
     except subprocess.TimeoutExpired:
         raise OwnerUiError("bounded X11 command timed out") from None
     except (OSError, ValueError):
@@ -599,7 +606,7 @@ class OwnerWindow:
         window, (origin_x, origin_y, width, height) = self.geometry()
         if not (0 <= x < width and 0 <= y < height):
             raise OwnerUiError("refusing to click outside the owned window")
-        _run(["xdotool", "windowfocus", "--sync", window], self.env, self.timeout)
+        _run(["xdotool", "windowactivate", "--sync", window], self.env, self.timeout)
         _run(["xdotool", "mousemove", str(origin_x + x), str(origin_y + y),
               "click", "1"], self.env, self.timeout)
 
@@ -635,19 +642,35 @@ class OwnerWindow:
         return self.click_right_of("Cancel", label, threshold=threshold)
 
     def type_text(self, text: str) -> None:
-        """Type into the focused control; the value never reaches argv or logs."""
+        """Type into the focused control without putting the value in argv.
+
+        The value travels through a 0600 file inside the disposable run root,
+        because the installed xdotool predates reliable stdin input; the file is
+        always removed, and the value is never printed or logged.
+        """
         if not text or len(text) > 4096:
             raise OwnerUiError("bounded text input invalid")
         window, _ = self.geometry()
-        _run(["xdotool", "windowfocus", "--sync", window], self.env, self.timeout)
-        _run(["xdotool", "type", "--clearmodifiers", "--delay", str(TYPING_DELAY_MS), "--file", "-"],
-             self.env, INPUT_TIMEOUT, stdin=text.encode())
+        handle, path = tempfile.mkstemp(prefix="brt057-type-", suffix=".txt")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(text)
+            os.chmod(path, 0o600)
+            _run(["xdotool", "windowactivate", "--sync", window], self.env, self.timeout)
+            time.sleep(FOCUS_SETTLE_SECONDS)
+            _run(["xdotool", "type", "--clearmodifiers", "--delay", str(TYPING_DELAY_MS),
+                  "--file", path], self.env, INPUT_TIMEOUT, require_success=True)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def press_key(self, key: str) -> None:
         if not key or len(key) > 32:
             raise OwnerUiError("bounded key input invalid")
         window, _ = self.geometry()
-        _run(["xdotool", "windowfocus", "--sync", window], self.env, self.timeout)
+        _run(["xdotool", "windowactivate", "--sync", window], self.env, self.timeout)
         _run(["xdotool", "key", "--clearmodifiers", key], self.env, self.timeout)
 
     # ── clipboard ────────────────────────────────────────────────────

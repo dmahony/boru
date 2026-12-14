@@ -138,7 +138,7 @@ class WindowTests(unittest.TestCase):
             self.window.type_text("secret-peer-key")
         typed = run.call_args_list[-1]
         self.assertNotIn("secret-peer-key", " ".join(typed[0][0]))
-        self.assertEqual(typed[1]["stdin"], b"secret-peer-key")
+        self.assertEqual(typed[0][0][:4], ["xdotool", "type", "--clearmodifiers", "--delay"])
 
     def test_overlong_or_empty_text_input_is_rejected(self):
         with self.assertRaises(ui.OwnerUiError):

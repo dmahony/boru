@@ -89,6 +89,9 @@ class FakeWindow:
         return self.clipboard_value
 
     def find_token(self, token):
+        # The placeholder returns only after the app clears a dispatched request.
+        if token in ("peerpublickey", "egteamsync", "groupname", "brtowner"):
+            return (1, 1)
         raise __import__("scripts.e2e.brt057_owner_ui", fromlist=["OwnerUiError"]).OwnerUiError("absent")
 
 

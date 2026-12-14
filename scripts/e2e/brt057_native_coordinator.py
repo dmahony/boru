@@ -391,15 +391,21 @@ def _send_owner_friend_request(window, peer_key: str, timeout: float) -> None:
     window.click_box(input_box)
     window.type_text(peer_key)
     window.click_right_of_box(input_box, "Send", threshold=FILLED_TEXT_THRESHOLD)
-    # The app reports an unusable key inline; absence proves the input parsed.
+    # A dispatched request clears the field (the placeholder returns) while a
+    # rejected key leaves it populated and renders an inline error.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             window.find_token("invalidpublickey")
         except OwnerUiError:
-            return
-        time.sleep(0.5)
-    raise LiveFlowError("friend request input was rejected by the application")
+            try:
+                window.find_token("peerpublickey")
+                return
+            except OwnerUiError:
+                time.sleep(0.5)
+                continue
+        raise LiveFlowError("friend request input was rejected by the application")
+    raise LiveFlowError("friend request was not dispatched by the application")
 
 
 def _accept_friend_request(window, timeout: float) -> None:
