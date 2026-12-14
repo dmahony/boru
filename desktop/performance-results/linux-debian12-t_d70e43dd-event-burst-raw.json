@@ -1,0 +1,39 @@
+{
+  "run_id": "t_d70e43dd-run1",
+  "task": "t_d70e43dd",
+  "host_os": "Debian 12 x86_64",
+  "source_revision": "unverified (stale default-slot artifact)",
+  "artifact": "/media/4TBA/boru-build/work-target-3/release/boru-desktop",
+  "artifact_sha256": "5033a044d23d57a7abd9bdae88396be9824d9b89dfb694bf1c3e3ca3f4fffefb",
+  "profile": "/media/4TBA/boru-build/brt065-run-t_d70e43dd/data/computer.iroh.boru.desktop",
+  "render_backend": "Xvfb :108; WebKitGTK/Wry; tauri-driver/WebKitWebDriver 4981/4984",
+  "method": {
+    "route_cycles": "actual UI: Shared media -> Chats -> click seeded room -> wait for non-zero aggregate loaded/rendered row counts",
+    "event_burst": "1,000 boru://ui-event notices injected through window.__TAURI_INTERNALS__.runCallback into the live renderer SubscriptionManager chain; not a native Rust emit",
+    "percentile_method": "nearest-rank sorted[ceil(p*n)-1]"
+  },
+  "steps": {
+    "session_created": true,
+    "profile_opened": true,
+    "workspace_ready": true,
+    "failure_state": "startup_or_runtime_failure",
+    "failure_buttons_present": true,
+    "failure_snapshot_available": true,
+    "session_deleted": true
+  },
+  "status": "FAILED",
+  "errors": [
+    "ProbeError"
+  ],
+  "listener_baseline": {
+    "eventQueuePeak": 0,
+    "commandCount": 5,
+    "eventQueueDepth": 0,
+    "commandLatencyMs": {
+      "p95": 89,
+      "p99": 89,
+      "p50": 13
+    },
+    "commandSampleCount": 5
+  }
+}

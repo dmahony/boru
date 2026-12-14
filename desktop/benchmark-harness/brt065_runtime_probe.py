@@ -45,9 +45,8 @@ MODE = os.environ.get("PROBE_MODE", "full")
 JS_PROFILE_BUTTON = "return Array.from(document.querySelectorAll('button')).some(b => (b.textContent || '').includes('Open profile'));"
 JS_WORKSPACE = "return !!document.querySelector('nav[aria-label=\"Room navigation\"]');"
 JS_ROOM_BUTTON = "return !!document.querySelector('nav[aria-label=\"Room navigation\"] button.room');"
-JS_ROOM_OPEN = "return document.body.innerText.includes('benchmark-message-10000');"
+JS_ROOM_OPEN = "return (() => { const room = document.querySelector('.messages[data-loaded-count]'); return !!room && Number(room.dataset.loadedCount) > 0 && Number(room.dataset.renderedCount) > 0; })();"
 JS_ROOM_CLOSED = "return !document.querySelector('.room-chat');"
-JS_PAGE_TEXT = "return document.body ? document.body.innerText.slice(0, 800) : '';"
 JS_SNAPSHOT = "return window.__boruPerformanceDiagnostics ? window.__boruPerformanceDiagnostics.snapshot() : null;"
 
 JS_CLICK_TEXT = """
@@ -209,7 +208,7 @@ def run() -> dict:
         "profile": PROFILE_PATH,
         "render_backend": f"Xvfb {DISPLAY}; WebKitGTK/Wry; tauri-driver/WebKitWebDriver {DRIVER_PORTS}",
         "method": {
-            "route_cycles": "actual UI: Shared media -> Chats -> click seeded room -> wait for benchmark-message-10000",
+            "route_cycles": "actual UI: Shared media -> Chats -> click seeded room -> wait for non-zero aggregate loaded/rendered row counts",
             "event_burst": "1,000 boru://ui-event notices injected through window.__TAURI_INTERNALS__.runCallback into the live renderer SubscriptionManager chain; not a native Rust emit",
             "percentile_method": "nearest-rank sorted[ceil(p*n)-1]",
         },
@@ -218,6 +217,7 @@ def run() -> dict:
         "errors": [],
     }
     session = None
+    phase = "session_create"
     try:
         created = request(
             "POST",
@@ -226,7 +226,6 @@ def run() -> dict:
             timeout=240,
         )
         session = created["value"]["sessionId"]
-        evidence["webdriver_session"] = session
         evidence["steps"]["session_created"] = True
 
         wait_for(
@@ -236,6 +235,7 @@ def run() -> dict:
             timeout=120,
         )
 
+        phase = "open_profile"
         if execute(session, JS_PROFILE_BUTTON):
             if not execute(session, JS_CLICK_TEXT, ["Open profile"]):
                 raise ProbeError("could not click the Open profile button")
@@ -254,6 +254,7 @@ def run() -> dict:
             raise ProbeError("build lacks the t_62a3aa51 listener/backlog instrumentation")
 
         if WARM_SECONDS:
+            phase = "warmup"
             evidence["steps"]["warmup_seconds"] = WARM_SECONDS
             time.sleep(WARM_SECONDS)
 
@@ -264,16 +265,23 @@ def run() -> dict:
         listener_after_cycle = []
         for index in range(CYCLES):
             started = time.monotonic()
+            phase = "route_cycle_leave_room"
             execute(session, JS_CLICK_TEXT, ["Shared media"])
+            phase = "route_cycle_wait_unmount"
             wait_for(session, JS_ROOM_CLOSED, f"room view unmount (cycle {index + 1})", timeout=30)
+            phase = "route_cycle_open_chats"
             execute(session, JS_CLICK_TEXT, ["Chats"])
+            phase = "route_cycle_wait_room_entry"
             wait_for(session, JS_WORKSPACE, f"chats nav (cycle {index + 1})", timeout=30)
             wait_for(session, JS_ROOM_BUTTON, f"room button (cycle {index + 1})", timeout=30)
+            phase = "route_cycle_select_room"
             if not execute(session, JS_CLICK_ROOM):
-                raise ProbeError(f"could not click the seeded room (cycle {index + 1})")
+                raise ProbeError("could not click seeded room")
+            phase = "route_cycle_wait_history"
             wait_for(session, JS_ROOM_OPEN, f"seeded room messages visible (cycle {index + 1})", timeout=60)
             cycle_seconds.append(time.monotonic() - started)
             listener_after_cycle.append(snapshot(session)["subscriptionListenerCount"])
+            evidence["steps"]["route_cycles_completed"] = len(cycle_seconds)
 
         evidence["route_cycles"] = {
             "count": len(cycle_seconds),
@@ -294,8 +302,9 @@ def run() -> dict:
         }
 
         if MODE == "full":
+            phase = "event_burst_read_cursor"
             cursor = execute_async(session, JS_CURSOR_ASYNC)
-            evidence["cursor_before_burst"] = cursor
+            evidence["steps"]["cursor_valid"] = cursor.get("ok") is True
             if not cursor.get("ok"):
                 raise ProbeError(f"could not read the UI event cursor: {cursor}")
 
@@ -307,6 +316,7 @@ def run() -> dict:
             settle_depth = execute_async(session, JS_SETTLE)
             evidence["discovery_settle_depth"] = settle_depth
 
+            phase = "event_burst_inject"
             burst = execute(session, JS_BURST, [callback_id, cursor["epoch"], cursor["revision"], BURST])
             evidence["event_burst"] = {
                 "requested_events": BURST,
@@ -343,6 +353,7 @@ def run() -> dict:
 
         evidence["status"] = "COMPLETE"
     except Exception as error:  # noqa: BLE001 - the JSON must record the failure
+        evidence["steps"]["failure_phase"] = phase
         evidence["errors"].append(type(error).__name__)
         evidence["status"] = "FAILED"
         if session:

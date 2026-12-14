@@ -1,0 +1,172 @@
+{
+  "run_id": "t_d70e43dd-run4",
+  "task": "t_d70e43dd",
+  "host_os": "Debian 12 x86_64",
+  "source_revision": "1b33764d91a86d83c39bf7ccf3fda611d8935c28",
+  "artifact": "/media/4TBA/boru-build/work-target-11/release/boru-desktop",
+  "artifact_sha256": "18506adfaf97593caec68cc1e4707b212cfc0a23cfd74b41346a8f170b650160",
+  "profile": "/media/4TBA/boru-build/brt065-run-t_d70e43dd-run4/data/computer.iroh.boru.desktop",
+  "render_backend": "Xvfb :111; WebKitGTK/Wry; tauri-driver/WebKitWebDriver 4997/5000",
+  "method": {
+    "route_cycles": "actual UI: Shared media -> Chats -> click seeded room -> wait for non-zero aggregate loaded/rendered row counts",
+    "event_burst": "1,000 boru://ui-event notices injected through window.__TAURI_INTERNALS__.runCallback into the live renderer SubscriptionManager chain; not a native Rust emit",
+    "percentile_method": "nearest-rank sorted[ceil(p*n)-1]"
+  },
+  "steps": {
+    "session_created": true,
+    "profile_opened": true,
+    "workspace_ready": true,
+    "warmup_seconds": 60,
+    "route_cycles_completed": 20,
+    "event_callback_isolated": true,
+    "session_deleted": true
+  },
+  "status": "COMPLETE",
+  "errors": [],
+  "listener_baseline": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 5,
+    "commandCount": 5,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 53.00000000000006,
+      "p99": 53.00000000000006,
+      "p50": 7
+    },
+    "eventQueuePeak": 0
+  },
+  "snapshot_before_cycles": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 5,
+    "commandCount": 5,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 53.00000000000006,
+      "p99": 53.00000000000006,
+      "p50": 7
+    },
+    "eventQueuePeak": 0
+  },
+  "route_cycles": {
+    "count": 20,
+    "seconds": [
+      0.19245938101084903,
+      0.08698229200672358,
+      0.23597947100643069,
+      0.5788467910024337,
+      0.3518742710002698,
+      0.31725173897575587,
+      0.15964088204782456,
+      0.3915596610167995,
+      0.23285804397892207,
+      0.18842879601288587,
+      0.45413497200934216,
+      0.17645807698136196,
+      0.2866200060234405,
+      0.4647985649644397,
+      0.4135643209447153,
+      0.39740586205152795,
+      0.528300506004598,
+      0.5040954159921966,
+      0.38258102000690997,
+      0.13888845703331754
+    ],
+    "listener_count_after_each_cycle": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "listener_count_values": [
+      1
+    ]
+  },
+  "snapshot_after_2s": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 125,
+    "commandCount": 125,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 34,
+      "p99": 40,
+      "p50": 16
+    },
+    "eventQueuePeak": 0
+  },
+  "snapshot_after_5s": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 125,
+    "commandCount": 125,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 34,
+      "p99": 40,
+      "p50": 16
+    },
+    "eventQueuePeak": 0
+  },
+  "listener_reset": {
+    "baseline": 1,
+    "after_cycles": 1,
+    "returned_to_baseline": true
+  },
+  "cursor_valid": true,
+  "discovery_settle_depth": 0,
+  "event_burst": {
+    "requested_events": 1000,
+    "peak_backlog_depth": 1000,
+    "depth_immediately_after_sync_injection": 1000,
+    "synchronous_injection_ms": 1,
+    "event_queue_peak": 0,
+    "command_count_after_injection": 0,
+    "command_sample_count_after_injection": 0
+  },
+  "event_burst_drain": {
+    "drained_to_zero": true,
+    "drain_ms": 46,
+    "final": {
+      "started": 75934,
+      "backlogPeak": 1000,
+      "commandCount": 3,
+      "listenerCount": 1,
+      "now": 75980,
+      "commandLatencyMs": {
+        "p95": 7,
+        "p99": 7,
+        "p50": 2
+      },
+      "depth": 0
+    }
+  },
+  "event_backlog_verdict": {
+    "budget": "peak backlog <= 1,000 and drains within 5 s",
+    "peak_ok": true,
+    "drain_ok": true,
+    "result": "PASS",
+    "scope": "renderer SubscriptionManager chain in the live WebView; native Rust event emission not included"
+  }
+}
