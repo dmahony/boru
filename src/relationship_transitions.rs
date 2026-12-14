@@ -254,4 +254,104 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn prepare_outgoing_persists_signed_request_atomically_and_rejects_invalid_pairs() {
+        let dir = temp();
+        let storage = Storage::open(&dir).unwrap();
+        let local = iroh::SecretKey::generate().public().to_string();
+        let peer = iroh::SecretKey::generate().public().to_string();
+        let other = iroh::SecretKey::generate().public().to_string();
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut requests = FriendRequestStore::empty_at(&dir);
+        let signed_action = b"signed ContactAction::FriendRequest bytes".to_vec();
+
+        let request = RelationshipTransitions::new(&storage, &mut friends, &mut requests, &local)
+            .prepare_outgoing(&local, &peer, Some("hello".into()), signed_action.clone())
+            .expect("valid outbound request should prepare");
+        assert_eq!(request.status, FriendRequestStatus::Pending);
+        assert_eq!(request.requester, local);
+        assert_eq!(request.recipient, peer);
+        assert_eq!(
+            friends.get(&FriendId::new(&peer)).unwrap().relationship,
+            FriendRelationship::NotFriend
+        );
+        assert_eq!(
+            requests.take_pending_signed_message(&request.id),
+            Some(signed_action.clone())
+        );
+
+        let durable_requests = FriendRequestStore::load(&dir).unwrap();
+        assert_eq!(
+            durable_requests.get(&request.id).unwrap().status,
+            FriendRequestStatus::Pending
+        );
+        assert_eq!(
+            durable_requests
+                .clone()
+                .take_pending_signed_message(&request.id),
+            Some(signed_action)
+        );
+
+        assert!(
+            RelationshipTransitions::new(&storage, &mut friends, &mut requests, &local)
+                .prepare_outgoing(&local, &local, None, vec![1])
+                .is_err(),
+            "self invitation must be rejected"
+        );
+        assert!(
+            RelationshipTransitions::new(&storage, &mut friends, &mut requests, &local)
+                .prepare_outgoing(&local, &peer, None, vec![2])
+                .is_err(),
+            "duplicate pending invitation must be rejected"
+        );
+        assert!(
+            RelationshipTransitions::new(&storage, &mut friends, &mut requests, &other)
+                .prepare_outgoing(&local, &other, None, vec![3])
+                .is_err(),
+            "non-local requester must be rejected"
+        );
+
+        RelationshipTransitions::new(&storage, &mut friends, &mut requests, &local)
+            .block(&other, &local)
+            .unwrap();
+        assert!(
+            RelationshipTransitions::new(&storage, &mut friends, &mut requests, &local)
+                .prepare_outgoing(&local, &other, None, vec![4])
+                .is_err(),
+            "blocked invitation must be rejected"
+        );
+        assert!(requests.list_pending(&other).is_empty());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prepare_outgoing_rolls_back_request_and_signed_bytes_on_sqlite_failure() {
+        let dir = temp();
+        let storage = Storage::open(&dir).unwrap();
+        let local = iroh::SecretKey::generate().public().to_string();
+        let peer = iroh::SecretKey::generate().public().to_string();
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut requests = FriendRequestStore::empty_at(&dir);
+        storage.with_conn(|conn| {
+            conn.execute_batch("CREATE TRIGGER fail_pending_message BEFORE INSERT ON friend_request_pending_messages BEGIN SELECT RAISE(ABORT, 'injected prepare failure'); END;")
+                .map_err(|e| anyhow::anyhow!(e).into())
+        }).unwrap();
+
+        assert!(
+            RelationshipTransitions::new(&storage, &mut friends, &mut requests, &local)
+                .prepare_outgoing(&local, &peer, Some("hello".into()), vec![9, 8, 7])
+                .is_err()
+        );
+        assert!(requests.list_pending(&peer).is_empty());
+        assert!(friends.get(&FriendId::new(&peer)).is_none());
+        let durable_requests = FriendRequestStore::load(&dir).unwrap();
+        assert!(durable_requests.list_pending(&peer).is_empty());
+        assert!(FriendsStore::load_from_sqlite(&storage, &dir)
+            .get(&FriendId::new(&peer))
+            .is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
