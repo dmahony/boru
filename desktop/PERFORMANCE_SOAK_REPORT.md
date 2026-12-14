@@ -165,6 +165,7 @@ Continued BRT-065 from parent t_23df7522 without changing any budget, sample-cou
 
 - Branch `wt/t_62a3aa51` @ `2c7a8181ad74929abc1ed2e20653ec6fd48aa0f5` (parent `e4fcc1d90`, integrated screen-share base `578bdc5986cde33277315f34c865e9e4e82f7d45`).
 - Release build: `/home/dan/bin/rb build --release --manifest-path desktop/src-tauri/Cargo.toml --features custom-protocol`, exit 0, 5m33s. Artifact `/media/4TBA/boru-build/work-target-3/release/boru-desktop`, 44,794,008 bytes, SHA-256 `5dbf6ac11b77d8868bb9c911b7a39904f04e332a96909bd52e98e0bdf7c2da29`.
+- Build attribution note: Tauri embeds the renderer assets compressed, so the new JS symbols are not greppable in the executable. Attribution rests on (a) the recorded artifact hash and build time, and (b) the fact that the run snapshots contain `eventBacklogDepth`/`eventBacklogPeak`/`subscriptionListenerCount`, keys that do not exist in the parent-build snapshots (see `linux-debian12-run10043-route-ipc-raw.json`).
 - Frontend: `pnpm test` 14 files / 51 tests PASS; `pnpm typecheck` PASS; `pnpm build` PASS (JS 424.09 kB raw / 128.74 kB gzip; CSS 12.94 / 3.48 kB gzip; HTML 0.35 / 0.26 kB gzip).
 - Iced frontend: `/home/dan/bin/rb check --features gui --bin boru` PASS (compile only; no Iced runtime or paired comparison claimed).
 - Seeded profile: copied from run10043 into the disposable run root; `message_store.db` 7,258,112 bytes, SHA-256 `7dce8f8882625f52eeea6e4e0be89fb2d62a140a2f96e9e99af43c2be25ab7fd` before the run (identical to the parent fixture), 10,000 signed rows, room `BRT-065 benchmark room`.
