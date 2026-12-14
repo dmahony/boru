@@ -19,6 +19,26 @@ This inventory distinguishes independent-process transport tests from app-proces
 
 ## CI lane
 
+### DEBSRV follow-up (task `t_eddc7dcc`, 2026-12-15)
+
+Command (over `ssh debsrv`):
+`cd /media/4TBA/boru-build/work-3 && BORU_BIN=/media/4TBA/boru-build/work-target-3/debug/boru cargo test --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1`
+Result: **1 passed, 0 failed (6.26 s)**. This re-verifies only the existing
+Iced→Iced direct-message/file/reopen workflow; it does not close the rows marked
+NOT VERIFIED above. In particular, offline mailbox remains NOT VERIFIED because
+`queue_outgoing_dm` is reached only if `FriendRecord.mailbox_public_key` is
+`Some`. Tracing the test controls shows
+`GuiTestCommand` has no typed whisper command. The composer controls can invoke
+`/whisper`, but do not provision the required mailbox key; the app-process test
+friend record has `mailbox_public_key: None` (`src/bin/boru/app.rs` test setup),
+and the stopped-recipient probe observed `queued_count = 0`. Thus offline relay
+remains NOT VERIFIED: no enqueue is fabricated and no production behavior is
+changed. A future test-only key-provisioning seam must be justified against
+normal friend lifecycle semantics before this can be exercised.
+Companion pairing/request plus persisted sequence, tunnel enrolment/open/forwarded
+bytes, Tauri and mixed-frontend commands, and versioned old/new executable peers
+all remain NOT VERIFIED; none gained controls or process proofs in this run.
+
 `.github/workflows/tests.yaml` (`peer-integration` job) runs the process-level gossip tests, the focused offline-delivery/tunnel/mixed-version-model/companion protocol fixtures, the authenticated Tauri `diagnostics-test` seam, the isolated app-process harness (`test_app_process_harness`), and the Iced build check. The real two-process acceptance test stays `#[ignore]`d in CI because it needs a built `boru` binary plus Xvfb; it is exercised on the VM instead (see `tests/iced_peer_acceptance_gaps.md`). A local invocation is not CI evidence; record a CI run URL or observed VM host/output separately when one is actually run.
 
 ## Safe next step

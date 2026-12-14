@@ -120,6 +120,28 @@ Absence of a control is never reported as a pass.
 
 ## Focused test record (DEBSRV, this worktree, observed)
 
+Follow-up verification for task `t_eddc7dcc` (DEBSRV, 2026-12-15):
+
+| Command | Result |
+|---|---|
+| `cd /media/4TBA/boru-build/work-3 && BORU_BIN=/media/4TBA/boru-build/work-target-3/debug/boru cargo test --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1` (over `ssh debsrv`) | **1 passed, 0 failed (6.26 s)**; the existing two-Iced-process message/file/reopen acceptance remains green. |
+
+This follow-up adds no new app-process workflow control. Further tracing confirms
+that the only durable enqueue call is `Storage::queue_outgoing_dm` inside the
+`src/bin/boru/app/chat.rs` `/whisper` handler after `WhisperHandle::send_dm`
+returns `Err` and the resolved `FriendRecord.mailbox_public_key` is `Some`.
+`GuiTestCommand` has no typed whisper command; `SetComposerText` +
+`SubmitComposer` do route through the normal composer, but that does not supply
+a mailbox key. `FriendRecord.mailbox_public_key` is `None` in the test fixture
+(`src/bin/boru/app.rs` friend-record setup), and the existing stopped-recipient
+probe observed `queued_count = 0`. Therefore offline relay remains NOT VERIFIED:
+there is no safe control path to exercise the required preconditions without
+adding a mailbox-key provisioning behavior or bypassing the normal `/whisper`
+branch. No enqueue was fabricated. Companion pairing/sequence, secure tunnel
+process flow, Tauri/mixed frontend, and versioned old/new binaries also remain
+NOT VERIFIED; exact missing controls and source/API boundaries are in the matrix
+below.
+
 | Command | Result |
 |---|---|
 | `rb test --features gui --test test_app_process_harness -- --nocapture` | **6 passed, 0 failed** — bounded MCP mock transport, pending-request observer payload, typed friend controls, process isolation/lifecycle (`app_process::tests::*`). |
