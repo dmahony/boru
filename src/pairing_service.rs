@@ -442,6 +442,60 @@ pub fn accept_peer_invitation(
     friends_store: &mut FriendsStore,
     friend_request_store: &mut FriendRequestStore,
 ) -> Result<PairingResult> {
+    accept_peer_invitation_inner(
+        invitation,
+        context,
+        friends_store,
+        friend_request_store,
+        true,
+    )
+}
+
+/// Accept and persist an invitation atomically in SQLite without legacy JSON writes.
+pub fn accept_peer_invitation_with_storage(
+    invitation: &PeerInvitation,
+    context: &PairingContext,
+    storage: &crate::storage::Storage,
+    friends_store: &mut FriendsStore,
+    friend_request_store: &mut FriendRequestStore,
+) -> Result<PairingResult> {
+    let mut next_friends = friends_store.clone();
+    let mut next_requests = friend_request_store.clone();
+    let mut result = accept_peer_invitation_inner(
+        invitation,
+        context,
+        &mut next_friends,
+        &mut next_requests,
+        false,
+    )?;
+
+    if result.1.is_none() {
+        if let PairingOutcome::ExistingOutgoingRequest { request, .. } = &result.0 {
+            result.1 = next_requests
+                .pending_signed_message(&request.id)
+                .map(ToOwned::to_owned);
+        }
+    }
+
+    if result.1.is_some() {
+        storage.with_transaction(|tx| {
+            next_friends.persist_in_transaction(tx)?;
+            next_requests.persist_in_transaction(tx)?;
+            Ok(())
+        })?;
+        *friends_store = next_friends;
+        *friend_request_store = next_requests;
+    }
+    Ok(result)
+}
+
+fn accept_peer_invitation_inner(
+    invitation: &PeerInvitation,
+    context: &PairingContext,
+    friends_store: &mut FriendsStore,
+    friend_request_store: &mut FriendRequestStore,
+    persist_legacy_recovery: bool,
+) -> Result<PairingResult> {
     // ── 1. Validate the invitation ──────────────────────────────────────
     invitation
         .validate(Some(&context.our_public()))
@@ -568,7 +622,7 @@ pub fn accept_peer_invitation(
 
     // ── 10. Persist recovery state (best-effort) ────────────────────────
     let data_dir = friend_request_store.data_dir().to_path_buf();
-    if !data_dir.as_os_str().is_empty() {
+    if persist_legacy_recovery && !data_dir.as_os_str().is_empty() {
         let pending = PendingPairing::new(&our_pk_str, &peer_pk_str, &invitation.display_name);
         if let Err(e) = save_pending_pairing(&data_dir, &pending) {
             // The request is already created — log the persistence failure
@@ -752,6 +806,137 @@ mod tests {
 
     fn make_context(secret_key: &SecretKey, display_name: &str) -> PairingContext {
         PairingContext::new(secret_key.clone(), display_name, vec![], vec![])
+    }
+
+    #[test]
+    fn sqlite_accept_persists_signed_request_and_reuses_payload_for_retry() {
+        let dir = temp_dir("sqlite-accept");
+        let storage = crate::storage::Storage::open(&dir).unwrap();
+        let our_key = SecretKey::generate();
+        let peer_key = SecretKey::generate();
+        let invitation = make_invitation("Peer", &peer_key);
+        let context = make_context(&our_key, "Local");
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut requests = FriendRequestStore::empty_at(&dir);
+
+        let (outcome, payload) = accept_peer_invitation_with_storage(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut requests,
+        )
+        .unwrap();
+        let request_id = match outcome {
+            PairingOutcome::RequestSent { request, .. } => request.id,
+            other => panic!("unexpected outcome: {other:?}"),
+        };
+        let payload = payload.expect("request payload");
+        assert!(matches!(
+            SignedContactMessage::verify(&payload, Some(our_key.public()))
+                .unwrap()
+                .1,
+            ContactAction::FriendRequest { .. }
+        ));
+        let persisted = FriendRequestStore::load(&dir).unwrap();
+        assert!(persisted.has_pending_signed_message(&request_id));
+        assert_eq!(persisted.len(), 1);
+        assert!(FriendsStore::try_load_from_sqlite(&storage, dir.clone())
+            .unwrap()
+            .get(&FriendId::from_public_key(peer_key.public()))
+            .is_some());
+        assert!(!pending_pairings_path(&dir).exists());
+        assert!(!requests.file_path().exists());
+
+        let (duplicate, retry_payload) = accept_peer_invitation_with_storage(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut requests,
+        )
+        .unwrap();
+        assert!(matches!(
+            duplicate,
+            PairingOutcome::ExistingOutgoingRequest { .. }
+        ));
+        assert_eq!(retry_payload.as_deref(), Some(payload.as_slice()));
+        assert_eq!(requests.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sqlite_accept_rejects_expired_self_and_blocked_invitations() {
+        let dir = temp_dir("sqlite-invalid");
+        let storage = crate::storage::Storage::open(&dir).unwrap();
+        let our_key = SecretKey::generate();
+        let peer_key = SecretKey::generate();
+        let context = make_context(&our_key, "Local");
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut requests = FriendRequestStore::empty_at(&dir);
+        let mut expired = make_invitation("Peer", &peer_key);
+        expired.expires_at = Some(0);
+        assert!(accept_peer_invitation_with_storage(
+            &expired,
+            &context,
+            &storage,
+            &mut friends,
+            &mut requests,
+        )
+        .is_err());
+        assert!(accept_peer_invitation_with_storage(
+            &make_invitation("Local", &our_key),
+            &context,
+            &storage,
+            &mut friends,
+            &mut requests,
+        )
+        .is_err());
+        friends.set_relationship(
+            FriendId::from_public_key(peer_key.public()),
+            FriendRelationship::Blocked,
+        );
+        assert!(accept_peer_invitation_with_storage(
+            &make_invitation("Peer", &peer_key),
+            &context,
+            &storage,
+            &mut friends,
+            &mut requests,
+        )
+        .is_err());
+        assert!(requests.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sqlite_accept_rolls_back_on_storage_failure() {
+        let dir = temp_dir("sqlite-rollback");
+        let storage = crate::storage::Storage::open(&dir).unwrap();
+        storage.with_conn(|conn| {
+            conn.execute_batch("CREATE TRIGGER reject_request BEFORE INSERT ON friend_requests BEGIN SELECT RAISE(ABORT, 'test rollback'); END;")
+                .map_err(|error| n0_error::anyerr!("create trigger: {error}"))?;
+            Ok(())
+        }).unwrap();
+        let our_key = SecretKey::generate();
+        let peer_key = SecretKey::generate();
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut requests = FriendRequestStore::empty_at(&dir);
+        assert!(accept_peer_invitation_with_storage(
+            &make_invitation("Peer", &peer_key),
+            &make_context(&our_key, "Local"),
+            &storage,
+            &mut friends,
+            &mut requests,
+        )
+        .is_err());
+        assert!(friends.is_empty());
+        assert!(requests.is_empty());
+        assert!(FriendsStore::try_load_from_sqlite(&storage, dir.clone())
+            .unwrap()
+            .is_empty());
+        assert!(FriendRequestStore::load(&dir).unwrap().is_empty());
+        assert!(!pending_pairings_path(&dir).exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     // ── Existing tests (preserved) ─────────────────────────────────────────
