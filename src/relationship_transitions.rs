@@ -59,6 +59,57 @@ impl<'a> RelationshipTransitions<'a> {
         Ok((request, FriendRelationship::NotFriend))
     }
 
+    /// Prepare an outgoing invitation request together with the exact signed
+    /// `ContactAction::FriendRequest` bytes that will be delivered over
+    /// whisper.
+    ///
+    /// The pending request, its signed bytes, and the (still `NotFriend`)
+    /// relationship record for the recipient are written in one SQLite
+    /// transaction. In-memory stores are only published after the commit
+    /// succeeds, so a storage failure leaves both the durable rows and the
+    /// caller's stores unchanged.
+    ///
+    /// # Errors
+    ///
+    /// - The requester is not the local peer (authorization).
+    /// - The recipient is the requester (self invitation).
+    /// - The relationship is already established or blocked.
+    /// - A pending request already exists between the pair.
+    pub fn prepare_outgoing(
+        &mut self,
+        requester: &str,
+        recipient: &str,
+        message: Option<String>,
+        signed_action: Vec<u8>,
+    ) -> Result<FriendRequest> {
+        self.authorize(requester, "prepare outgoing")?;
+        if requester == recipient {
+            return Err(anyhow::anyhow!("cannot prepare an invitation to yourself").into());
+        }
+        if let Some(record) = self.friends.get(&FriendId::new(recipient)) {
+            if record.relationship != FriendRelationship::NotFriend {
+                return Err(anyhow::anyhow!(
+                    "cannot prepare an invitation while relationship is {:?}",
+                    record.relationship
+                )
+                .into());
+            }
+        }
+        let mut requests = self.requests.clone();
+        let request = requests
+            .send_request(requester, recipient, message)
+            .map_err(domain_error)?;
+        requests.store_pending_signed_message(request.id.clone(), signed_action);
+        let mut friends = self.friends.clone();
+        // The invitation records the recipient as a known peer without
+        // granting friendship; only an accepted request may do that.
+        friends.ensure_friend(FriendId::new(recipient));
+        self.commit(&requests, &friends)?;
+        *self.requests = requests;
+        *self.friends = friends;
+        Ok(request)
+    }
+
     /// Accept an incoming request for the local peer.
     pub fn accept(&mut self, request_id: &str, actor: &str) -> Result<FriendRelationship> {
         let mut requests = self.requests.clone();
