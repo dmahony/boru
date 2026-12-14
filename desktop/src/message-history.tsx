@@ -103,6 +103,9 @@ export function MessageHistory({ conversationId, messages, selfId, loading, load
   useLayoutEffect(() => {
     const element = container.current;
     if (!element) return;
+    // Wait until the initial page has replaced the loading placeholder: at that
+    // commit the rows exist, so scrollHeight is the real history height.
+    if (loading) return;
     const before = previous.current;
     const prepended = before.count > 0 && messages.length > before.count && messages[0]?.id !== before.firstId;
     if (before.conversationId !== conversationId || (before.count === 0 && messages.length > 0)) {
@@ -118,7 +121,7 @@ export function MessageHistory({ conversationId, messages, selfId, loading, load
     viewportRef.current.top = element.scrollTop;
     viewportRef.current.atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - STICK_TO_BOTTOM_PX;
     previous.current = { conversationId, firstId: messages[0]?.id ?? null, count: messages.length };
-  }, [conversationId, messages]);
+  }, [conversationId, messages, loading]);
 
   const self = selfId;
   return (
