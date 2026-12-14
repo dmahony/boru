@@ -54,6 +54,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #79d6bd; outline-
 .room-chat header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-chat header small, .message small { color: #a1afbd; font-size: .75rem; }
 .messages { flex: 1 1 auto; min-height: 0; overflow: auto; padding: .7rem 0; }
+.history-status { margin: .2rem 0 .6rem; color: #a1afbd; font-size: .85rem; }
 .message { width: fit-content; max-width: min(85%, 720px); margin: .5rem 0; padding: .6rem .8rem; border-radius: .75rem; background: #263744; }
 .message p { margin: 0 0 .3rem; color: #eaf0f6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .delivery { margin-left: .5rem; color: #79d6bd; }

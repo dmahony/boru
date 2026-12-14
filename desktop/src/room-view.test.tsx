@@ -104,4 +104,45 @@ describe("RoomView bridge interactions", () => {
     expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
     expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());
   });
+
+  it("pages older history into the window when the reader scrolls to the top", async () => {
+    const older: MessageDto = { ...message, id: "m0", timestamp_ms: 1_699_999_000_000, body: "Earlier" };
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "open_room") return { messages: [message], nextCursor: "cursor-1" };
+      if (command === "get_messages_page") return { items: [older], next_cursor: null };
+      return undefined;
+    });
+    const view = render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    await screen.findByText("Welcome");
+    const container = view.container.querySelector(".messages")!;
+    await waitFor(() => expect(container.getAttribute("data-has-older")).toBe("true"));
+    fireEvent.scroll(container);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_messages_page", expect.objectContaining({ conversationId: room.id, cursor: "cursor-1", limit: 200 })));
+    expect(await screen.findByText("Earlier")).toBeTruthy();
+    expect(container.getAttribute("data-loaded-count")).toBe("2");
+    expect(container.getAttribute("data-has-older")).toBe("false");
+    const pagedCalls = invoke.mock.calls.filter(call => call[0] === "get_messages_page").length;
+    fireEvent.scroll(container);
+    expect(invoke.mock.calls.filter(call => call[0] === "get_messages_page")).toHaveLength(pagedCalls);
+  });
+
+  it("keeps paged-in older history when a snapshot refresh merges the newest page", async () => {
+    const older: MessageDto = { ...message, id: "m0", timestamp_ms: 1_699_999_000_000, body: "Earlier" };
+    const freshest: MessageDto = { ...message, id: "m2", timestamp_ms: 1_700_000_100_000, body: "Newest" };
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "open_room") return { messages: [freshest, message], nextCursor: "cursor-1" };
+      if (command === "get_messages_page") return { items: [older], next_cursor: null };
+      return undefined;
+    });
+    const view = render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    await screen.findByText("Newest");
+    fireEvent.scroll(view.container.querySelector(".messages")!);
+    expect(await screen.findByText("Earlier")).toBeTruthy();
+    view.rerender(<RoomView snapshot={snapshot()} />);
+    await waitFor(() => expect(view.container.querySelector(".messages")!.getAttribute("data-loaded-count")).toBe("3"));
+    expect(screen.getByText("Earlier")).toBeTruthy();
+    expect(screen.queryAllByText("Newest")).toHaveLength(1);
+  });
 });
