@@ -9,6 +9,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = ["screen-sharing"]
+custom-protocol = ["tauri/custom-protocol"]
 screen-sharing = ["boru-core/screen-sharing"]
 # Opt-in test harness surface. Never enable in distributable builds.
 diagnostics-test = []

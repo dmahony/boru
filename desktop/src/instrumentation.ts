@@ -57,3 +57,19 @@ export function resetInstrumentation(): void {
   eventQueued = 0;
   eventQueuePeak = 0;
 }
+
+// Expose only aggregate counters/timings so an isolated benchmark harness can
+// inspect live production runs without retaining or logging IPC payloads.
+type PerformanceDiagnostics = {
+  snapshot: typeof instrumentationSnapshot;
+  reset: typeof resetInstrumentation;
+};
+const diagnosticsGlobal = globalThis as typeof globalThis & {
+  __boruPerformanceDiagnostics?: PerformanceDiagnostics;
+};
+Object.defineProperty(diagnosticsGlobal, "__boruPerformanceDiagnostics", {
+  value: Object.freeze({ snapshot: instrumentationSnapshot, reset: resetInstrumentation }),
+  configurable: false,
+  enumerable: false,
+  writable: false,
+});

@@ -7,6 +7,16 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => "ok") }));
 describe("desktop instrumentation", () => {
   beforeEach(() => resetInstrumentation());
 
+  it("exposes only the aggregate diagnostics needed by the benchmark harness", () => {
+    const diagnostics = (globalThis as typeof globalThis & {
+      __boruPerformanceDiagnostics?: { snapshot: typeof instrumentationSnapshot; reset: typeof resetInstrumentation };
+    }).__boruPerformanceDiagnostics;
+    expect(diagnostics).toBeDefined();
+    const snapshot = diagnostics!.snapshot();
+    expect(Object.keys(snapshot).sort()).toEqual(["commandCount", "commandLatencyMs", "commandSampleCount", "eventQueueDepth", "eventQueuePeak"].sort());
+    expect(JSON.stringify(snapshot)).not.toMatch(/payload|commandName|result|error/i);
+  });
+
   it("records aggregate command timing only and never retains arguments or results", async () => {
     await invoke("private_command_name", { secret: "payload-secret" });
     const snapshot = instrumentationSnapshot();
