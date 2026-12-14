@@ -185,13 +185,32 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     setNextCursor(opened.nextCursor ?? null);
   }
   // Snapshot refreshes re-read only the newest page and merge it into whatever
-  // older history the reader has already paged in.
+  // older history the reader has already paged in, so paging state survives
+  // unrelated snapshot publication.
   async function refreshNewest(room: RoomDto) {
     const opened = await invoke<{ messages: MessageDto[]; nextCursor?: string | null }>("open_room", { conversationId: room.id });
     const newest = opened.messages.slice().reverse();
     setMessages(current => mergeNewest(current, newest));
     setNextCursor(current => current ?? opened.nextCursor ?? null);
   }
+  // The refresh effect is keyed to the selected room's activity/unread state,
+  // not to every snapshot object, so unrelated snapshot publication does not
+  // re-issue open_room for this room (and never drops paged-in history).
+  // `openRoom` already loads the initial page, so the first observation after a
+  // room switch only primes the key.
+  const roomActivity = selected ? snapshot.rooms.find(room => room.id === selected.id)?.last_activity_at_ms ?? null : null;
+  const roomUnread = selected ? snapshot.unread.find(item => item.conversation_id === selected.id)?.count ?? 0 : 0;
+  const activityKey = selected ? `${selected.id}|${roomActivity ?? ""}|${roomUnread}` : null;
+  const refreshKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selected || !activityKey) return;
+    const previous = refreshKey.current;
+    refreshKey.current = activityKey;
+    if (!previous || previous === activityKey || previous.split("|")[0] !== selected.id) return;
+    let current = true;
+    void refreshNewest(selected).catch(cause => { if (current) setError(String(cause)); });
+    return () => { current = false; };
+  }, [activityKey]);
   async function loadOlder() {
     const room = selected;
     if (!room || !nextCursor || loadingOlder) return;
@@ -227,12 +246,6 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     const room = rooms.find(candidate => candidate.id === initialConversationId);
     if (room) { resumed.current = true; void openRoom(room, false); }
   }, [rooms, initialConversationId]);
-  useEffect(() => {
-    if (!selected) return;
-    let current = true;
-    void refreshNewest(selected).catch(cause => { if (current) setError(String(cause)); });
-    return () => { current = false; };
-  }, [snapshot]);
   async function send(event: React.FormEvent) {
     event.preventDefault();
     const text = draft.trim(); if (!text || !selected || sending) return;
