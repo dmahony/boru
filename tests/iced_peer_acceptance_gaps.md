@@ -126,6 +126,7 @@ Absence of a control is never reported as a pass.
 | `BORU_BIN=/media/4TBA/boru-build/work-target-3/debug/boru BORU_EVIDENCE=… cargo test --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1` | **1 passed, 0 failed (7.22 s)** — the real two-process workflow: friend accept with receiver-owned pending id → same direct topic, `neighbor_count = 1` on both → bidirectional composer messages persisted on the peer with matching `msg_hash` → file transfer `complete` (2910/2910 bytes, hash match) → identity-preserving reopen with the message row and download row intact. Evidence: `tests/artifacts/t_9ddb8ec5-independent-peer-acceptance.json`. |
 | `rb test --features gui --lib -- diagnostics::tests::test_friend_request_test_actions_validate_real_and_unsafe_ids diagnostics::tests::test_gui_test_command_json_roundtrip` | **2 passed, 0 failed** (real request-id format accepted; path/space/control ids rejected; JSON round-trip including the new test actions). |
 | `rb build --features gui --bin boru` | Finished; the Iced binary builds with the new controls. |
+| `rb test --features net,test-utils --test test_peer_chat_e2e -- --nocapture` | **3 passed, 0 failed** — the pre-existing signed-gossip process baseline (bidirectional signed messages + receipt + SQLite persistence, three-process fan-out/dedup) is unchanged by this slice. |
 | `git diff --check` (worktree, pre-commit) | clean (no whitespace errors; diff is additive only) |
 
 CI lane: `.github/workflows/tests.yaml` (`peer-integration`) gained
