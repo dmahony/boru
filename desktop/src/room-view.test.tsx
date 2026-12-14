@@ -127,11 +127,13 @@ describe("RoomView bridge interactions", () => {
     expect(invoke.mock.calls.filter(call => call[0] === "get_messages_page")).toHaveLength(pagedCalls);
   });
 
-  it("keeps paged-in older history when a snapshot refresh merges the newest page", async () => {
+  it("keeps paged-in older history when the selected room's activity changes", async () => {
     const older: MessageDto = { ...message, id: "m0", timestamp_ms: 1_699_999_000_000, body: "Earlier" };
     const freshest: MessageDto = { ...message, id: "m2", timestamp_ms: 1_700_000_100_000, body: "Newest" };
+    const latest: MessageDto = { ...message, id: "m3", timestamp_ms: 1_700_000_200_000, body: "Latest" };
+    let newestPage = [freshest, message];
     invoke.mockImplementation(async (command: string) => {
-      if (command === "open_room") return { messages: [freshest, message], nextCursor: "cursor-1" };
+      if (command === "open_room") return { messages: newestPage, nextCursor: "cursor-1" };
       if (command === "get_messages_page") return { items: [older], next_cursor: null };
       return undefined;
     });
@@ -140,9 +142,24 @@ describe("RoomView bridge interactions", () => {
     await screen.findByText("Newest");
     fireEvent.scroll(view.container.querySelector(".messages")!);
     expect(await screen.findByText("Earlier")).toBeTruthy();
-    view.rerender(<RoomView snapshot={snapshot()} />);
-    await waitFor(() => expect(view.container.querySelector(".messages")!.getAttribute("data-loaded-count")).toBe("3"));
+    newestPage = [latest, freshest, message];
+    view.rerender(<RoomView snapshot={snapshot([{ ...room, last_activity_at_ms: 1_700_000_200_000 }])} />);
+    expect(await screen.findByText("Latest")).toBeTruthy();
+    expect(view.container.querySelector(".messages")!.getAttribute("data-loaded-count")).toBe("4");
     expect(screen.getByText("Earlier")).toBeTruthy();
     expect(screen.queryAllByText("Newest")).toHaveLength(1);
+  });
+
+  it("does not re-read the room for snapshot updates that do not change its activity", async () => {
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message], nextCursor: null } : undefined);
+    const view = render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    await screen.findByText("Welcome");
+    const roomReads = () => invoke.mock.calls.filter(call => call[0] === "open_room").length;
+    const before = roomReads();
+    view.rerender(<RoomView snapshot={snapshot([room], [{ conversation_id: room.id, count: 3 }])} />);
+    view.rerender(<RoomView snapshot={{ ...snapshot(), activity: [{ id: "a1", kind: "presence", summary: "peer", occurred_at_ms: 1, conversation_id: null }] }} />);
+    await waitFor(() => expect(screen.getByText("Welcome")).toBeTruthy());
+    expect(roomReads()).toBe(before);
   });
 });
