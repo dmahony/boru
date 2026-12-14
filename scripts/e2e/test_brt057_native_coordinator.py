@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from scripts.e2e import brt057_native_coordinator as coordinator
+from scripts.e2e.brt057_owner_ui import OwnerUiError
 
 
 class FakeProcess:
@@ -18,10 +19,14 @@ class FakeProcess:
 class FakeWindow:
     """Records owner-UI actions; serves one prepared clipboard value."""
 
-    def __init__(self, role, actions, clipboard=""):
+    def __init__(self, role, actions, clipboard="", filled=None, labels=None):
         self.role = role
         self.actions = actions
         self.clipboard_value = clipboard
+        self.filled = filled or {}
+        self.labels = labels or {}
+        self.pane_words = []
+        self.clicked = False
 
     def wait_for(self, label, timeout=30.0):
         self.actions.append((self.role, "wait", label))
@@ -47,9 +52,35 @@ class FakeWindow:
         self.actions.append((self.role, "pane_click", label))
         return (1, 1)
 
-    def find_box(self, label):
+    def find_box(self, label, threshold=None):
         self.actions.append((self.role, "find_box", label))
         return (1, 1, 2, 2)
+
+    def click_left_of_box(self, box, label, threshold=None):
+        self.actions.append((self.role, "click_left_box", tuple(box), label))
+        return (1, 1)
+
+    def filled_rectangles(self, *, offset=(0, 0), size=None, kind="green", **kwargs):
+        self.actions.append((self.role, "filled", kind))
+        if kind == "green" and self.clicked:
+            return []
+        return self.filled.get(kind, [])
+
+    def click_row_toggle(self, label_box, *, reach=200):
+        self.actions.append((self.role, "toggle", tuple(label_box)))
+        self.clicked = True
+        return (700, 55)
+
+    def words(self, *, offset=(0, 0), size=None, scales=(3.0,), psm="6", threshold=None):
+        self.actions.append((self.role, "words", tuple(offset)))
+        return self.pane_words
+
+    def read_rect_label(self, rectangle, *, threshold=None, expected=None):
+        self.actions.append((self.role, "label", tuple(rectangle)))
+        text = self.labels[rectangle]
+        if expected is not None and text.casefold() != expected.casefold():
+            raise OwnerUiError("control label does not match the expected action")
+        return text
 
     def click_right_of_box(self, box, label, threshold=None):
         self.actions.append((self.role, "click_right_box", tuple(box), label))
@@ -65,6 +96,7 @@ class FakeWindow:
 
     def click(self, x, y):
         self.actions.append((self.role, "click_xy", x, y))
+        self.clicked = True
 
     def click_right_of(self, anchor, label):
         self.actions.append((self.role, "click_right", anchor, label))
@@ -140,7 +172,11 @@ class LiveFlowTests(unittest.TestCase):
 
     def _factory(self, record):
         role = "owner" if record["port"] == 5000 else "recipient"
-        window = FakeWindow(role, self.actions, clipboard=INVITATION)
+        accept = (700, 40, 770, 70)
+        decline = (790, 40, 868, 70)
+        window = FakeWindow(role, self.actions, clipboard=INVITATION,
+                            filled={"green": [accept], "red": [decline]},
+                            labels={accept: "Accept", decline: "Decline"})
         self.windows[role] = window
         return window
 
@@ -180,7 +216,7 @@ class LiveFlowTests(unittest.TestCase):
         typed = [action[2] for action in self.actions if action[1] == "type"][0]
         self.assertEqual(typed, "recipient-key-bbbbbbbb")
         self.assertIn(("owner", "click_right_box", (1, 1, 2, 2), "Send"), self.actions)
-        self.assertIn(("recipient", "click_left", "Decline", "Accept"), self.actions)
+        self.assertIn(("recipient", "click_xy", 735, 55), self.actions)
         self.assertIn(("owner", "rail", "Groups"), self.actions)
         self.assertIn(("owner", "dialog_action", "Create Group"), self.actions)
         self.assertIn(("owner", "dialog_action", "Send Invite"), self.actions)
@@ -277,6 +313,94 @@ class AcceptanceObservationTests(unittest.TestCase):
                 coordinator.accept_room_invitation(
                     owner_port=1234, owner_process=FakeProcess(), webdriver=object(),
                     room_id="room", fingerprint="fp", timeout=1)
+
+
+class IncomingRequestTests(unittest.TestCase):
+    """The contact prerequisite must click only a verified, unique row control."""
+
+    ACCEPT = (700, 40, 770, 70)
+    DECLINE = (790, 40, 868, 70)
+
+    def _window(self, *, filled=None, labels=None):
+        default_filled = {"green": [self.ACCEPT], "red": [self.DECLINE]}
+        default_labels = {self.ACCEPT: "Accept", self.DECLINE: "Decline"}
+        return FakeWindow("recipient", [], filled=filled or default_filled,
+                          labels=labels or default_labels)
+
+    def test_accept_clicks_the_verified_green_control(self):
+        window = self._window()
+        coordinator._accept_friend_request(window, timeout=2)
+        self.assertIn(("recipient", "click_xy", 735, 55), window.actions)
+        # The row is re-read after the click: the control must be gone.
+        self.assertEqual([action for action in window.actions if action[1] == "filled"][-1],
+                         ("recipient", "filled", "green"))
+
+    def test_accept_refuses_a_row_whose_labels_do_not_match(self):
+        labels = {self.ACCEPT: "Decline", self.DECLINE: "Accept"}
+        with self.assertRaises(coordinator.LiveFlowError):
+            coordinator._accept_friend_request(self._window(labels=labels), timeout=0.3)
+
+    def test_accept_refuses_an_ambiguous_row(self):
+        filled = {"green": [self.ACCEPT, (500, 40, 570, 70)], "red": [self.DECLINE]}
+        with self.assertRaises(coordinator.LiveFlowError):
+            coordinator._accept_friend_request(self._window(filled=filled), timeout=0.3)
+
+    def test_accept_fails_closed_when_the_row_never_renders(self):
+        window = self._window(filled={"green": [], "red": []})
+        with self.assertRaises(coordinator.LiveFlowError):
+            coordinator._accept_friend_request(window, timeout=0.3)
+        self.assertFalse([action for action in window.actions if action[1] == "click_xy"])
+
+    def test_accept_retries_until_the_row_appears(self):
+        attempts = []
+
+        class Window(FakeWindow):
+            def filled_rectangles(self, *, offset=(0, 0), size=None, kind="green", **kwargs):
+                if kind == "green":
+                    attempts.append(kind)
+                    if len(attempts) < 3:
+                        return []
+                return super().filled_rectangles(offset=offset, size=size, kind=kind, **kwargs)
+
+        window = Window("recipient", [], filled={"green": [self.ACCEPT], "red": [self.DECLINE]},
+                        labels={self.ACCEPT: "Accept", self.DECLINE: "Decline"})
+        coordinator._accept_friend_request(window, timeout=5)
+        self.assertEqual(len(attempts), 4)  # three lookups plus the post-click re-read
+        self.assertIn(("recipient", "click_xy", 735, 55), window.actions)
+
+    def test_friend_token_reads_the_rendered_label_from_the_pane(self):
+        class Window:
+            def wait_for_token(self, token, timeout=30.0):
+                raise OwnerUiError("absent")
+
+            def words(self, **kwargs):
+                return [{"text": "Manage", "box": (1, 1, 2, 2)},
+                        {"text": "697fd7379d", "box": (10, 90, 90, 104)}]
+
+        token = coordinator._friend_token(Window(), "brtrecipient", "recipient-key-bbbbbbbb", 2)
+        self.assertEqual(token, "697fd7379d")
+
+    def test_friend_token_prefers_a_rendered_display_name(self):
+        class Window:
+            def wait_for_token(self, token, timeout=30.0):
+                return (1, 1)
+
+            def words(self, **kwargs):
+                raise AssertionError("pane read must not happen when the name renders")
+
+        token = coordinator._friend_token(Window(), "brtrecipient", "recipient-key-bbbbbbbb", 2)
+        self.assertEqual(token, "brtrecipient")
+
+    def test_friend_token_fails_closed_when_no_label_is_rendered(self):
+        class Window:
+            def wait_for_token(self, token, timeout=30.0):
+                raise OwnerUiError("absent")
+
+            def words(self, **kwargs):
+                return [{"text": "Manage", "box": (1, 1, 2, 2)}]
+
+        with self.assertRaises(coordinator.LiveFlowError):
+            coordinator._friend_token(Window(), "brtrecipient", "recipient-key-bbbbbbbb", 0.2)
 
 
 class MainRedactionTests(unittest.TestCase):

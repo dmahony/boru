@@ -37,8 +37,17 @@ FOCUSED_SCALES = (3.0,)
 CROP_PAD = 24
 # Iced drops keys sent faster than ~40 ms apart; 60 ms keeps long keys intact.
 TYPING_DELAY_MS = 60
+# One Iced rebuild per typed character: settle before the next re-focus.
+CHAR_SETTLE_SECONDS = 0.25
 # Iced drops the first keystrokes that arrive before it handles the focus event.
 FOCUS_SETTLE_SECONDS = 0.6
+# Filled primary/danger controls paint light labels on a saturated fill, so
+# they are read luminance-inverted.
+FILLED_TEXT_THRESHOLD = 210
+# A control's own label is read as one magnified single-word pass.
+LABEL_SCALES = (6.0,)
+# Fill runs separated by this many rows still belong to one control.
+MERGE_ROW_GAP = 6
 BAND_HEIGHT = 224
 BAND_OVERLAP = 64
 MERGE_DISTANCE = 48
@@ -235,6 +244,8 @@ class OwnerWindow:
         self.pid = pid
         self.timeout = timeout
         self.env = {**os.environ, "DISPLAY": display}
+        # Window-relative point of the last verified click (the caret owner).
+        self.focus_point: tuple[int, int] | None = None
 
     # ── window discovery / geometry ──────────────────────────────────
     def window_id(self) -> str:
@@ -276,7 +287,8 @@ class OwnerWindow:
     def _locate_box(self, finder, *, offset: tuple[int, int] = (0, 0),
                     size: tuple[int, int] | None = None,
                     scales: Iterable[float] = MIN_TEXT_SCALES,
-                    psm: str = "11") -> tuple[int, int, int, int]:
+                    psm: str = "11",
+                    threshold: int | None = None) -> tuple[int, int, int, int]:
         """Locate a label inside an optional window-relative sub-rectangle.
 
         The region is read as overlapping horizontal bands: small crops are far
@@ -300,7 +312,7 @@ class OwnerWindow:
             try:
                 return self._match_bands(png, (origin_x, origin_y), finder, left_edge,
                                          top_edge, right_edge, bottom_edge, width,
-                                         height, attempt, psm)
+                                         height, attempt, psm, threshold)
             except OwnerUiError:
                 continue
         raise OwnerUiError("label is absent or not unique in the owned window")
@@ -308,7 +320,8 @@ class OwnerWindow:
     def _match_bands(self, png: bytes, origin: tuple[int, int], finder, left_edge: int,
                      top_edge: int, right_edge: int, bottom_edge: int, width: int,
                      height: int, scales: Iterable[float],
-                     psm: str) -> tuple[int, int, int, int]:
+                     psm: str,
+                     threshold: int | None = None) -> tuple[int, int, int, int]:
         origin_x, origin_y = origin
         band_height = min(BAND_HEIGHT, bottom_edge - top_edge)
         stride = max(1, band_height - BAND_OVERLAP)
@@ -322,7 +335,7 @@ class OwnerWindow:
             pad_bottom = min(height, band_bottom + CROP_PAD)
             crop = [origin_x + left_edge, origin_y + pad_top,
                     right_edge - left_edge, pad_bottom - pad_top]
-            for result in ocr_word_boxes(png, crop, scales, psm):
+            for result in ocr_word_boxes(png, crop, scales, psm, threshold):
                 scale = float(result.get("scale") or 1.0)
                 if scale <= 0:
                     raise OwnerUiError("bounded OCR scale invalid")
@@ -364,12 +377,16 @@ class OwnerWindow:
     def find_token(self, token: str) -> tuple[int, int]:
         return self._locate(lambda tsv: locate_token(tsv, token), token)
 
-    def find_box(self, label: str) -> tuple[int, int, int, int]:
-        """Verified box of a label or a correlation token (fail-closed)."""
+    def find_box(self, label: str, *, threshold: int | None = None) -> tuple[int, int, int, int]:
+        """Verified box of a label or correlation token (fail-closed).
+
+        ``threshold`` reads luminance-inverted text, which is how filled
+        primary/danger buttons render their light labels.
+        """
         try:
-            return self._locate_box(lambda tsv: locate_label(tsv, label))
+            return self._locate_box(lambda tsv: locate_label(tsv, label), threshold=threshold)
         except OwnerUiError:
-            return self._locate_box(lambda tsv: locate_token(tsv, label))
+            return self._locate_box(lambda tsv: locate_token(tsv, label), threshold=threshold)
 
     def find_right_of(self, anchor: str, label: str, *, pads: tuple[int, ...] = (12, 16, 22),
                       threshold: int | None = None) -> tuple[int, int]:
@@ -381,7 +398,7 @@ class OwnerWindow:
         match. Row height is tried tightly first so a neighbouring text line is
         never merged into the same OCR line.
         """
-        return self.find_right_of_box(self.find_box(anchor), label, pads=pads,
+        return self.find_right_of_box(self.find_box(anchor, threshold=threshold), label, pads=pads,
                                       threshold=threshold)
 
     def find_right_of_box(self, box: tuple[int, int, int, int], label: str,
@@ -474,7 +491,15 @@ class OwnerWindow:
 
     def click_left_of(self, anchor: str, label: str, *, threshold: int | None = None,
                       ) -> tuple[int, int]:
-        point = self.find_left_of_box(self.find_box(anchor), label, threshold=threshold)
+        point = self.find_left_of_box(self.find_box(anchor, threshold=threshold), label,
+                                      threshold=threshold)
+        self.click(*point)
+        return point
+
+    def click_left_of_box(self, box: tuple[int, int, int, int], label: str,
+                          *, threshold: int | None = None) -> tuple[int, int]:
+        """Click a control left of an already-verified box on the same row."""
+        point = self.find_left_of_box(box, label, threshold=threshold)
         self.click(*point)
         return point
 
@@ -601,6 +626,196 @@ class OwnerWindow:
                     return rail_x, center
         raise OwnerUiError("navigation control tooltip did not render the label")
 
+    # ── filled controls ─────────────────────────────────────────────
+    @staticmethod
+    def _filled_predicate(kind: str):
+        if kind == "green":
+            return lambda r, g, b: g > 100 and g - r > 40 and g - b > 30
+        if kind == "red":
+            return lambda r, g, b: r > 140 and r - g > 80 and r - b > 80
+        raise OwnerUiError("unknown filled-control kind")
+
+    def words(self, *, offset: tuple[int, int] = (0, 0),
+              size: tuple[int, int] | None = None,
+              scales: Iterable[float] = FOCUSED_SCALES, psm: str = "7",
+              threshold: int | None = None) -> list[dict]:
+        """Word boxes from one bounded window-relative region.
+
+        Returns ``{"text", "box"}`` with window-relative boxes for every word
+        read above the shared confidence floor. Nothing is clicked here: the
+        caller must still require a unique match before acting.
+        """
+        _, (origin_x, origin_y, width, height) = self.geometry()
+        left = max(0, offset[0])
+        top = max(0, offset[1])
+        region_width = width - left if size is None else min(int(size[0]), width - left)
+        region_height = height - top if size is None else min(int(size[1]), height - top)
+        if region_width <= 0 or region_height <= 0:
+            raise OwnerUiError("bounded OCR region is empty")
+        png, _ = self.capture()
+        crop = [origin_x + left, origin_y + top, region_width, region_height]
+        found: list[dict] = []
+        for result in ocr_word_boxes(png, crop, scales, psm, threshold):
+            scale = float(result.get("scale") or 1.0)
+            if scale <= 0:
+                raise OwnerUiError("bounded OCR scale invalid")
+            for line in (result.get("tsv") or "").splitlines()[1:]:
+                parts = line.split("\t")
+                if len(parts) != 12 or not parts[11].strip():
+                    continue
+                try:
+                    confidence = float(parts[10])
+                except ValueError:
+                    continue
+                if confidence < MIN_CONFIDENCE:
+                    continue
+                box = (int(left + int(parts[6]) / scale), int(top + int(parts[7]) / scale),
+                       int(left + (int(parts[6]) + int(parts[8])) / scale),
+                       int(top + (int(parts[7]) + int(parts[9])) / scale))
+                found.append({"text": parts[11].strip(), "box": box, "confidence": confidence})
+        return found
+
+    def click_row_toggle(self, label_box: tuple[int, int, int, int], *,
+                         reach: int = 200) -> tuple[int, int]:
+        """Click the checkbox rendered on the same row as a verified label.
+
+        Peer rows put their toggle at the row's trailing edge. The band around
+        the verified label is scanned for exactly one compact non-background
+        block to the right of the text; anything else is a failure rather than a
+        guessed click. The fill at the clicked point must change, which is how
+        the caller confirms the control reacted.
+        """
+        from PIL import Image
+
+        png, (origin_x, origin_y, width, height) = self.capture()
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+        center_y = (label_box[1] + label_box[3]) // 2
+        top = max(0, center_y - 9)
+        bottom = min(height, center_y + 9)
+        right_limit = min(width, label_box[2] + reach)
+        if right_limit - label_box[2] < 8 or bottom - top < 4:
+            raise OwnerUiError("no bounded region right of the label")
+        region = image.crop((origin_x + label_box[2] + 2, origin_y + top,
+                             origin_x + right_limit, origin_y + bottom))
+        pixels = region.load()
+        region_width, region_height = region.size
+        counts = []
+        for column in range(region_width):
+            counts.append(sum(1 for row in range(region_height)
+                              if pixels[column, row] != pixels[0, 0]))
+        runs: list[tuple[int, int]] = []
+        column = 0
+        while column < region_width:
+            if counts[column] == 0:
+                column += 1
+                continue
+            start = column
+            while column < region_width and counts[column] > 0:
+                column += 1
+            runs.append((start, column))
+        boxes = [(start, end) for start, end in runs if 10 <= end - start <= 26]
+        if len(boxes) != 1:
+            raise OwnerUiError("row toggle is absent or not unique")
+        start, end = boxes[0]
+        point = (label_box[2] + 2 + start + (end - start) // 2, center_y)
+        before = image.getpixel((origin_x + point[0], origin_y + point[1]))
+        self.click(*point)
+        png_after, (after_x, after_y, _w, _h) = self.capture()
+        after = Image.open(io.BytesIO(png_after)).convert("RGB").getpixel(
+            (after_x + point[0], after_y + point[1]))
+        if sum(abs(a - b) for a, b in zip(before, after)) < 60:
+            raise OwnerUiError("row toggle did not change state")
+        return point
+
+    def filled_rectangles(self, *, offset: tuple[int, int] = (0, 0),
+                          size: tuple[int, int] | None = None, kind: str = "green",
+                          min_size: tuple[int, int] = (40, 18),
+                          max_size: tuple[int, int] = (320, 64)) -> list[tuple[int, int, int, int]]:
+        """Window-relative rectangles of solid filled buttons in one region.
+
+        Filled primary/danger controls are the only saturated solid blocks in
+        this UI, so their geometry can be bounded exactly before any label is
+        read. Horizontal runs of the fill colour are merged across rows (a
+        button's own light label breaks a row into shorter runs), which keeps
+        the result geometric instead of guessed. Returns window-relative boxes;
+        ambiguity is the caller's problem.
+        """
+        from PIL import Image
+
+        predicate = self._filled_predicate(kind)
+        png, (origin_x, origin_y, width, height) = self.capture()
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+        left = max(0, offset[0])
+        top = max(0, offset[1])
+        region_width = width - left if size is None else min(int(size[0]), width - left)
+        region_height = height - top if size is None else min(int(size[1]), height - top)
+        if region_width <= 0 or region_height <= 0:
+            raise OwnerUiError("bounded fill region is empty")
+        region = image.crop((origin_x + left, origin_y + top,
+                             origin_x + left + region_width, origin_y + top + region_height))
+        pixels = region.load()
+        min_width, min_height = min_size
+        max_width, max_height = max_size
+        # Each entry: [x0, x1, y0, y1] of one growing horizontal band.
+        blocks: list[list[int]] = []
+        for row in range(region_height):
+            runs: list[tuple[int, int]] = []
+            column = 0
+            while column < region_width:
+                if not predicate(*pixels[column, row]):
+                    column += 1
+                    continue
+                start = column
+                while column < region_width and predicate(*pixels[column, row]):
+                    column += 1
+                runs.append((start, column))
+            for start, end in runs:
+                for block in blocks:
+                    if row - block[3] > MERGE_ROW_GAP:
+                        continue
+                    overlap = min(end, block[1]) - max(start, block[0])
+                    if overlap >= 0.6 * min(end - start, block[1] - block[0]):
+                        block[0] = min(block[0], start)
+                        block[1] = max(block[1], end)
+                        block[3] = row
+                        break
+                else:
+                    blocks.append([start, end, row, row])
+        rectangles: list[tuple[int, int, int, int]] = []
+        for x0, x1, y0, y1 in blocks:
+            if not (min_width <= x1 - x0 <= max_width and min_height <= y1 - y0 + 1 <= max_height):
+                continue
+            rectangles.append((left + x0, top + y0, left + x1, top + y1 + 1))
+        return rectangles
+
+    def read_rect_label(self, rectangle: tuple[int, int, int, int], *,
+                        threshold: int | None = FILLED_TEXT_THRESHOLD,
+                        expected: str | None = None) -> str:
+        """Read one control's own label, requiring exactly one legible word.
+
+        Thresholded filled controls defeat Tesseract's confidence model (a clean
+        read can report 0.0), so the check is structural: exactly one word of at
+        least three characters may be read inside the control, and when
+        ``expected`` is given it must match that word case-insensitively.
+        """
+        png, (origin_x, origin_y, _width, _height) = self.capture()
+        crop = [origin_x + max(0, rectangle[0]), origin_y + max(0, rectangle[1]),
+                max(1, rectangle[2] - rectangle[0]), max(1, rectangle[3] - rectangle[1])]
+        hits: list[str] = []
+        for result in ocr_word_boxes(png, crop, LABEL_SCALES, "8", threshold):
+            for line in (result.get("tsv") or "").splitlines()[1:]:
+                parts = line.split("\t")
+                if len(parts) != 12 or not parts[11].strip():
+                    continue
+                word = parts[11].strip()
+                if len(word) >= 3:
+                    hits.append(word)
+        if len(hits) != 1:
+            raise OwnerUiError("control label is absent or not unique")
+        if expected is not None and hits[0].casefold() != expected.casefold():
+            raise OwnerUiError("control label does not match the expected action")
+        return hits[0]
+
     # ── input ────────────────────────────────────────────────────────
     def click(self, x: int, y: int) -> None:
         window, (origin_x, origin_y, width, height) = self.geometry()
@@ -609,6 +824,9 @@ class OwnerWindow:
         _run(["xdotool", "windowactivate", "--sync", window], self.env, self.timeout)
         _run(["xdotool", "mousemove", str(origin_x + x), str(origin_y + y),
               "click", "1"], self.env, self.timeout)
+        # The last click is the control that owns the caret; bounded text entry
+        # re-focuses exactly this point before every character.
+        self.focus_point = (x, y)
 
     def click_label(self, label: str) -> tuple[int, int]:
         point = self.find(label)
@@ -642,24 +860,36 @@ class OwnerWindow:
         return self.click_right_of("Cancel", label, threshold=threshold)
 
     def type_text(self, text: str) -> None:
-        """Type into the focused control without putting the value in argv.
+        """Type into the control that owns the caret, one character at a time.
 
-        The value travels through a 0600 file inside the disposable run root,
-        because the installed xdotool predates reliable stdin input; the file is
-        always removed, and the value is never printed or logged.
+        Iced rebuilds the input on every ``on_input`` message and the widget
+        drops keyboard focus, so a single ``xdotool type`` burst lands only the
+        first character. Each character is therefore typed only after
+        re-focusing the verified control and moving the caret to the end of its
+        current value. The value itself travels through a 0600 file inside the
+        disposable run root — it is never passed in argv, printed or logged.
         """
         if not text or len(text) > 4096:
             raise OwnerUiError("bounded text input invalid")
-        window, _ = self.geometry()
+        point = self.focus_point
+        if point is None:
+            raise OwnerUiError("no verified control is focused for text entry")
+        window, (origin_x, origin_y, _width, _height) = self.geometry()
         handle, path = tempfile.mkstemp(prefix="brt057-type-", suffix=".txt")
+        os.close(handle)
         try:
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                stream.write(text)
-            os.chmod(path, 0o600)
-            _run(["xdotool", "windowactivate", "--sync", window], self.env, self.timeout)
-            time.sleep(FOCUS_SETTLE_SECONDS)
-            _run(["xdotool", "type", "--clearmodifiers", "--delay", str(TYPING_DELAY_MS),
-                  "--file", path], self.env, INPUT_TIMEOUT, require_success=True)
+            for character in text:
+                with open(path, "w", encoding="utf-8") as stream:
+                    stream.write(character)
+                os.chmod(path, 0o600)
+                _run(["xdotool", "windowactivate", "--sync", window,
+                      "mousemove", str(origin_x + point[0]), str(origin_y + point[1]),
+                      "click", "1"], self.env, INPUT_TIMEOUT, require_success=True)
+                _run(["xdotool", "key", "--clearmodifiers", "End"], self.env,
+                     INPUT_TIMEOUT, require_success=True)
+                _run(["xdotool", "type", "--clearmodifiers", "--delay", "0",
+                      "--file", path], self.env, INPUT_TIMEOUT, require_success=True)
+                time.sleep(CHAR_SETTLE_SECONDS)
         finally:
             try:
                 os.unlink(path)

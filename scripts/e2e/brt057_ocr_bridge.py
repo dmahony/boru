@@ -21,6 +21,8 @@ from PIL import Image
 MAX_BODY_BYTES = 16 * 1024 * 1024
 _LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
 MAX_SCALES = 3
+# A control's own label is read as one heavily magnified single word.
+MAX_SCALE = 6.0
 TESSERACT_TIMEOUT = 20.0
 
 
@@ -50,14 +52,14 @@ def ocr(payload: dict) -> dict:
     if not isinstance(scales, list) or not 1 <= len(scales) <= MAX_SCALES:
         raise ValueError("scale list invalid")
     psm = str(payload.get("psm") or "11")
-    if psm not in {"6", "7", "11"}:
+    if psm not in {"6", "7", "8", "11"}:
         raise ValueError("page segmentation mode invalid")
     threshold = payload.get("threshold")
     if threshold is not None and not isinstance(threshold, int):
         raise ValueError("threshold invalid")
     results = []
     for scale in scales:
-        if not isinstance(scale, (int, float)) or not 1.0 <= float(scale) <= 4.0:
+        if not isinstance(scale, (int, float)) or not 1.0 <= float(scale) <= MAX_SCALE:
             raise ValueError("scale invalid")
         prepared = image
         if threshold is not None:

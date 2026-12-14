@@ -1,4 +1,5 @@
 import io
+import pathlib
 import unittest
 from unittest import mock
 
@@ -23,6 +24,29 @@ def tsv(*lines):
                     f"{width}\t12\t{conf}\t{word}\n")
                 cursor += width + 8
     return header + "".join(body)
+
+
+class OcrBridgeContractTests(unittest.TestCase):
+    """The adapter's own OCR contract must be accepted by the bridge."""
+
+    def test_bridge_accepts_the_single_word_label_pass(self):
+        import importlib
+
+        bridge = importlib.import_module("scripts.e2e.brt057_ocr_bridge")
+        self.assertGreaterEqual(bridge.MAX_SCALE, max(ui.LABEL_SCALES))
+        source = pathlib.Path(bridge.__file__).read_text()
+        self.assertIn('"8"', source)
+
+    def test_local_ocr_accepts_the_label_scales_and_mode(self):
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (20, 20), (255, 255, 255)).save(buffer, format="PNG")
+        with mock.patch.object(ui.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout=b"tsv")
+            results = ui._ocr_local(buffer.getvalue(), [0, 0, 10, 10], ui.LABEL_SCALES, "8")
+        self.assertEqual(results[0]["scale"], ui.LABEL_SCALES[0])
+        self.assertEqual(run.call_args[0][0][-3:], ["--psm", "8", "tsv"])
 
 
 class MatchingTests(unittest.TestCase):
@@ -132,13 +156,79 @@ class WindowTests(unittest.TestCase):
                 self.window.click(500, 10)
         run.assert_not_called()
 
-    def test_typed_value_travels_on_stdin_not_argv(self):
-        with mock.patch.object(self.window, "geometry", return_value=("123", (0, 0, 100, 100))), \
+    def test_typed_value_is_refocused_per_character_and_never_in_argv(self):
+        self.window.focus_point = (40, 20)
+        with mock.patch.object(self.window, "geometry", return_value=("123", (5, 7, 100, 100))), \
              mock.patch.object(ui, "_run", return_value=mock.Mock()) as run:
-            self.window.type_text("secret-peer-key")
-        typed = run.call_args_list[-1]
-        self.assertNotIn("secret-peer-key", " ".join(typed[0][0]))
-        self.assertEqual(typed[0][0][:4], ["xdotool", "type", "--clearmodifiers", "--delay"])
+            self.window.type_text("ab")
+        commands = [call[0][0] for call in run.call_args_list]
+        # One re-focus, one caret-to-end and one bounded type per character.
+        self.assertEqual(len(commands), 6)
+        self.assertEqual(commands[0][:4], ["xdotool", "windowactivate", "--sync", "123"])
+        self.assertIn("45", commands[0])
+        self.assertIn("27", commands[0])
+        self.assertEqual(commands[1][:3], ["xdotool", "key", "--clearmodifiers"])
+        self.assertEqual(commands[1][3], "End")
+        self.assertEqual(commands[2][:4], ["xdotool", "type", "--clearmodifiers", "--delay"])
+        self.assertIn("--file", commands[2])
+        for command in commands:
+            self.assertNotIn("ab", " ".join(command).split())
+
+    def test_text_entry_fails_closed_without_a_verified_focus_point(self):
+        with mock.patch.object(ui, "_run") as run:
+            with self.assertRaises(ui.OwnerUiError):
+                self.window.type_text("abc")
+        run.assert_not_called()
+
+    def test_click_records_the_focus_point_for_text_entry(self):
+        with mock.patch.object(self.window, "geometry", return_value=("123", (0, 0, 100, 100))), \
+             mock.patch.object(ui, "_run", return_value=mock.Mock()):
+            self.window.click(42, 24)
+        self.assertEqual(self.window.focus_point, (42, 24))
+
+    def test_filled_rectangles_bounds_only_solid_button_sized_blocks(self):
+        from PIL import Image
+
+        image = Image.new("RGB", (300, 120), (255, 255, 255))
+        for x in range(40, 110):
+            for y in range(40, 70):
+                image.putpixel((x, y), (26, 127, 72))
+        # A stray green dot is too small to be a control.
+        for x in range(200, 205):
+            for y in range(10, 15):
+                image.putpixel((x, y), (26, 190, 100))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        with mock.patch.object(self.window, "capture",
+                               return_value=(buffer.getvalue(), (0, 0, 300, 120))):
+            green = self.window.filled_rectangles(kind="green")
+            red = self.window.filled_rectangles(kind="red")
+        self.assertEqual(green, [(40, 40, 110, 70)])
+        self.assertEqual(red, [])
+
+    def test_read_rect_label_requires_one_confident_word(self):
+        accept = tsv([("Accept", 4, 4, 96.0)])
+        with mock.patch.object(self.window, "capture", return_value=self.captured), \
+             mock.patch.object(ui, "ocr_word_boxes",
+                               return_value=[{"scale": 6.0, "tsv": accept}]):
+            self.assertEqual(self.window.read_rect_label((100, 50, 170, 80)), "Accept")
+
+    def test_read_rect_label_rejects_missing_or_ambiguous_text(self):
+        cases = [
+            (tsv([("Accept", 4, 4, 96.0), ("Decline", 300, 4, 96.0)]), None),  # two words
+            (tsv([("", 4, 4, 96.0)]), None),                                    # no word
+            (tsv([("Decline", 4, 4, 96.0)]), "Accept"),                         # wrong action
+        ]
+        for text, expected in cases:
+            with mock.patch.object(self.window, "capture", return_value=self.captured), \
+                 mock.patch.object(ui, "ocr_word_boxes",
+                                   return_value=[{"scale": 6.0, "tsv": text}]):
+                with self.assertRaises(ui.OwnerUiError):
+                    self.window.read_rect_label((100, 50, 170, 80), expected=expected)
+
+    def test_filled_rectangles_rejects_an_unknown_kind(self):
+        with self.assertRaises(ui.OwnerUiError):
+            self.window.filled_rectangles(kind="blue")
 
     def test_overlong_or_empty_text_input_is_rejected(self):
         with self.assertRaises(ui.OwnerUiError):

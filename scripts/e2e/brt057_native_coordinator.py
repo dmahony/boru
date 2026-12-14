@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -38,6 +39,12 @@ INVITATION_PREFIX = "boru://invite?ticket="
 OWNER_NAME = "brtowner"
 RECIPIENT_NAME = "brtrecipient"
 FILLED_TEXT_THRESHOLD = 210
+# The left friends pane is where the accepted contact is rendered.
+CONTEXT_PANE_WIDTH = 380
+FRIEND_PANE_TOP = 20
+FRIEND_PANE_HEIGHT = 300
+# The app renders an opaque short hex label when no display name is known.
+FRIEND_LABEL = re.compile(r"[0-9a-f]{8,16}")
 
 
 class LiveFlowError(RuntimeError):
@@ -409,11 +416,69 @@ def _send_owner_friend_request(window, peer_key: str, timeout: float) -> None:
 
 
 def _accept_friend_request(window, timeout: float) -> None:
+    """Accept the incoming request through its own verified row controls.
+
+    The incoming row is the only place these two filled buttons exist: a green
+    primary ``Accept`` immediately left of a red ``Decline``. Their rectangles
+    are bounded from the live capture, each label is read back at high
+    magnification, and the row must be gone after the click — anything else is
+    a failure rather than a click.
+    """
     _open_friend_requests(window, timeout)
-    window.wait_for("Incoming Requests", timeout)
-    # "Accept" is a filled (light-on-accent) control on the request row; the
-    # plain "Decline" label on that same row anchors the focused read.
-    window.click_left_of("Decline", "Accept", threshold=FILLED_TEXT_THRESHOLD)
+    heading = window.find_box("Incoming Requests")
+    region = {"offset": (0, heading[3] + 2)}
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            green = window.filled_rectangles(kind="green", **region)
+            red = window.filled_rectangles(kind="red", **region)
+            if len(green) == 1 and len(red) == 1:
+                accept, decline = green[0], red[0]
+                same_row = abs((accept[1] + accept[3]) // 2 - (decline[1] + decline[3]) // 2) <= 6
+                adjacent = 0 <= decline[0] - accept[2] <= 24 and accept[0] < decline[0]
+                if same_row and adjacent:
+                    window.read_rect_label(accept, expected="Accept")
+                    window.read_rect_label(decline, expected="Decline")
+                    window.click((accept[0] + accept[2]) // 2, (accept[1] + accept[3]) // 2)
+                    if not window.filled_rectangles(kind="green", **region):
+                        return
+        except OwnerUiError:
+            pass
+        time.sleep(1.0)
+    raise LiveFlowError("incoming friend request never rendered a verified Accept control")
+
+
+def _friend_token(window, name: str, peer_key: str, timeout: float) -> str:
+    """Return the label the owner renders for the accepted contact.
+
+    The friends pane is the only place the accepted contact appears, and the app
+    picks the label itself (a display name when one is known, otherwise an
+    opaque short identifier), so the driver reads that rendering instead of
+    deriving it from the key. A display name is preferred when it is rendered.
+    """
+    deadline = time.monotonic() + timeout
+    words_seen = 0
+    tokens_seen = 0
+    while time.monotonic() < deadline:
+        try:
+            window.wait_for_token(name, 1.0)
+            return name
+        except OwnerUiError:
+            pass
+        try:
+            pane = window.words(offset=(0, FRIEND_PANE_TOP),
+                                size=(CONTEXT_PANE_WIDTH, FRIEND_PANE_HEIGHT),
+                                scales=(3.0,), psm="6")
+        except OwnerUiError:
+            pane = []
+        tokens = [word["text"] for word in pane if FRIEND_LABEL.fullmatch(word["text"].lower())]
+        words_seen = max(words_seen, len(pane))
+        tokens_seen = max(tokens_seen, len(tokens))
+        if len(tokens) == 1:
+            return tokens[0]
+        time.sleep(1.0)
+    raise LiveFlowError(
+        f"owner did not render the accepted friend (words={words_seen}, candidates={tokens_seen})")
 
 
 def _create_group(window, group_name: str, timeout: float) -> None:
@@ -421,11 +486,18 @@ def _create_group(window, group_name: str, timeout: float) -> None:
     window.wait_left_pane("Create Group", timeout)
     window.click_left_pane("Create Group")
     window.wait_for("Group Details", timeout)
-    window.click_below_box(window.find_box("Group Name"), "groupname")
+    # The field's own label and its placeholder both normalize to "groupname",
+    # so the input is taken from the verified label's own box (directly below
+    # it) and the entry is confirmed by reading the rendered value back.
+    anchor = window.find_box("Group Name")
+    window.click(anchor[0] + 24, anchor[3] + 16)
     window.type_text(group_name)
+    window.wait_for_token(group_name, timeout)
     # The dialog reuses the sidebar button label; scope the click below the
     # dialog title so exactly one control matches.
     window.click_dialog_action("Create Group", threshold=FILLED_TEXT_THRESHOLD)
+    # The dialog closes only after the group exists.
+    window.wait_left_pane("Create Group", timeout)
 
 
 def _invite_member(window, friend_token: str, timeout: float) -> str:
@@ -433,7 +505,8 @@ def _invite_member(window, friend_token: str, timeout: float) -> str:
     window.wait_for("Invite Member", timeout)
     window.click_label("Invite Member")
     window.wait_for("Invite to Group", timeout)
-    window.click_token(friend_token)
+    label = window.find_box(friend_token)
+    window.click_row_toggle(label)
     window.click_dialog_action("Send Invite", threshold=FILLED_TEXT_THRESHOLD)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -488,8 +561,7 @@ def run_live_flow(*, boru_bin: Path, desktop_bin: Path, timeout: float = ACTION_
             _open_friend_requests(owner_window, timeout)
             _send_owner_friend_request(owner_window, recipient_node_id, timeout)
             _accept_friend_request(recipient_window, timeout)
-            friend_marker = RECIPIENT_NAME
-            owner_window.wait_for_token(friend_marker, timeout)
+            friend_marker = _friend_token(owner_window, RECIPIENT_NAME, recipient_node_id, timeout)
         if until == "friend":
             return {"checkpoint": "friend", "distinct_endpoints": True,
                     "owner_endpoint_verified": True, "recipient_endpoint_verified": True}
