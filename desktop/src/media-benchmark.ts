@@ -15,6 +15,12 @@ export type BenchmarkSample = {
   unsupported?: string;
   measurement_started_unix_ms?: number;
   measurement_finished_unix_ms?: number;
+  fixture_bytes?: number;
+  fixture_sha256?: string;
+  first_visible_thumbnail_ms?: number;
+  transfer_upload_ms?: number;
+  transfer_read_ms?: number;
+  transfer_throughput_bytes_per_s?: number;
 };
 
 const percentile = (values: number[], p: number) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.ceil(values.length * p) - 1)] ?? 0;
@@ -63,26 +69,40 @@ async function videoFixture() {
   return new File([bytes], "benchmark.webm", { type: "video/webm" });
 }
 
+async function fixtureSha256(file: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function imageTrial(host: HTMLElement): Promise<Omit<BenchmarkSample, "trial">> {
-  const file = await pngFixture(), times: number[] = [], urls: string[] = []; let ipcBytes = 0;
+  const file = await pngFixture(), fixtureHash = await fixtureSha256(file), times: number[] = [], urls: string[] = []; let ipcBytes = 0;
   const handle = await uploadMedia(file, ({ transferredBytes }) => { ipcBytes = transferredBytes; });
   const measurementStarted = Date.now(), stopResponsiveness = observeResponsiveness(), start = performance.now();
-  for (let i = 0; i < 24; i++) {
+  let firstVisibleMs = 0;
+  for (let i = 0; i < 100; i++) {
     const itemStart = performance.now(), data = await readHandle(handle.handle, file.type);
     ipcBytes += data.bytes;
     const url = URL.createObjectURL(data.blob), image = new Image(); urls.push(url); image.src = url;
     await image.decode(); host.append(image); times.push(performance.now() - itemStart);
+    if (i === 0) {
+      // Two animation frames let the decoded image reach a rendered frame before timing visibility.
+      await frame(); await frame();
+      firstVisibleMs = performance.now() - start;
+    }
   }
   await frame();
   const elapsed = performance.now() - start, measurementFinished = Date.now(), responsive = await stopResponsiveness();
   host.replaceChildren(); urls.forEach(URL.revokeObjectURL);
-  return { workload: "still-image thumbnails (24 PNGs)", method: "<img> + real media_read_chunk opaque handle", measurement_started_unix_ms: measurementStarted, measurement_finished_unix_ms: measurementFinished, elapsed_ms: +elapsed.toFixed(2), throughput_per_s: +(24 * 1000 / elapsed).toFixed(2), item_p50_ms: +percentile(times, .5).toFixed(2), item_p95_ms: +percentile(times, .95).toFixed(2), completed: 24, ipc_payload_bytes: ipcBytes, main_thread_long_tasks: responsive.longTasks, max_responsiveness_gap_ms: responsive.maxGap };
+  return { workload: "still-image thumbnails (100 PNGs)", method: "<img> + real media_read_chunk opaque handle + two-frame visibility marker", measurement_started_unix_ms: measurementStarted, measurement_finished_unix_ms: measurementFinished, elapsed_ms: +elapsed.toFixed(2), throughput_per_s: +(100 * 1000 / elapsed).toFixed(2), item_p50_ms: +percentile(times, .5).toFixed(2), item_p95_ms: +percentile(times, .95).toFixed(2), first_visible_thumbnail_ms: +firstVisibleMs.toFixed(2), fixture_bytes: file.size, fixture_sha256: fixtureHash, completed: 100, ipc_payload_bytes: ipcBytes, main_thread_long_tasks: responsive.longTasks, max_responsiveness_gap_ms: responsive.maxGap };
 }
 
 async function videoTrial(host: HTMLElement): Promise<Omit<BenchmarkSample, "trial">> {
-  const file = await videoFixture(); let uploadBytes = 0;
+  const file = await videoFixture(), fixtureHash = await fixtureSha256(file); let uploadBytes = 0;
+  const measurementStarted = Date.now(), uploadStart = performance.now();
   const handle = await uploadMedia(file, ({ transferredBytes }) => { uploadBytes = transferredBytes; });
-  const measurementStarted = Date.now(), start = performance.now(), stopResponsiveness = observeResponsiveness(), data = await readHandle(handle.handle, file.type);
+  const uploadMs = performance.now() - uploadStart;
+  const start = performance.now(), stopResponsiveness = observeResponsiveness(), readStart = performance.now(), data = await readHandle(handle.handle, file.type);
+  const readMs = performance.now() - readStart;
   const url = URL.createObjectURL(data.blob), video = document.createElement("video");
   video.muted = true; video.playsInline = true; video.src = url; host.replaceChildren(video);
   await new Promise<void>((resolve, reject) => {
@@ -97,7 +117,7 @@ async function videoTrial(host: HTMLElement): Promise<Omit<BenchmarkSample, "tri
   });
   const elapsed = performance.now() - start, measurementFinished = Date.now(), responsive = await stopResponsiveness();
   host.replaceChildren(); URL.revokeObjectURL(url);
-  return { workload: "encoded video playback (WebM VP8, 320x180@24, 2s)", method: "<video> + real media_read_chunk opaque handle", measurement_started_unix_ms: measurementStarted, measurement_finished_unix_ms: measurementFinished, elapsed_ms: +elapsed.toFixed(2), throughput_per_s: +(data.blob.size * 1000 / elapsed).toFixed(2), item_p50_ms: +elapsed.toFixed(2), item_p95_ms: +elapsed.toFixed(2), completed: data.blob.size, ipc_payload_bytes: uploadBytes + data.bytes, main_thread_long_tasks: responsive.longTasks, max_responsiveness_gap_ms: responsive.maxGap };
+  return { workload: "encoded video playback (WebM VP8, 320x180@24, 2s)", method: "<video> + real media_read_chunk opaque handle", measurement_started_unix_ms: measurementStarted, measurement_finished_unix_ms: measurementFinished, elapsed_ms: +elapsed.toFixed(2), throughput_per_s: +(2 * file.size * 1000 / (uploadMs + readMs)).toFixed(2), transfer_upload_ms: +uploadMs.toFixed(2), transfer_read_ms: +readMs.toFixed(2), transfer_throughput_bytes_per_s: +(2 * file.size * 1000 / (uploadMs + readMs)).toFixed(2), item_p50_ms: +elapsed.toFixed(2), item_p95_ms: +elapsed.toFixed(2), fixture_bytes: file.size, fixture_sha256: fixtureHash, completed: data.blob.size, ipc_payload_bytes: uploadBytes + data.bytes, main_thread_long_tasks: responsive.longTasks, max_responsiveness_gap_ms: responsive.maxGap };
 }
 
 async function frameTrial(canvas: HTMLCanvasElement): Promise<Omit<BenchmarkSample, "trial">> {
