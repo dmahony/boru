@@ -451,3 +451,151 @@ async fn friend_lifecycle_commands_enforce_blocking_and_typed_errors() {
         "expected typed DB_ERROR, got {error}"
     );
 }
+
+fn invitation_uri(peer: iroh::PublicKey, display_name: &str) -> String {
+    boru_core::peer_invitation::PeerInvitation::builder()
+        .peer_id(peer)
+        .display_name(display_name)
+        .build()
+        .to_uri()
+        .expect("encode peer invitation")
+}
+
+#[tokio::test]
+async fn accept_invitation_persists_signed_request_before_unavailable_transport() {
+    let harness = common::Harness::new().await;
+    let peer = iroh::SecretKey::from_bytes(&[0xB4; 32]).public();
+    let uri = invitation_uri(peer, "Inviting Peer");
+
+    let response = harness
+        .invoke(
+            "accept_invitation",
+            serde_json::json!({"args":{"invitation": uri.clone()}}),
+        )
+        .expect("a validated invitation is accepted");
+
+    assert_eq!(response["outcome"], "requestSent");
+    assert_eq!(
+        response["persisted"],
+        serde_json::json!(true),
+        "SQLite commit precedes transport"
+    );
+    assert_eq!(response["peerId"], peer.to_string());
+    // The hermetic fixture has no whisper actor, so the transport attempt must
+    // fail *after* persistence and be reported distinctly from it.
+    assert_eq!(response["delivery"], "failed");
+    assert!(
+        response["transportError"].as_str().is_some_and(|message| message.contains("whisper")),
+        "expected an explicit transport error, got {response}"
+    );
+    let request_id = response["requestId"].as_str().expect("request id").to_owned();
+
+    {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+
+        let requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir())
+            .expect("reload durable requests");
+        let request = requests.get(&request_id).expect("durable pending request");
+        assert_eq!(
+            request.status,
+            boru_core::friend_request::FriendRequestStatus::Pending
+        );
+        assert_eq!(request.recipient, peer.to_string());
+
+        let mut requests = requests.clone();
+        let signed = requests
+            .take_pending_signed_message(&request_id)
+            .expect("signed bytes are durable under the request id");
+        let (from, action) = boru_core::contact::SignedContactMessage::verify(&signed, None)
+            .expect("signed payload verifies");
+        assert_eq!(
+            from,
+            runtime.endpoint().id(),
+            "signing must bind to the identity this runtime started"
+        );
+        assert!(matches!(
+            action,
+            boru_core::contact::ContactAction::FriendRequest { .. }
+        ));
+
+        let friends = boru_core::friends::FriendsStore::try_load_from_sqlite(
+            runtime.storage(),
+            runtime.data_dir(),
+        )
+        .expect("reload durable relationships");
+        assert_eq!(
+            friends
+                .get(&boru_core::friends::FriendId::from_public_key(peer))
+                .expect("durable peer record")
+                .relationship,
+            boru_core::friends::FriendRelationship::NotFriend,
+            "an outbound invitation must not establish friendship"
+        );
+
+        assert!(
+            !runtime.data_dir().join("pending_pairings.json").exists(),
+            "the SQLite-first path must not write the pending pairing sidecar"
+        );
+    }
+
+    // Replaying the same invitation must not create or re-send anything.
+    let repeat = harness
+        .invoke(
+            "accept_invitation",
+            serde_json::json!({"args":{"invitation": uri}}),
+        )
+        .expect("replayed invitation is idempotent");
+    assert_eq!(repeat["outcome"], "existingOutgoingRequest");
+    assert_eq!(repeat["requestId"], request_id);
+    assert_eq!(repeat["delivery"], "notRequired");
+}
+
+#[tokio::test]
+async fn accept_invitation_rejects_invalid_self_and_blocked_input() {
+    let harness = common::Harness::new().await;
+
+    let malformed = harness
+        .invoke(
+            "accept_invitation",
+            serde_json::json!({"args":{"invitation":"boru-chat://pair/not-a-payload"}}),
+        )
+        .expect_err("malformed invitation must be rejected");
+    assert!(malformed.contains("INVALID_PARAM"), "got {malformed}");
+
+    let local = {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        runtime.endpoint().id()
+    };
+    let self_uri = invitation_uri(local, "Me");
+    let self_error = harness
+        .invoke(
+            "accept_invitation",
+            serde_json::json!({"args":{"invitation": self_uri}}),
+        )
+        .expect_err("self invitation must be rejected");
+    assert!(self_error.contains("INVALID_PARAM"), "got {self_error}");
+
+    let blocked_peer = iroh::SecretKey::from_bytes(&[0xB5; 32]).public();
+    {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        let mut friends = boru_core::friends::FriendsStore::empty_at(runtime.data_dir());
+        friends.set_relationship(
+            boru_core::friends::FriendId::from_public_key(blocked_peer),
+            boru_core::friends::FriendRelationship::Blocked,
+        );
+        friends
+            .save_to_sqlite(runtime.storage())
+            .expect("persist blocked relationship");
+    }
+    let blocked_uri = invitation_uri(blocked_peer, "Blocked Peer");
+    let blocked_error = harness
+        .invoke(
+            "accept_invitation",
+            serde_json::json!({"args":{"invitation": blocked_uri}}),
+        )
+        .expect_err("blocked peer must be rejected");
+    assert!(blocked_error.contains("BLOCKED_PEER"), "got {blocked_error}");
+}
