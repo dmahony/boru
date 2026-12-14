@@ -1,20 +1,31 @@
 #!/bin/sh
-# Stop only the PIDs this run recorded. Never pkill by name.
+# Stop only the processes this run started for display :107 / ports 4981:4984.
+# Never pkill by name: match the exact port pair / display in the command line.
 set -u
 RUN=/media/4TBA/boru-build/brt065-run-t62a3aa51
-for name in driver xvfb; do
-  pidfile="$RUN/$name.pid"
-  [ -f "$pidfile" ] || continue
-  pid=$(cat "$pidfile")
+
+# Kill the recorded wrapper first (may be dbus-run-session), then the actual
+# driver processes by exact port binding, then Xvfb.
+if [ -f "$RUN/driver.pid" ]; then
+  pid=$(cat "$RUN/driver.pid")
   case "$pid" in
-    ''|*[!0-9]*) echo "skip $name: bad pid '$pid'"; continue ;;
+    ''|*[!0-9]*) echo "skip driver wrapper: bad pid '$pid'" ;;
+    *) kill "$pid" 2>/dev/null && echo "stopped driver wrapper pid $pid" ;;
   esac
-  if kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null && echo "stopped $name pid $pid"
-  else
-    echo "$name pid $pid already gone"
-  fi
+fi
+
+for pid in $(ps -eo pid=,cmd= | grep -E 'tauri-driver .*--port 4981 --native-port 4984|WebKitWebDriver --port=4984 ' | grep -v grep | awk '{print $1}'); do
+  kill "$pid" 2>/dev/null && echo "stopped driver process pid $pid"
 done
+
+if [ -f "$RUN/xvfb.pid" ]; then
+  pid=$(cat "$RUN/xvfb.pid")
+  case "$pid" in
+    ''|*[!0-9]*) echo "skip xvfb: bad pid '$pid'" ;;
+    *) kill "$pid" 2>/dev/null && echo "stopped xvfb pid $pid" ;;
+  esac
+fi
+
 sleep 1
 echo "listeners after stop:"
 ss -ltn | grep -E ":4981 |:4984 " || echo "  port pair 4981/4984 closed"

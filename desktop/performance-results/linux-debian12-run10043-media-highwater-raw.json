@@ -1,0 +1,54 @@
+{
+  "run": "run10043-media-highwater-repeat",
+  "host": "DEBSRV Debian 12 x86_64",
+  "build_revision": "0d021779e0e9562c99c06b5bb3a2e6dfa1782189",
+  "artifact_sha256": "6f94b89e25012260710a27af6dfb6fc035c62783a9cd1a08d434659db407a163",
+  "profile": "isolated seeded run10043 profile",
+  "measurement": "Fifth 88,824-byte WebM upload/read/playback trial in a 5-trial media suite; process-tree memory observations sampled at approximately 100 ms after a 60-second warm-up.",
+  "fixture": {
+    "file": "desktop/public/media-benchmark.webm",
+    "size_bytes": 88824,
+    "sha256": "93f17db47fa2679e316541fb8b28d8d4888ae4d1e95a51775cc78e0ae8f246fc"
+  },
+  "video_trial": {
+    "trial": 5,
+    "measurement_started_unix_ms": 1797234629342,
+    "measurement_finished_unix_ms": 1797234631384,
+    "completed_bytes": 88824,
+    "ipc_payload_bytes": 177648,
+    "elapsed_ms_including_playback": 2042,
+    "max_responsiveness_gap_ms": 8
+  },
+  "pre_suite_process_tree_baseline": {
+    "rss_kib": 471204,
+    "pss_kib": 292531
+  },
+  "selected_raw_process_tree_samples": [
+    {"unix_ms":1797234629382,"rss_kib":609544,"pss_kib":369699},
+    {"unix_ms":1797234629512,"rss_kib":609576,"pss_kib":431690},
+    {"unix_ms":1797234629600,"rss_kib":609244,"pss_kib":431242},
+    {"unix_ms":1797234629710,"rss_kib":608904,"pss_kib":430902},
+    {"unix_ms":1797234629798,"rss_kib":608772,"pss_kib":430774},
+    {"unix_ms":1797234629912,"rss_kib":608752,"pss_kib":430754},
+    {"unix_ms":1797234629999,"rss_kib":608264,"pss_kib":430270},
+    {"unix_ms":1797234630116,"rss_kib":608216,"pss_kib":430238},
+    {"unix_ms":1797234630196,"rss_kib":607968,"pss_kib":429990},
+    {"unix_ms":1797234630316,"rss_kib":607968,"pss_kib":429994},
+    {"unix_ms":1797234630396,"rss_kib":607968,"pss_kib":430018},
+    {"unix_ms":1797234630491,"rss_kib":607736,"pss_kib":429787},
+    {"unix_ms":1797234630616,"rss_kib":607736,"pss_kib":429784},
+    {"unix_ms":1797234630691,"rss_kib":607580,"pss_kib":429628},
+    {"unix_ms":1797234630819,"rss_kib":607580,"pss_kib":429630},
+    {"unix_ms":1797234630893,"rss_kib":607580,"pss_kib":429631},
+    {"unix_ms":1797234631010,"rss_kib":607576,"pss_kib":429624},
+    {"unix_ms":1797234631085,"rss_kib":607576,"pss_kib":429624},
+    {"unix_ms":1797234631217,"rss_kib":607560,"pss_kib":429610},
+    {"unix_ms":1797234631291,"rss_kib":607560,"pss_kib":429610}
+  ],
+  "peak_in_trial_rss_kib": 609576,
+  "peak_in_trial_pss_kib": 431690,
+  "rss_increase_mib": 135.1328125,
+  "pss_increase_mib": 135.8974609375,
+  "measurement_scope_note": "Selected raw window values from the dense repeat's observed output; the complete 187-row dense-repeat series was not separately archived. The subsequent two-frame-visibility verification run has its complete 187-row trace in linux-debian12-run10043-media-visibility-raw.json and stayed below the 128 MiB increase. Preserve this earlier >128 MiB excursion as a FAIL requiring repeat/triage, not as a pass.",
+  "verdict": "FAIL: earlier observed RSS and PSS increase exceeded the 128 MiB limit."
+}

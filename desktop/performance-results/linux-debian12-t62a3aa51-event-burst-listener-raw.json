@@ -1,0 +1,318 @@
+{
+  "run_id": "run-t62a3aa51-full",
+  "task": "t_62a3aa51",
+  "host_os": "Debian GNU/Linux 12 x86_64",
+  "source_revision": "2c7a8181ad74929abc1ed2e20653ec6fd48aa0f5",
+  "artifact": "/media/4TBA/boru-build/work-target-3/release/boru-desktop",
+  "artifact_sha256": "5dbf6ac11b77d8868bb9c911b7a39904f04e332a96909bd52e98e0bdf7c2da29",
+  "profile": "/media/4TBA/boru-build/brt065-run-t62a3aa51/data/computer.iroh.boru.desktop",
+  "render_backend": "Xvfb :107; WebKitGTK/Wry; tauri-driver/WebKitWebDriver 4981/4984",
+  "method": {
+    "route_cycles": "actual UI: Shared media -> Chats -> click seeded room -> wait for benchmark-message-10000",
+    "event_burst": "1,000 boru://ui-event notices injected through window.__TAURI_INTERNALS__.runCallback into the live renderer SubscriptionManager chain; not a native Rust emit",
+    "percentile_method": "nearest-rank sorted[ceil(p*n)-1]"
+  },
+  "steps": {
+    "session_created": true,
+    "profile_opened": true,
+    "page_text": "B\nBoru\n0d6d452a7fba60ae0e9128358cd61597b7444771e4f330b32fefc1da8389f8b2\nConnected\nWORKSPACE\n\n\u25c9\nChats\n\n\u25a7\nShared media\n\n\u2699\nSettings\nConnected to Boru\nBORU \u00b7 PEER-TO-PEER\n\nWelcome back\n\nYour conversations and network, at a glance.\n\nconnected\nOpen conversations \u2192Share a file \u2192\nPeople & conversations\n\n0\nDirect conversations\n\n1 rooms \u00b7 0 unread\nNetwork health\n\n\u2014\nConnected peer count unavailable\n\nRelay \u00b7 https://usw1-1.relay.n0.iroh.link./\nFile transfers\n\n0\nIn progress\n\n0 active/recent transfer records\nTunnels\n\n\u2014\nTunnel service snapshot unavailable\n\nNo tunnel count is shown until the shared runtime projection is available.\nRecent activity\n\nNo recent activity yet.\n\nScreen sharing\n\nSender quality \nShare with contact Start sharing\nStop sharing\nCould not listen for screen-share sessions.\n\nRooms\n\n\nBRT-",
+    "warmup_seconds": 60,
+    "session_deleted": true
+  },
+  "status": "COMPLETE",
+  "errors": [],
+  "webdriver_session": "ce0e58a6-494a-45b2-8a76-7d99e5477906",
+  "listener_baseline": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 5,
+    "commandCount": 5,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 64,
+      "p99": 64,
+      "p50": 7.000000000000028
+    },
+    "eventQueuePeak": 0
+  },
+  "snapshot_before_cycles": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 5,
+    "commandCount": 5,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 64,
+      "p99": 64,
+      "p50": 7.000000000000028
+    },
+    "eventQueuePeak": 0
+  },
+  "route_cycles": {
+    "count": 20,
+    "seconds": [
+      0.31171237607486546,
+      0.3343290511984378,
+      0.33436774113215506,
+      0.32805725489743054,
+      0.32825332786887884,
+      0.3338479110971093,
+      0.3047888330183923,
+      0.3422832740470767,
+      0.3256535208784044,
+      0.3353624539449811,
+      0.30075933900661767,
+      0.32294585299678147,
+      0.33473666897043586,
+      0.3219895060174167,
+      0.3248001830652356,
+      0.3360006690490991,
+      0.32801798405125737,
+      0.3307889101561159,
+      0.32778535783290863,
+      0.3161396300420165
+    ],
+    "listener_count_after_each_cycle": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "listener_count_values": [
+      1
+    ]
+  },
+  "snapshot_after_2s": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 145,
+    "commandCount": 145,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 37.999999999992724,
+      "p99": 61.00000000001455,
+      "p50": 10.000000000007276
+    },
+    "eventQueuePeak": 0
+  },
+  "snapshot_after_5s": {
+    "eventBacklogDepth": 0,
+    "commandSampleCount": 145,
+    "commandCount": 145,
+    "eventQueueDepth": 0,
+    "subscriptionListenerCount": 1,
+    "eventBacklogPeak": 0,
+    "commandLatencyMs": {
+      "p95": 37.999999999992724,
+      "p99": 61.00000000001455,
+      "p50": 10.000000000007276
+    },
+    "eventQueuePeak": 0
+  },
+  "listener_reset": {
+    "baseline": 1,
+    "after_cycles": 1,
+    "returned_to_baseline": true
+  },
+  "cursor_before_burst": {
+    "revision": 75,
+    "ok": true,
+    "epoch": "0d6d452a7fba60ae0e9128358cd61597b7444771e4f330b32fefc1da8389f8b2:1797246968323226821"
+  },
+  "event_callback_discovery": {
+    "ok": true,
+    "probes": [
+      {
+        "raw": 3470312035,
+        "id": "3470312035",
+        "depth": 1
+      },
+      {
+        "raw": 3023801830,
+        "id": "3023801830",
+        "depth": 0
+      },
+      {
+        "raw": 2150150182,
+        "id": "2150150182",
+        "depth": 0
+      },
+      {
+        "raw": 2957514738,
+        "id": "2957514738",
+        "depth": 0
+      },
+      {
+        "raw": 858090079,
+        "id": "858090079",
+        "depth": 0
+      },
+      {
+        "raw": 4112448048,
+        "id": "4112448048",
+        "depth": 0
+      },
+      {
+        "raw": 2557097452,
+        "id": "2557097452",
+        "depth": 0
+      },
+      {
+        "raw": 1449011225,
+        "id": "1449011225",
+        "depth": 0
+      },
+      {
+        "raw": 1548284492,
+        "id": "1548284492",
+        "depth": 0
+      },
+      {
+        "raw": 3639746817,
+        "id": "3639746817",
+        "depth": 0
+      },
+      {
+        "raw": 2290976153,
+        "id": "2290976153",
+        "depth": 0
+      },
+      {
+        "raw": 4283610853,
+        "id": "4283610853",
+        "depth": 0
+      },
+      {
+        "raw": 3489081769,
+        "id": "3489081769",
+        "depth": 0
+      },
+      {
+        "raw": 210794139,
+        "id": "210794139",
+        "depth": 0
+      },
+      {
+        "raw": 3917111084,
+        "id": "3917111084",
+        "depth": 0
+      },
+      {
+        "raw": 3088779491,
+        "id": "3088779491",
+        "depth": 0
+      },
+      {
+        "raw": 1969705673,
+        "id": "1969705673",
+        "depth": 0
+      },
+      {
+        "raw": 2444152746,
+        "id": "2444152746",
+        "depth": 0
+      },
+      {
+        "raw": 1257079464,
+        "id": "1257079464",
+        "depth": 0
+      },
+      {
+        "raw": 492221578,
+        "id": "492221578",
+        "depth": 0
+      },
+      {
+        "raw": 339496515,
+        "id": "339496515",
+        "depth": 0
+      },
+      {
+        "raw": 2829124126,
+        "id": "2829124126",
+        "depth": 0
+      }
+    ],
+    "hits": [
+      3470312035
+    ],
+    "ids": [
+      "3470312035",
+      "3023801830",
+      "2150150182",
+      "2957514738",
+      "858090079",
+      "4112448048",
+      "2557097452",
+      "1449011225",
+      "1548284492",
+      "3639746817",
+      "2290976153",
+      "4283610853",
+      "3489081769",
+      "210794139",
+      "3917111084",
+      "3088779491",
+      "1969705673",
+      "2444152746",
+      "1257079464",
+      "492221578",
+      "339496515",
+      "2829124126"
+    ]
+  },
+  "discovery_settle_depth": 0,
+  "event_burst": {
+    "requested_events": 1000,
+    "callback_id": 3470312035,
+    "peak_backlog_depth": 1000,
+    "depth_immediately_after_sync_injection": 1000,
+    "synchronous_injection_ms": 3,
+    "event_queue_peak": 0,
+    "command_count_after_injection": 0,
+    "command_sample_count_after_injection": 0
+  },
+  "event_burst_drain": {
+    "drained_to_zero": true,
+    "drain_ms": 17129.000000000015,
+    "final": {
+      "started": 75447,
+      "backlogPeak": 1000,
+      "commandCount": 4994,
+      "listenerCount": 1,
+      "now": 92576.00000000001,
+      "commandLatencyMs": {
+        "p95": 8,
+        "p99": 15,
+        "p50": 5
+      },
+      "depth": 0
+    }
+  },
+  "event_backlog_verdict": {
+    "budget": "peak backlog <= 1,000 and drains within 5 s",
+    "peak_ok": true,
+    "drain_ok": false,
+    "result": "FAIL",
+    "scope": "renderer SubscriptionManager chain in the live WebView; native Rust event emission not included"
+  }
+}

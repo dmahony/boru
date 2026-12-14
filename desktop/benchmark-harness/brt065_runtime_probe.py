@@ -90,12 +90,12 @@ const snapshotFor = (id) => {
     if (callbacks instanceof Map) internals.runCallback(id, { event: 'boru://ui-event', id: 1, payload: { epoch: 'probe', revision: 1, eventId: 'probe:1' } });
     else callbacks[id]({ event: 'boru://ui-event', id: 1, payload: { epoch: 'probe', revision: 1, eventId: 'probe:1' } });
   } catch (error) {
-    return { id: String(id), threw: String(error) };
+    return { id: String(id), raw: id, threw: String(error) };
   }
-  return { id: String(id), depth: diagnostics.snapshot().eventBacklogDepth };
+  return { id: String(id), raw: id, depth: diagnostics.snapshot().eventBacklogDepth };
 };
 const probes = ids.map(snapshotFor);
-const hits = probes.filter(p => (p.depth || 0) > 0).map(p => p.id);
+const hits = probes.filter(p => (p.depth || 0) > 0).map(p => p.raw);
 return { ok: hits.length === 1, ids: ids.map(String), probes, hits };
 """
 
@@ -229,6 +229,13 @@ def run() -> dict:
         evidence["webdriver_session"] = session
         evidence["steps"]["session_created"] = True
 
+        wait_for(
+            session,
+            "return !!document.querySelector('nav[aria-label=\"Room navigation\"]') || Array.from(document.querySelectorAll('button')).some(b => (b.textContent || '').includes('Open profile'));",
+            "startup screen",
+            timeout=120,
+        )
+
         if execute(session, JS_PROFILE_BUTTON):
             if not execute(session, JS_CLICK_TEXT, ["Open profile"]):
                 raise ProbeError("could not click the Open profile button")
@@ -236,7 +243,6 @@ def run() -> dict:
         else:
             evidence["steps"]["profile_opened"] = False
             evidence["steps"]["profile_note"] = "no Open profile button; startup state likely already selected a profile"
-
         wait_for(session, JS_WORKSPACE, "workspace navigation")
         wait_for(session, JS_ROOM_BUTTON, "seeded room button")
         time.sleep(3)
@@ -313,7 +319,7 @@ def run() -> dict:
                 "command_sample_count_after_injection": burst["commandSampleCount"],
             }
 
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + 45.0
             poll = None
             while time.monotonic() < deadline:
                 poll = execute(session, JS_POLL_DEPTH)
@@ -340,6 +346,20 @@ def run() -> dict:
     except Exception as error:  # noqa: BLE001 - the JSON must record the failure
         evidence["errors"].append(str(error))
         evidence["status"] = "FAILED"
+        if session:
+            try:
+                evidence["steps"]["failure_page_text"] = execute(session, JS_PAGE_TEXT)
+                evidence["steps"]["failure_buttons"] = execute(
+                    session,
+                    "return Array.from(document.querySelectorAll('button')).map(b => (b.textContent || '').trim()).filter(Boolean).slice(0, 30);",
+                )
+                evidence["steps"]["failure_snapshot"] = execute(session, JS_SNAPSHOT)
+                evidence["steps"]["failure_html"] = execute(
+                    session,
+                    "return document.body ? document.body.innerHTML.slice(0, 2000) : '';",
+                )
+            except Exception as inner:  # noqa: BLE001
+                evidence["errors"].append(f"failure diagnostics unavailable: {inner}")
     finally:
         if session:
             try:
