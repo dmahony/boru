@@ -1,0 +1,63 @@
+{
+  "run_id": "10043",
+  "host": "DEBSRV",
+  "os": "Debian GNU/Linux 12 x86_64",
+  "source_revision": "581cb04ec3df5eff2aef38df783973fa3b1ede1e",
+  "artifact": "/media/4TBA/boru-build/work-target-1/release/boru-desktop",
+  "artifact_sha256": "4aef0e94cdf6cb41991e07c6a8626f0a46004cb113ef5a8f6a80a64df24a4dcb",
+  "render_backend": "Xvfb :102, 1440x1000x24; WebKitGTK/Wry; tauri-driver 4931/WebKitWebDriver 4934",
+  "profile": "/media/4TBA/boru-build/brt065-run10043/data/computer.iroh.boru.desktop (fresh disposable profile)",
+  "webdriver_session": "137f653c-552b-44b9-9473-86ab11c1a46f",
+  "fixture": {
+    "room": "BRT-065 benchmark room",
+    "topic": "a1 repeated 32 bytes",
+    "signed_message_rows": 10000,
+    "message_store_db_path": "/media/4TBA/boru-build/brt065-run10043/data/computer.iroh.boru.desktop/message_store.db",
+    "message_store_db_bytes": 7258112,
+    "message_store_db_sha256_after_ui_run": "7dce8f8882625f52eeea6e4e0be89fb2d62a140a2f96e9e99af43c2be25ab7fd",
+    "seeder_verification": "DesktopRuntime/ConversationStore/MessageStore APIs; count_signed_messages_for_topic=10000; production get_messages_keyset returned first row"
+  },
+  "ui_room_verification": {
+    "result": "PASS: selected room rendered benchmark-message-09951 through benchmark-message-10000; 50 message article nodes visible; app reported Connected",
+    "important_limit": "The actual UI open_room command/page returns only 50 rows; no scroll-triggered pagination handler was found in RoomView. Therefore this is NOT a 10k-message scrolling workload and cannot pass the 10k scroll budget."
+  },
+  "route_open_close_cycles": {
+    "count": 20,
+    "method": "WebDriver actual room-nav open/back; warmed selected-room baseline after 60 s session warm-up; read /proc/<pid>/status VmRSS; 150 ms after close. Wall times monotonic. Xvfb :103; session 1966186a-1ff1-4f5e-9fb8-4c70bbd952e1.",
+    "percentile_method": "nearest rank: sorted[ceil(p*n)-1]",
+    "warmup_seconds": 60,
+    "baseline_rss_kib": 226684,
+    "open_to_visible_seconds": [0.084994,0.068135,0.091111,0.077380,0.079779,0.092805,0.074658,0.062764,0.089480,0.070584,0.070017,0.065593,0.062827,0.086998,0.060786,0.065089,0.060658,0.085895,0.096308,0.064300],
+    "open_to_visible_p95_seconds": 0.092805,
+    "open_to_visible_max_seconds": 0.096308,
+    "rss_open_kib": [227052,227040,227000,227040,227156,227052,226980,227028,227056,227028,227088,227040,227016,227108,227132,227100,227168,227168,227024,227080],
+    "rss_after_close_kib": [226952,227108,226896,227092,227136,226984,227096,227060,227100,227064,227112,227068,227092,227108,227112,227108,227144,226956,227024,227096],
+    "rss_after_cycle20_kib": 227096,
+    "post_cycle_growth_kib": 412,
+    "post_cycle_growth_mib": 0.40234375,
+    "listener_subscription_counts": "NOT MEASURED; live registry count is not exposed by current app instrumentation"
+  },
+  "scrolling": {
+    "attempted": "3 full top-to-bottom-and-back sweeps of the rendered 50-message list, scrolling by 50 px per requestAnimationFrame",
+    "frames_sampled": 486,
+    "rendered_message_nodes": 50,
+    "scroll_height_px": 4480,
+    "client_height_px": 440,
+    "observed_frame_interval_p95_ms": 17,
+    "observed_frame_interval_p99_ms": 17,
+    "observed_max_frame_interval_ms": 68,
+    "observed_frame_intervals_over_250ms": 0,
+    "status": "NOT RUN for the required 10k-message UI workload: only 50 messages render and no older-page scrolling mechanism exists. The 50-message exploratory run is not a substitute/pass."
+  },
+  "unavailable_rows": {
+    "cold_start_minimum_5": "NOT RUN: only one WebDriver app launch; no 5-run series",
+    "warm_start_minimum_10": "NOT RUN",
+    "representative_room_idle_5min": "NOT RUN; prior run10031 connecting-view idle series remains context-limited",
+    "thumbnail_fixture_and_burst_100": "NOT RUN; no fixed documented local media fixture identified",
+    "large_transfer_fixture": "NOT RUN; no qualifying >=1 GiB or largest documented fixture",
+    "live_command_event_latency_and_backlog": "NOT RUN; existing frontend instrumentation tests exist, but no live instrumented command/event diagnostic is exposed",
+    "matched_iced_tauri": "NOT RUN",
+    "windows_macos": "NOT RUN"
+  },
+  "cleanup": "WebDriver session DELETE returned null; task-owned driver/WebKitDriver/Xvfb were stopped; display :102 and ports 4931/4934 verified closed. Disposable profile retained on DEBSRV for evidence and is not a user profile."
+}
