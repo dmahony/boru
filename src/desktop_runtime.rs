@@ -2403,6 +2403,19 @@ mod tests {
                 ..
             })
         ));
+
+        let declined = WhisperEvent::Control {
+            from: peer,
+            content: signed_control(&signer, &ContactAction::FriendRequestRejected),
+        };
+        let projected = project_whisper_event(&declined, &mut window);
+        assert!(matches!(
+            projected.first(),
+            Some(UiEvent::ContactControl {
+                from,
+                action: ContactAction::FriendRequestRejected,
+            }) if *from == peer
+        ));
     }
 
     /// The duplicate window is bounded: it never grows past its capacity.
