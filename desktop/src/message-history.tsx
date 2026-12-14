@@ -40,12 +40,13 @@ export function MessageHistory({ conversationId, messages, selfId, loading, load
   const [viewport, setViewport] = useState(0);
   const scrollFrame = useRef<number | undefined>(undefined);
   const measuredFrame = useRef<number | undefined>(undefined);
+  const viewportRef = useRef({ top: 0, atBottom: true });
   const loadOlder = useRef(onLoadOlder);
   const olderState = useRef({ hasOlder, loadingOlder });
   loadOlder.current = onLoadOlder;
   olderState.current = { hasOlder, loadingOlder };
   // Pre-update metrics used to anchor the viewport when rows are prepended.
-  const previous = useRef({ conversationId, firstId: null as string | null, count: messages.length, height: 0, top: 0 });
+  const previous = useRef({ conversationId, firstId: null as string | null, count: messages.length });
 
   const rows = useMemo(() => messages.map(message => heights.current.get(message.id) ?? ESTIMATED_MESSAGE_HEIGHT), [messages, measured]);
   const geometry = messageWindow(rows, scrollTop, viewport || VIEWPORT_FALLBACK_PX);
@@ -70,6 +71,10 @@ export function MessageHistory({ conversationId, messages, selfId, loading, load
   const onScroll = useCallback(() => {
     const element = container.current;
     if (!element) return;
+    // Synchronous copy: the layout effect needs the reader's position from
+    // before the next commit, not the last animation frame.
+    viewportRef.current.top = element.scrollTop;
+    viewportRef.current.atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - STICK_TO_BOTTOM_PX;
     if (scrollFrame.current === undefined) {
       scrollFrame.current = requestAnimationFrame(() => {
         scrollFrame.current = undefined;
@@ -106,11 +111,13 @@ export function MessageHistory({ conversationId, messages, selfId, loading, load
       // Older rows were added above the reader: keep the anchor row in place.
       let added = 0;
       for (let index = 0; index < messages.length - before.count; index += 1) added += heights.current.get(messages[index].id) ?? ESTIMATED_MESSAGE_HEIGHT;
-      element.scrollTop = before.top + added;
-    } else if (messages.length > before.count && before.top + element.clientHeight >= before.height - STICK_TO_BOTTOM_PX) {
+      element.scrollTop = viewportRef.current.top + added;
+    } else if (messages.length > before.count && viewportRef.current.atBottom) {
       element.scrollTop = element.scrollHeight;
     }
-    previous.current = { conversationId, firstId: messages[0]?.id ?? null, count: messages.length, height: element.scrollHeight, top: element.scrollTop };
+    viewportRef.current.top = element.scrollTop;
+    viewportRef.current.atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - STICK_TO_BOTTOM_PX;
+    previous.current = { conversationId, firstId: messages[0]?.id ?? null, count: messages.length };
   }, [conversationId, messages]);
 
   const self = selfId;
