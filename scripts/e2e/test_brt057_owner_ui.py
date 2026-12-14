@@ -1,0 +1,184 @@
+import io
+import unittest
+from unittest import mock
+
+from scripts.e2e import brt057_owner_ui as ui
+
+
+def tsv(*lines):
+    """Build a minimal Tesseract TSV (level 5 words) from (text, left, top, conf) rows.
+
+    A row whose text contains spaces is emitted as consecutive words so label
+    matching sees the same word sequence Tesseract would produce.
+    """
+    header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+    body = []
+    for index, line in enumerate(lines):
+        for text, left, top, conf in line:
+            cursor = left
+            for word_index, word in enumerate(text.split()):
+                width = max(1, len(word) * 8)
+                body.append(
+                    f"5\t1\t1\t1\t{index + 1}\t{word_index + 1}\t{cursor}\t{top}\t"
+                    f"{width}\t12\t{conf}\t{word}\n")
+                cursor += width + 8
+    return header + "".join(body)
+
+
+class MatchingTests(unittest.TestCase):
+    def test_label_requires_unique_high_confidence_match(self):
+        text = tsv([("Send", 100, 50, 96.0)])
+        self.assertEqual(ui.locate_label(text, "Send"), (100, 50, 132, 62))
+
+    def test_label_absent_fails_closed(self):
+        with self.assertRaises(ui.OwnerUiError):
+            ui.locate_label(tsv([("Send", 10, 10, 99.0)]), "Accept")
+
+    def test_ambiguous_label_fails_closed(self):
+        text = tsv([("Create Group", 10, 10, 99.0)], [("Create Group", 10, 400, 99.0)])
+        with self.assertRaises(ui.OwnerUiError):
+            ui.locate_label(text, "Create Group")
+
+    def test_low_confidence_label_fails_closed(self):
+        with self.assertRaises(ui.OwnerUiError):
+            ui.locate_label(tsv([("Send", 10, 10, 40.0)]), "Send")
+
+    def test_token_matches_multi_word_control_with_punctuation(self):
+        text = tsv([("Peer", 20, 40, 95.0), ("public", 60, 40, 95.0),
+                    ("key...", 120, 40, 95.0)])
+        self.assertEqual(ui.locate_token(text, "peerpublickey"), (20, 40, 120 + 48, 52))
+
+    def test_token_absent_or_repeated_fails_closed(self):
+        with self.assertRaises(ui.OwnerUiError):
+            ui.locate_token(tsv([("Group", 10, 10, 99.0)]), "brt057recipient")
+        repeated = tsv([("brt057recipient", 5, 10, 99.0)], [("brt057recipient", 5, 300, 99.0)])
+        with self.assertRaises(ui.OwnerUiError):
+            ui.locate_token(repeated, "brt057recipient")
+
+    def test_token_requires_bounded_length(self):
+        with self.assertRaises(ui.OwnerUiError):
+            ui.locate_token(tsv([("abc", 1, 1, 99.0)]), "abc")
+
+
+class WindowTests(unittest.TestCase):
+    RECT = (100, 50, 400, 300)
+
+    def setUp(self):
+        self.window = ui.OwnerWindow(":321", 4242, timeout=1)
+        self.captured = (b"\x89PNG\r\n\x1a\nfake", self.RECT)
+
+    def test_find_maps_scaled_band_coordinates_to_window_relative(self):
+        rows = tsv([("New Chat", 200, 60, 99.0)])  # 2.0x scaled band coordinates
+
+        def fake_ocr(png, crop, scales, psm, threshold=None):
+            inside = crop[1] == 50  # first band starts at the window origin
+            return [{"scale": 2.0, "tsv": rows if inside else ""}]
+
+        with mock.patch.object(self.window, "capture", return_value=self.captured), \
+             mock.patch.object(self.window, "geometry", return_value=("1", self.RECT)), \
+             mock.patch.object(ui, "ocr_word_boxes", side_effect=fake_ocr):
+            self.assertEqual(self.window.find("New Chat"), (116, 33))
+
+    def test_find_scopes_to_requested_sub_rectangle(self):
+        rows = tsv([("Groups", 0, 160, 99.0)])
+
+        def fake_ocr(png, crop, scales, psm, threshold=None):
+            return [{"scale": 4.0, "tsv": rows if crop[1] == 116 else ""}]
+
+        with mock.patch.object(self.window, "capture", return_value=self.captured), \
+             mock.patch.object(self.window, "geometry", return_value=("1", self.RECT)), \
+             mock.patch.object(ui, "ocr_word_boxes", side_effect=fake_ocr) as ocr:
+            point = self.window._locate(lambda text: ui.locate_label(text, "Groups"), "Groups",
+                                        offset=(0, 90), size=(150, 130), scales=(4.0,))
+        self.assertEqual(point, (6, 107))
+        self.assertEqual(ocr.call_args[0][1], [100, 116, 150, 178])
+
+    def test_find_rejects_label_outside_owned_window(self):
+        rows = tsv([("Send", 4000, 4000, 99.0)])
+        with mock.patch.object(self.window, "capture", return_value=self.captured), \
+             mock.patch.object(self.window, "geometry", return_value=("1", self.RECT)), \
+             mock.patch.object(ui, "ocr_word_boxes", return_value=[{"scale": 1.0, "tsv": rows}]):
+            with self.assertRaises(ui.OwnerUiError):
+                self.window.find("Send")
+
+    def test_find_right_of_scopes_to_the_anchor_row(self):
+        anchor = (10, 100, 210, 112)  # verified input/placeholder box
+        rows = tsv([("Send", 60, 10, 97.0)])  # 3.0x coordinates inside the strip
+
+        def fake_ocr(png, crop, scales, psm, threshold=None):
+            return [{"scale": 3.0, "tsv": rows}]
+
+        with mock.patch.object(self.window, "capture", return_value=self.captured), \
+             mock.patch.object(self.window, "geometry", return_value=("1", self.RECT)), \
+             mock.patch.object(self.window, "find_box", return_value=anchor), \
+             mock.patch.object(ui, "ocr_word_boxes", side_effect=fake_ocr) as ocr:
+            point = self.window.find_right_of("peerpublickey", "Send")
+        # strip starts just right of the anchor and spans the anchor row
+        self.assertEqual(ocr.call_args[0][1], [100 + 214, 50 + 94, 400 - 214, 24])
+        self.assertEqual(point, (239, 99))
+
+    def test_dialog_action_is_scoped_to_the_cancel_row(self):
+        with mock.patch.object(self.window, "find_right_of",
+                               return_value=(300, 400)) as lookup, \
+             mock.patch.object(self.window, "click") as click:
+            self.assertEqual(self.window.click_dialog_action("Create Group"), (300, 400))
+        lookup.assert_called_once_with("Cancel", "Create Group", threshold=None)
+        click.assert_called_once_with(300, 400)
+
+    def test_click_refuses_points_outside_owned_window(self):
+        with mock.patch.object(self.window, "geometry", return_value=("123", (0, 0, 100, 100))), \
+             mock.patch.object(ui, "_run") as run:
+            with self.assertRaises(ui.OwnerUiError):
+                self.window.click(500, 10)
+        run.assert_not_called()
+
+    def test_typed_value_travels_on_stdin_not_argv(self):
+        with mock.patch.object(self.window, "geometry", return_value=("123", (0, 0, 100, 100))), \
+             mock.patch.object(ui, "_run", return_value=mock.Mock()) as run:
+            self.window.type_text("secret-peer-key")
+        typed = run.call_args_list[-1]
+        self.assertNotIn("secret-peer-key", " ".join(typed[0][0]))
+        self.assertEqual(typed[1]["stdin"], b"secret-peer-key")
+
+    def test_overlong_or_empty_text_input_is_rejected(self):
+        with self.assertRaises(ui.OwnerUiError):
+            self.window.type_text("")
+        with self.assertRaises(ui.OwnerUiError):
+            self.window.type_text("x" * 4097)
+
+    def test_clipboard_is_bounded_and_in_memory(self):
+        completed = mock.Mock(stdout=b"boru://invite?ticket=abc")
+        with mock.patch.object(ui, "_run", return_value=completed) as run:
+            self.assertEqual(self.window.clipboard(), "boru://invite?ticket=abc")
+        self.assertNotIn("boru://invite", " ".join(run.call_args[0][0]))
+
+    def test_rail_centers_are_derived_from_the_capture(self):
+        from PIL import Image
+
+        image = Image.new("L", (200, 300), 240)
+        for top in (50, 100):
+            for y in range(top, top + 20):
+                for x in range(20, 40):
+                    image.putpixel((x, y), 30)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        with mock.patch.object(self.window, "capture",
+                               return_value=(buffer.getvalue(), (0, 0, 200, 300))):
+            self.assertEqual(self.window._rail_icon_centers(), [59, 109])
+
+    def test_ocr_dispatch_prefers_configured_bridge(self):
+        with mock.patch.dict("os.environ", {"BORU_OCR_ENDPOINT": "127.0.0.1:9000"}), \
+             mock.patch.object(ui, "_ocr_remote", return_value=[{"scale": 1.0, "tsv": ""}]) as remote, \
+             mock.patch.object(ui, "_ocr_local") as local:
+            ui.ocr_word_boxes(b"png", [0, 0, 1, 1])
+        remote.assert_called_once()
+        local.assert_not_called()
+
+    def test_ocr_dispatch_rejects_malformed_endpoint(self):
+        with mock.patch.dict("os.environ", {"BORU_OCR_ENDPOINT": "not-an-endpoint"}):
+            with self.assertRaises(ui.OwnerUiError):
+                ui.ocr_word_boxes(b"png", [0, 0, 1, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()
