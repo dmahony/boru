@@ -119,6 +119,7 @@ describe("event backlog and listener accounting", () => {
   });
 
   it("measures a 1,000-event burst backlog and drains within 5 s", async () => {
+    (invoke as unknown as Mock).mockClear();
     const unsubscribe = appSubscriptions.subscribe(() => {});
     await vi.waitFor(() => expect(snapshotCalls).toBe(1));
 
@@ -136,6 +137,10 @@ describe("event backlog and listener accounting", () => {
     const drainMs = performance.now() - started;
     expect(instrumentationSnapshot().eventBacklogDepth).toBe(0);
     expect(drainMs).toBeLessThanOrEqual(5000);
+    // The contiguous burst is handled as one replay/snapshot batch, not one
+    // pair of IPC calls per notice.
+    expect(snapshotCalls).toBeLessThanOrEqual(3);
+    expect((invoke as unknown as Mock).mock.calls.filter(([command]) => command === "replay_ui_events").length).toBeLessThanOrEqual(1);
 
     unsubscribe();
     await vi.waitFor(() => expect(instrumentationSnapshot().subscriptionListenerCount).toBe(0));

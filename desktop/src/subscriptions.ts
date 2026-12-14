@@ -25,7 +25,9 @@ class SubscriptionManager {
   private unlisten?: UnlistenFn;
   private generation = 0;
   private cursor?: EventCursor;
-  private chain: Promise<void> = Promise.resolve();
+  private pendingEvent?: EventNotice;
+  private pendingEventCount = 0;
+  private flushTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     // Aggregate count only: never listener identities or payloads.
@@ -40,6 +42,10 @@ class SubscriptionManager {
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
+        if (this.flushTimer) clearTimeout(this.flushTimer);
+        this.flushTimer = undefined;
+        this.pendingEvent = undefined;
+        this.pendingEventCount = 0;
         this.generation++;
         this.unlisten?.();
         this.unlisten = undefined;
@@ -54,10 +60,14 @@ class SubscriptionManager {
       // Attach before snapshot, then replay from its watermark to close the race.
       const stopEvents = await listen<EventNotice>("boru://ui-event", ({ payload }) => {
         noteEventEnqueued();
-        this.chain = this.chain
-          .then(() => processQueuedEvent(() => this.onEvent(payload)))
-          .catch(() => this.refresh())
-          .finally(() => noteEventSettled());
+        this.pendingEventCount++;
+        if (!this.pendingEvent || payload.revision > this.pendingEvent.revision) this.pendingEvent = payload;
+        if (!this.flushTimer) {
+          this.flushTimer = setTimeout(() => {
+            this.flushTimer = undefined;
+            void this.flushEvents();
+          }, 10);
+        }
       });
       if (generation !== this.generation || !this.listeners.size) { stopEvents(); return; }
       const stopOverflow = await listen("boru://resnapshot-required", () => { void this.refresh(); });
@@ -66,6 +76,28 @@ class SubscriptionManager {
       await this.refresh();
     } catch {
       if (generation === this.generation) await this.refresh();
+    }
+  }
+
+  private async flushEvents(): Promise<void> {
+    const event = this.pendingEvent;
+    const settled = this.pendingEventCount;
+    this.pendingEvent = undefined;
+    this.pendingEventCount = 0;
+    if (!event || settled === 0) return;
+    try {
+      await processQueuedEvent(() => this.onEvent(event));
+    } catch {
+      await this.refresh();
+    } finally {
+      for (let index = 0; index < settled; index++) noteEventSettled();
+    }
+    // Events may have arrived while the batch was awaiting IPC.
+    if (this.pendingEventCount > 0 && !this.flushTimer) {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = undefined;
+        void this.flushEvents();
+      }, 0);
     }
   }
 

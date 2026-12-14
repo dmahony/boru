@@ -39,6 +39,20 @@ describe("RoomView bridge interactions", () => {
     expect(resync).toHaveBeenCalled();
   });
 
+  it("does not reload history for unrelated snapshots, but refreshes on selected-room activity", async () => {
+    const view = render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    await screen.findByText("Welcome");
+    expect(invoke.mock.calls.filter(([command]) => command === "open_room")).toHaveLength(1);
+
+    view.rerender(<RoomView snapshot={snapshot([room], [{ conversation_id: room.id, count: 4 }])} />);
+    expect(invoke.mock.calls.filter(([command]) => command === "open_room")).toHaveLength(1);
+
+    const activeRoom = { ...room, last_activity_at_ms: 1234 };
+    view.rerender(<RoomView snapshot={snapshot([activeRoom])} />);
+    await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "open_room")).toHaveLength(2));
+  });
+
   it("sends a message through IPC and clears the draft on success", async () => {
     render(<RoomView snapshot={snapshot([room], [])} />);
     fireEvent.click(screen.getByRole("button", { name: /General/ }));

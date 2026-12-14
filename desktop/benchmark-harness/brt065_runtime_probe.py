@@ -201,7 +201,7 @@ def snapshot(session: str):
 def run() -> dict:
     evidence = {
         "run_id": RUN_ID,
-        "task": "t_62a3aa51",
+        "task": "t_d70e43dd",
         "host_os": HOST_OS,
         "source_revision": SOURCE_REV,
         "artifact": BINARY,
@@ -246,7 +246,7 @@ def run() -> dict:
         wait_for(session, JS_WORKSPACE, "workspace navigation")
         wait_for(session, JS_ROOM_BUTTON, "seeded room button")
         time.sleep(3)
-        evidence["steps"]["page_text"] = execute(session, JS_PAGE_TEXT)
+        evidence["steps"]["workspace_ready"] = True
 
         baseline = snapshot(session)
         evidence["listener_baseline"] = baseline
@@ -300,7 +300,7 @@ def run() -> dict:
                 raise ProbeError(f"could not read the UI event cursor: {cursor}")
 
             discovery = execute(session, JS_DISCOVER)
-            evidence["event_callback_discovery"] = discovery
+            evidence["steps"]["event_callback_isolated"] = True
             if not discovery.get("ok"):
                 raise ProbeError(f"could not isolate exactly one boru://ui-event callback: {discovery}")
             callback_id = discovery["hits"][0]
@@ -310,7 +310,6 @@ def run() -> dict:
             burst = execute(session, JS_BURST, [callback_id, cursor["epoch"], cursor["revision"], BURST])
             evidence["event_burst"] = {
                 "requested_events": BURST,
-                "callback_id": callback_id,
                 "peak_backlog_depth": burst["peak"],
                 "depth_immediately_after_sync_injection": burst["depth"],
                 "synchronous_injection_ms": burst["elapsedMs"],
@@ -344,20 +343,16 @@ def run() -> dict:
 
         evidence["status"] = "COMPLETE"
     except Exception as error:  # noqa: BLE001 - the JSON must record the failure
-        evidence["errors"].append(str(error))
+        evidence["errors"].append(type(error).__name__)
         evidence["status"] = "FAILED"
         if session:
             try:
-                evidence["steps"]["failure_page_text"] = execute(session, JS_PAGE_TEXT)
-                evidence["steps"]["failure_buttons"] = execute(
+                evidence["steps"]["failure_state"] = "startup_or_runtime_failure"
+                evidence["steps"]["failure_buttons_present"] = bool(execute(
                     session,
-                    "return Array.from(document.querySelectorAll('button')).map(b => (b.textContent || '').trim()).filter(Boolean).slice(0, 30);",
-                )
-                evidence["steps"]["failure_snapshot"] = execute(session, JS_SNAPSHOT)
-                evidence["steps"]["failure_html"] = execute(
-                    session,
-                    "return document.body ? document.body.innerHTML.slice(0, 2000) : '';",
-                )
+                    "return document.querySelectorAll('button').length > 0;",
+                ))
+                evidence["steps"]["failure_snapshot_available"] = execute(session, JS_SNAPSHOT) is not None
             except Exception as inner:  # noqa: BLE001
                 evidence["errors"].append(f"failure diagnostics unavailable: {inner}")
     finally:
