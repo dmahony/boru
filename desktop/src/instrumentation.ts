@@ -5,6 +5,9 @@ const commandDurations: number[] = [];
 let commandCount = 0;
 let eventQueued = 0;
 let eventQueuePeak = 0;
+let eventBacklog = 0;
+let eventBacklogPeak = 0;
+let subscriptionListenerCount: (() => number) | undefined;
 
 /** Invoke without retaining arguments, results, errors, or command identifiers. */
 export async function invoke<T>(...args: Parameters<typeof tauriInvoke>): Promise<T> {
@@ -29,6 +32,25 @@ export async function processQueuedEvent<T>(work: () => Promise<T>): Promise<T> 
   }
 }
 
+/**
+ * Count events that have arrived but whose handler has not settled yet.
+ * `processQueuedEvent` only tracks handler work that has started, so it cannot
+ * observe a backlog waiting on the serialized event chain; this counter can.
+ */
+export function noteEventEnqueued(): void {
+  eventBacklog++;
+  eventBacklogPeak = Math.max(eventBacklogPeak, eventBacklog);
+}
+
+export function noteEventSettled(): void {
+  if (eventBacklog > 0) eventBacklog--;
+}
+
+/** Register an aggregate listener-count provider (no identities/payloads). */
+export function registerSubscriptionListenerCountProvider(provider: () => number): void {
+  subscriptionListenerCount = provider;
+}
+
 function percentile(sorted: number[], p: number): number {
   if (!sorted.length) return 0;
   return sorted[Math.ceil(p * sorted.length) - 1];
@@ -47,6 +69,9 @@ export function instrumentationSnapshot() {
     },
     eventQueueDepth: eventQueued,
     eventQueuePeak,
+    eventBacklogDepth: eventBacklog,
+    eventBacklogPeak,
+    subscriptionListenerCount: subscriptionListenerCount ? subscriptionListenerCount() : 0,
   });
 }
 
@@ -56,6 +81,8 @@ export function resetInstrumentation(): void {
   commandCount = 0;
   eventQueued = 0;
   eventQueuePeak = 0;
+  eventBacklog = 0;
+  eventBacklogPeak = 0;
 }
 
 // Expose only aggregate counters/timings so an isolated benchmark harness can

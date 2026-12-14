@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
-import { instrumentationSnapshot, invoke, processQueuedEvent, resetInstrumentation } from "./instrumentation";
+import {
+  instrumentationSnapshot,
+  invoke,
+  noteEventEnqueued,
+  noteEventSettled,
+  processQueuedEvent,
+  resetInstrumentation,
+} from "./instrumentation";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => "ok") }));
 
@@ -13,7 +20,16 @@ describe("desktop instrumentation", () => {
     }).__boruPerformanceDiagnostics;
     expect(diagnostics).toBeDefined();
     const snapshot = diagnostics!.snapshot();
-    expect(Object.keys(snapshot).sort()).toEqual(["commandCount", "commandLatencyMs", "commandSampleCount", "eventQueueDepth", "eventQueuePeak"].sort());
+    expect(Object.keys(snapshot).sort()).toEqual([
+      "commandCount",
+      "commandLatencyMs",
+      "commandSampleCount",
+      "eventBacklogDepth",
+      "eventBacklogPeak",
+      "eventQueueDepth",
+      "eventQueuePeak",
+      "subscriptionListenerCount",
+    ].sort());
     expect(JSON.stringify(snapshot)).not.toMatch(/payload|commandName|result|error/i);
   });
 
@@ -37,6 +53,17 @@ describe("desktop instrumentation", () => {
     finish();
     await pending;
     expect(instrumentationSnapshot().eventQueueDepth).toBe(0);
+  });
+
+  it("tracks arrived-but-unsettled events separately from started handler work", () => {
+    for (let index = 0; index < 3; index++) noteEventEnqueued();
+    expect(instrumentationSnapshot().eventBacklogDepth).toBe(3);
+    expect(instrumentationSnapshot().eventBacklogPeak).toBe(3);
+    noteEventSettled();
+    noteEventSettled();
+    noteEventSettled();
+    expect(instrumentationSnapshot().eventBacklogDepth).toBe(0);
+    expect(instrumentationSnapshot().eventBacklogPeak).toBe(3);
   });
 
   it("reports latency percentiles from bounded samples", async () => {

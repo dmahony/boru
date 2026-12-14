@@ -1,4 +1,10 @@
-import { invoke, processQueuedEvent } from "./instrumentation";
+import {
+  invoke,
+  processQueuedEvent,
+  noteEventEnqueued,
+  noteEventSettled,
+  registerSubscriptionListenerCountProvider,
+} from "./instrumentation";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AppSnapshotDto } from "./contract";
 
@@ -21,6 +27,11 @@ class SubscriptionManager {
   private cursor?: EventCursor;
   private chain: Promise<void> = Promise.resolve();
 
+  constructor() {
+    // Aggregate count only: never listener identities or payloads.
+    registerSubscriptionListenerCountProvider(() => this.listeners.size);
+  }
+
   resync(): void { void this.refresh(); }
 
   subscribe(listener: SnapshotListener): () => void {
@@ -42,7 +53,11 @@ class SubscriptionManager {
     try {
       // Attach before snapshot, then replay from its watermark to close the race.
       const stopEvents = await listen<EventNotice>("boru://ui-event", ({ payload }) => {
-        this.chain = this.chain.then(() => processQueuedEvent(() => this.onEvent(payload))).catch(() => this.refresh());
+        noteEventEnqueued();
+        this.chain = this.chain
+          .then(() => processQueuedEvent(() => this.onEvent(payload)))
+          .catch(() => this.refresh())
+          .finally(() => noteEventSettled());
       });
       if (generation !== this.generation || !this.listeners.size) { stopEvents(); return; }
       const stopOverflow = await listen("boru://resnapshot-required", () => { void this.refresh(); });

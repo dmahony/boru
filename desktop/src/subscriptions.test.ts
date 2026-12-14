@@ -7,6 +7,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { appSubscriptions, type EventNotice } from "./subscriptions";
+import { instrumentationSnapshot, resetInstrumentation } from "./instrumentation";
 
 type EventHandler = (event: { payload: EventNotice }) => void;
 
@@ -81,5 +82,62 @@ describe("subscription refetch contract", () => {
       cursor: { epoch: "e1", revision: 1 },
     });
     unsubscribe();
+  });
+});
+
+describe("event backlog and listener accounting", () => {
+  let snapshotCalls = 0;
+  let eventHandler: EventHandler | undefined;
+
+  beforeEach(() => {
+    snapshotCalls = 0;
+    eventHandler = undefined;
+    resetInstrumentation();
+    (listen as unknown as Mock).mockImplementation(async (name: string, handler: unknown) => {
+      if (name === "boru://ui-event") eventHandler = handler as EventHandler;
+      return () => {};
+    });
+    (invoke as unknown as Mock).mockImplementation(async (command: string) => {
+      if (command === "get_app_snapshot") {
+        snapshotCalls += 1;
+        return { snapshot: {}, cursor: { epoch: "e1", revision: snapshotCalls } };
+      }
+      if (command === "replay_ui_events") return { kind: "events", events: [] };
+      throw new Error(`unexpected command ${command}`);
+    });
+  });
+
+  it("reports aggregate listener count and returns to zero after unsubscribe", async () => {
+    expect(instrumentationSnapshot().subscriptionListenerCount).toBe(0);
+    const first = appSubscriptions.subscribe(() => {});
+    await vi.waitFor(() => expect(instrumentationSnapshot().subscriptionListenerCount).toBe(1));
+    const second = appSubscriptions.subscribe(() => {});
+    expect(instrumentationSnapshot().subscriptionListenerCount).toBe(2);
+    first();
+    second();
+    await vi.waitFor(() => expect(instrumentationSnapshot().subscriptionListenerCount).toBe(0));
+  });
+
+  it("measures a 1,000-event burst backlog and drains within 5 s", async () => {
+    const unsubscribe = appSubscriptions.subscribe(() => {});
+    await vi.waitFor(() => expect(snapshotCalls).toBe(1));
+
+    const burst = 1000;
+    const started = performance.now();
+    for (let index = 0; index < burst; index++) {
+      eventHandler!({ payload: { epoch: "e1", revision: burst + index, eventId: `e1:${index}` } });
+    }
+    expect(instrumentationSnapshot().eventBacklogPeak).toBe(burst);
+
+    const deadline = started + 5000;
+    while (instrumentationSnapshot().eventBacklogDepth > 0 && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const drainMs = performance.now() - started;
+    expect(instrumentationSnapshot().eventBacklogDepth).toBe(0);
+    expect(drainMs).toBeLessThanOrEqual(5000);
+
+    unsubscribe();
+    await vi.waitFor(() => expect(instrumentationSnapshot().subscriptionListenerCount).toBe(0));
   });
 });
