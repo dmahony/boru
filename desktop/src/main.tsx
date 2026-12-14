@@ -13,6 +13,8 @@ import { HomeDashboard } from "./HomeDashboard";
 import { PrivacyInformation } from "./privacy-onboarding";
 import { t } from "./i18n";
 import { ScreenSharePanel } from "./screen-share";
+import { MessageHistory } from "./message-history";
+import { mergeNewest, prependOlder } from "./message-window";
 import "./style.css";
 
 type DesktopPreferences = { theme: "light" | "dark" | "amoled"; font_size: number; scale: number; accent: string | null; sound_enabled: boolean; show_presence_indicator: boolean; typing_indicators_enabled: boolean; share_direct_addresses: boolean; keep_running: boolean; notification_policy: "all" | "mentions_only" | "muted"; restart_required: string[] };
@@ -150,11 +152,15 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const rooms = snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
   const [messages, setMessages] = useState<MessageDto[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const resumed = useRef(false);
+  const activeRoom = useRef<string | null>(null);
+  const olderRequest = useRef(0);
   const draftWrite = useRef<number | undefined>(undefined);
   const latestDraft = useRef<{ id: string; text: string } | null>(null);
   function persistDrafts(next: Record<string, string>) { onPersist?.({ drafts: next }); }
@@ -174,11 +180,37 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     if (entry) { const next = { ...drafts }; if (entry.text) next[entry.id] = entry.text; else delete next[entry.id]; persistDrafts(next); }
   }, []);
   async function loadRoom(room: RoomDto) {
-    const opened = await invoke<{ messages: MessageDto[] }>("open_room", { conversationId: room.id });
+    const opened = await invoke<{ messages: MessageDto[]; nextCursor?: string | null }>("open_room", { conversationId: room.id });
     setMessages(opened.messages.slice().reverse());
+    setNextCursor(opened.nextCursor ?? null);
+  }
+  // Snapshot refreshes re-read only the newest page and merge it into whatever
+  // older history the reader has already paged in.
+  async function refreshNewest(room: RoomDto) {
+    const opened = await invoke<{ messages: MessageDto[]; nextCursor?: string | null }>("open_room", { conversationId: room.id });
+    const newest = opened.messages.slice().reverse();
+    setMessages(current => mergeNewest(current, newest));
+    setNextCursor(current => current ?? opened.nextCursor ?? null);
+  }
+  async function loadOlder() {
+    const room = selected;
+    if (!room || !nextCursor || loadingOlder) return;
+    const cursor = nextCursor;
+    const mark = ++olderRequest.current;
+    setLoadingOlder(true);
+    try {
+      const page = await invoke<{ items: MessageDto[]; next_cursor: string | null }>("get_messages_page", { conversationId: room.id, cursor, limit: 200, requestId: crypto.randomUUID() });
+      if (mark !== olderRequest.current || activeRoom.current !== room.id) return;
+      setMessages(current => prependOlder(current, page.items.slice().reverse()));
+      setNextCursor(page.next_cursor ?? null);
+    } catch (cause) { if (mark === olderRequest.current) setError(String(cause)); }
+    finally { if (mark === olderRequest.current) setLoadingOlder(false); }
   }
   async function openRoom(room: RoomDto, markRead = true) {
+    activeRoom.current = room.id;
+    olderRequest.current += 1;
     setSelected(room); setLoading(true); setError(""); setDraft(drafts[room.id] ?? ""); latestDraft.current = null;
+    setMessages([]); setNextCursor(null); setLoadingOlder(false);
     onPersist?.({ activeConversationId: room.id });
     try {
       await loadRoom(room);
@@ -198,7 +230,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   useEffect(() => {
     if (!selected) return;
     let current = true;
-    void loadRoom(selected).catch(cause => { if (current) setError(String(cause)); });
+    void refreshNewest(selected).catch(cause => { if (current) setError(String(cause)); });
     return () => { current = false; };
   }, [snapshot]);
   async function send(event: React.FormEvent) {
@@ -217,7 +249,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><MessageHistory conversationId={selected.id} messages={messages} selfId={snapshot.identity?.id ?? null} loading={loading} loadingOlder={loadingOlder} hasOlder={nextCursor !== null} onLoadOlder={() => void loadOlder()} emptyLabel="No messages yet. Start the conversation." /><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
