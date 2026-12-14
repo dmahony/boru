@@ -45,7 +45,9 @@ describe("RoomView bridge interactions", () => {
     await screen.findByText("Welcome");
     expect(invoke.mock.calls.filter(([command]) => command === "open_room")).toHaveLength(1);
 
-    view.rerender(<RoomView snapshot={snapshot([room], [{ conversation_id: room.id, count: 4 }])} />);
+    const unrelated = snapshot();
+    unrelated.identity = { id: "self", display_name: "Updated" };
+    view.rerender(<RoomView snapshot={unrelated} />);
     expect(invoke.mock.calls.filter(([command]) => command === "open_room")).toHaveLength(1);
 
     const activeRoom = { ...room, last_activity_at_ms: 1234 };

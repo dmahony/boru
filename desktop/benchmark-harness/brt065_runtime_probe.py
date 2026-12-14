@@ -354,7 +354,7 @@ def run() -> dict:
                 ))
                 evidence["steps"]["failure_snapshot_available"] = execute(session, JS_SNAPSHOT) is not None
             except Exception as inner:  # noqa: BLE001
-                evidence["errors"].append(f"failure diagnostics unavailable: {inner}")
+                evidence["errors"].append(type(inner).__name__)
     finally:
         if session:
             try:
