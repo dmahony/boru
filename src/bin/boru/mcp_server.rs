@@ -522,6 +522,22 @@ async fn handle_request(req: &JsonRpcRequest, state: &McpAppState) -> JsonRpcRes
             }
             handle_get_iced_state(state)
         }
+        "boru_get_pending_friend_requests" => {
+            if !state.gui_test_actions_enabled {
+                return jsonrpc_error(
+                    req.id.clone(),
+                    -32601,
+                    "Method not found",
+                    "GUI test actions are not enabled. Start with --enable-gui-test-actions.",
+                );
+            }
+            match state.gui_state_rx.as_ref() {
+                Some(rx) => Ok(serde_json::json!({
+                    "pending_request_ids": rx.borrow().pending_friend_request_ids
+                })),
+                None => Err("Iced state observer unavailable".into()),
+            }
+        }
 
         "boru_get_iced_message_journal" => {
             if !state.gui_test_actions_enabled {
@@ -3254,6 +3270,10 @@ fn handle_get_iced_state(state: &McpAppState) -> Result<Value, String> {
     if let Some(snapshot) = live_snapshot {
         payload["active_screen"] = serde_json::json!(snapshot.active_screen);
         payload["active_room"] = serde_json::json!(snapshot.active_room);
+        // Read-only membership/connectivity counters owned by the live app.
+        payload["conversation_count"] = serde_json::json!(snapshot.conversation_count);
+        payload["neighbor_count"] = serde_json::json!(snapshot.neighbor_count);
+        payload["direct_peer_count"] = serde_json::json!(snapshot.direct_peer_count);
         payload["dashboard"] = serde_json::json!(snapshot.dashboard);
     }
     Ok(payload)
@@ -8090,6 +8110,7 @@ mod tests {
             mesh_health: "Good".to_string(),
             online_friend_count: 0,
             friend_count: 0,
+            pending_friend_request_ids: Vec::new(),
             total_entry_count: 0,
             dark_mode: false,
             composer_text: String::new(),

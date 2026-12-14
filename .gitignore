@@ -49,6 +49,9 @@ docs/video-inline-playback/
 docs/fs-03-evidence/
 docs/ui-restyle-12-evidence/
 docs/screenshots/
+# Raw app-process acceptance evidence JSON produced by test runs (see
+# tests/iced_peer_acceptance_gaps.md); kept locally, not committed.
+tests/artifacts/
 AEC_EVAL.md
 AUTO_HIDE.md
 BASELINE.md

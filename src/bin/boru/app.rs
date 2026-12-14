@@ -9703,6 +9703,15 @@ impl IcedChat {
             mesh_health: format!("{:?}", self.mesh_health),
             online_friend_count: 0,
             friend_count: self.friends.iter().count(),
+            pending_friend_request_ids: self
+                .friend_request_store
+                .iter()
+                .filter(|request| {
+                    request.status == FriendRequestStatus::Pending
+                        && request.recipient == self.local_public.to_string()
+                })
+                .map(|request| request.id.clone())
+                .collect(),
             total_entry_count: self.entries.len(),
             dark_mode: self.dark_mode,
             composer_text: self.composer_text.clone(),
@@ -9729,6 +9738,7 @@ impl IcedChat {
                 && last.mesh_health == snapshot.mesh_health
                 && last.online_friend_count == snapshot.online_friend_count
                 && last.friend_count == snapshot.friend_count
+                && last.pending_friend_request_ids == snapshot.pending_friend_request_ids
                 && last.total_entry_count == snapshot.total_entry_count
                 && last.dark_mode == snapshot.dark_mode
                 && last.composer_text == snapshot.composer_text
@@ -12366,6 +12376,41 @@ impl IcedChat {
                     return iced::Task::done(
                         gui_navigation_message(&command).expect("OpenFriends mapping"),
                     );
+                }
+
+                if let GuiTestCommand::TestSendFriendRequest { peer_id } = &command {
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::FriendRequestSend(peer_id.clone()));
+                }
+                if let GuiTestCommand::TestAcceptFriendRequest { request_id } = &command {
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::FriendRequestAccept(request_id.clone()));
+                }
+                if let GuiTestCommand::TestOpenFriendChat { peer_id } = &command {
+                    let peer = match peer_id.parse::<PublicKey>() {
+                        Ok(peer) => peer,
+                        Err(error) => {
+                            let _ = self.gui_action_history.set_error(
+                                &action_id,
+                                GuiActionError::new(
+                                    GuiActionErrorCode::InvalidArgument,
+                                    format!("Invalid peer_id: {error}"),
+                                ),
+                            );
+                            let _ = self
+                                .gui_action_history
+                                .set_state(&action_id, GuiActionState::Rejected);
+                            return iced::Task::none();
+                        }
+                    };
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::OpenFriendChat(peer));
                 }
 
                 if matches!(command, GuiTestCommand::OpenSettings) {
@@ -24792,6 +24837,7 @@ mod tests {
                 mesh_health: String::new(),
                 online_friend_count: 0,
                 friend_count: 0,
+                pending_friend_request_ids: Vec::new(),
                 total_entry_count: 0,
                 dark_mode: false,
                 composer_text: String::new(),
@@ -24988,6 +25034,7 @@ mod tests {
                 mesh_health: String::new(),
                 online_friend_count: 0,
                 friend_count: 0,
+                pending_friend_request_ids: Vec::new(),
                 total_entry_count: 0,
                 dark_mode: false,
                 composer_text: String::new(),

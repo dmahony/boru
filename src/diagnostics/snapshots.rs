@@ -197,6 +197,9 @@ pub struct IcedStateSnapshot {
     pub online_friend_count: usize,
     /// Total number of friends in the friends list.
     pub friend_count: usize,
+    /// Actual pending incoming friend-request identifiers from the live app store.
+    #[serde(default)]
+    pub pending_friend_request_ids: Vec<String>,
     /// Total number of chat entries across all conversations.
     pub total_entry_count: usize,
     /// Whether dark mode is active.

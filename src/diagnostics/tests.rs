@@ -1725,6 +1725,7 @@ fn test_snapshot(
         mesh_health: "Good".to_string(),
         online_friend_count: 0,
         friend_count: 0,
+        pending_friend_request_ids: Vec::new(),
         total_entry_count,
         dark_mode: false,
         composer_text: String::new(),
@@ -2496,6 +2497,15 @@ fn test_gui_test_command_json_roundtrip() {
                 .into(),
         },
         OpenFriends,
+        TestSendFriendRequest {
+            peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
+        },
+        TestAcceptFriendRequest {
+            request_id: "897a35db:28dede07:1a274203f7c".into(),
+        },
+        TestOpenFriendChat {
+            peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
+        },
         OpenSettings,
         CloseDialog,
         SetComposerText {
@@ -2545,6 +2555,35 @@ fn test_gui_test_command_postcard_serde_limitation() {
         err.contains("never implement"),
         "Error should mention 'never implement': {err}"
     );
+}
+
+#[test]
+fn test_friend_request_test_actions_validate_real_and_unsafe_ids() {
+    // Real application request IDs are formatted `requester:recipient:nonce`
+    // (see `friend_request::make_request_id`), which must be accepted.
+    let ok = GuiTestCommand::TestAcceptFriendRequest {
+        request_id: "897a35db:28dede07:1a274203f7c".into(),
+    };
+    assert!(ok.validate().is_ok(), "real request id must validate");
+
+    for bad in ["", "../../etc/passwd", "id with space", "id\ncontrol"] {
+        let cmd = GuiTestCommand::TestAcceptFriendRequest {
+            request_id: bad.into(),
+        };
+        assert!(
+            cmd.validate().is_err(),
+            "unsafe request id {bad:?} must be rejected"
+        );
+    }
+
+    let ok = GuiTestCommand::TestSendFriendRequest {
+        peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
+    };
+    assert!(ok.validate().is_ok(), "hex peer id must validate");
+    let bad = GuiTestCommand::TestSendFriendRequest {
+        peer_id: "../etc/passwd".into(),
+    };
+    assert!(bad.validate().is_err(), "unsafe peer id must be rejected");
 }
 
 #[test]
@@ -3368,6 +3407,7 @@ fn test_evaluate_wait_condition_screen_is_matches() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        pending_friend_request_ids: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3397,6 +3437,7 @@ fn test_evaluate_wait_condition_screen_is_no_match() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        pending_friend_request_ids: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3424,6 +3465,7 @@ fn test_evaluate_wait_condition_peer_visible_matches() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        pending_friend_request_ids: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3453,6 +3495,7 @@ fn test_evaluate_wait_condition_gui_revision_at_least() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        pending_friend_request_ids: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3546,6 +3589,7 @@ fn test_iced_state_snapshot_no_secrets() {
         mesh_health: "Good".into(),
         online_friend_count: 5,
         friend_count: 10,
+        pending_friend_request_ids: Vec::new(),
         total_entry_count: 42,
         dark_mode: true,
         composer_text: String::new(),

@@ -1066,6 +1066,23 @@ pub enum GuiTestCommand {
     },
     /// Open the friend requests screen.
     OpenFriends,
+    /// Send a signed friend request using the normal application handler.
+    TestSendFriendRequest {
+        /// Target peer's public key in hexadecimal form.
+        peer_id: String,
+    },
+    /// Accept an existing incoming request using the normal application handler.
+    TestAcceptFriendRequest {
+        /// Existing pending request ID.
+        request_id: String,
+    },
+    /// Open a friend's direct chat from the friends sidebar using the normal
+    /// `OpenFriendChat` application handler (the same message the sidebar
+    /// row press emits).
+    TestOpenFriendChat {
+        /// Peer public key in hexadecimal form.
+        peer_id: String,
+    },
     /// Open the settings screen.
     OpenSettings,
     /// Open the file sharing dashboard screen.
@@ -1250,6 +1267,34 @@ fn validate_gui_identifier(value: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validate a friend-request identifier supplied to a GUI test action.
+///
+/// The application derives request IDs as `requester:recipient:nonce`
+/// (see `crate::friend_request::make_request_id`), so the portable
+/// identifier alphabet is extended with `:` while still excluding path
+/// separators, whitespace and control characters.
+fn validate_gui_request_id(value: &str, name: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Err(format!("{name} must not be empty"));
+    }
+    let length = value.chars().count();
+    if length > GUI_TEST_COMMAND_MAX_STRING_LEN {
+        return Err(format!(
+            "{name} too long ({length} chars, max {})",
+            GUI_TEST_COMMAND_MAX_STRING_LEN
+        ));
+    }
+    if !value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
+    {
+        return Err(format!(
+            "{name} contains invalid characters; only ASCII letters, digits, '-', '_' and ':' are allowed"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_gui_text(value: &str, name: &str) -> Result<(), String> {
     let length = value.chars().count();
     if length > GUI_TEST_COMMAND_MAX_STRING_LEN {
@@ -1286,6 +1331,15 @@ impl GuiTestCommand {
             }
             GuiTestCommand::OpenConversation { conversation_id } => {
                 validate_gui_identifier(conversation_id, "conversation_id")
+            }
+            GuiTestCommand::TestSendFriendRequest { peer_id } => {
+                validate_gui_identifier(peer_id, "peer_id")
+            }
+            GuiTestCommand::TestAcceptFriendRequest { request_id } => {
+                validate_gui_request_id(request_id, "request_id")
+            }
+            GuiTestCommand::TestOpenFriendChat { peer_id } => {
+                validate_gui_identifier(peer_id, "peer_id")
             }
             GuiTestCommand::SetComposerText { text } => validate_gui_text(text, "Composer text"),
             GuiTestCommand::SelectPeer { peer_id } => validate_gui_identifier(peer_id, "peer_id"),
@@ -1430,6 +1484,9 @@ impl GuiTestCommand {
             GuiTestCommand::ToggleDarkMode { enabled } => Some(ExpectedState::DarkModeIs(*enabled)),
             GuiTestCommand::ToggleHelp => Some(ExpectedState::HelpVisible(true)),
             GuiTestCommand::OpenFriends => Some(ExpectedState::ScreenIs("FriendRequests".into())),
+            GuiTestCommand::TestSendFriendRequest { .. }
+            | GuiTestCommand::TestAcceptFriendRequest { .. }
+            | GuiTestCommand::TestOpenFriendChat { .. } => None,
             GuiTestCommand::OpenSettings => Some(ExpectedState::ScreenIs("Settings".into())),
             GuiTestCommand::OpenFileSharing => Some(ExpectedState::ScreenIs("FileSharing".into())),
             // CloseDialog: depends on what screen was behind the dialog.

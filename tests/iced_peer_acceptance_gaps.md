@@ -1,0 +1,139 @@
+# Iced peer messaging acceptance-test gaps
+
+Status of the independent-peer acceptance matrix after the two-real-process run
+recorded in `tests/artifacts/t_9ddb8ec5-independent-peer-acceptance.json` (this
+branch's own observed DEBSRV run; the earlier sibling run for task `t_412d34ea`
+is `tests/artifacts/t_412d34ea-independent-peer-acceptance.json`). Raw evidence
+for every step below is in that file (RPC calls, hashes, byte counts, node ids,
+data roots, ports). Both files are ignored by git — they are run artifacts, not
+reviewed sources.
+
+Harness and controls in this worktree:
+
+- `tests/support/app_process.rs` — `AppProcess` (distinct disposable profile
+  roots, captured output, `reopen` on the *same* root) and `McpClient`
+  (bounded, loopback-only JSON-RPC: friend request/accept/open-friend-chat,
+  conversation open, composer, share/grant/catalogue/download, message store,
+  delivery telemetry, download status, outbox status, pending friend requests).
+- `src/diagnostics/gui.rs::GuiTestCommand` — `TestSendFriendRequest`,
+  `TestAcceptFriendRequest`, `TestOpenFriendChat`, all dispatched to the same
+  `AppMessage` handlers the UI buttons emit.
+- `src/bin/boru/mcp_server.rs::boru_get_pending_friend_requests` — read-only
+  observer of the live `FriendRequestStore` (pending requests addressed to the
+  local identity).
+- `src/bin/boru/mcp_server.rs::handle_get_iced_state` — publishes the live
+  snapshot's `active_screen`, `active_room`, `conversation_count`,
+  `neighbor_count`, `direct_peer_count` (read-only).
+
+## Verified: Iced → Iced direct-topic message
+
+Two independently launched `boru` processes (distinct `--data-dir` roots,
+distinct UDP bind ports, distinct loopback MCP ports, `--no-dht --no-relay`,
+private Xvfb) completed:
+
+1. A sent a real signed friend request; B's read-only observer returned its
+   actual pending request id (`<requester8>:<recipient8>:<nonce>`); B accepted
+   through the normal handler.
+2. Both processes opened the same deterministic direct topic through normal
+   handlers (`boru_gui_open_conversation` on A; `TestOpenFriendChat` +
+   `boru_gui_open_conversation` on B — B's accepted-friend sidebar row emits
+   `AppMessage::OpenFriendChat`), and each reported `neighbor_count = 1` with
+   the same `active_room`.
+3. A sent a unique marker through the normal composer. The recipient's
+   `boru_get_message_store` row matched by body marker, sender, topic, and
+   message hash. B sent a unique marker back; A's store row matched the same
+   way (reverse direction verified).
+
+Not verified, with source evidence:
+
+- **Sender-side `DiagnosticEventKind::AckReceived`** is not produced by this
+  path. `AckReceived` is recorded only by `src/store/outbox.rs::mark_acked`,
+  which is reached only from `src/bin/boru/app/chat.rs`
+  `InboxEvent::AckReceived` → `Storage::process_outgoing_ack` — i.e. the
+  encrypted mailbox/offline delivery path. The normal direct-conversation
+  composer path is `src/application_commands.rs::send_message` →
+  `src/application_service.rs::ConversationApplicationService::send_text` →
+  gossip broadcast; it records `MessageQueued`/`MessageSent` (durable outbox
+  row `delivery_state = sent`) but never `AckReceived`. `boru_get_outbox_status`
+  and both topic-filtered and unfiltered `boru_get_delivery_telemetry`
+  responses contained no `ack_received` entry for the marker hash in either
+  direction.
+- The mailbox ACK route could not be exercised through a registered normal
+  control: `/whisper <peer> <text>` through the composer only queues to the
+  durable outbox when `WhisperHandle::send_dm` fails **and** the friend record
+  carries a mailbox key (`src/bin/boru/app/chat.rs`, `/whisper` branch). With
+  the recipient process stopped, the send did not enqueue
+  (`boru_get_outbox_status` `queued_count = 0`), so no signed mailbox ACK was
+  produced. Adding a production control for that path is out of scope.
+
+## Verified: Iced → Iced file transfer
+
+The same two processes exercised the existing controls:
+
+- A `TestShareFile` (absolute path) → `boru_get_local_shared_files` row with
+  `content_hash`;
+- A `boru_grant_file_read_access` for B's node id;
+- B `boru_browse_peer_catalogue` returned the file;
+- B `boru_download_file` → `download_id`, and
+  `boru_get_download_status` reached `state = "complete"` with
+  `bytes_downloaded` equal to the fixture length and the same `content_hash`;
+- after B was terminated and relaunched on the same data root, the download row
+  still reported `complete`.
+
+The receiver's acknowledgement here is its own durable download row
+(`boru_get_download_status`) plus the completed persisted state; there is no
+sender-visible signed file ACK in the protocol
+(`src/file_offer_protocol.rs::FileOfferCompletion` is sender→receiver;
+`FileOfferResponse` is Header/Error). That sender-visible ACK row remains
+NOT VERIFIED.
+
+All supported rows above are produced without seeding or editing SQLite and
+without fabricated receipts or message rows.
+
+## Process probe history (kept for context)
+
+An earlier probe (2026-12-13) launched two processes and timed out joining the
+lobby, and a later direct-address probe registered addresses and queued
+`boru_gui_open_conversation` but observed `active_room_count:0`. Those failures
+were because `boru_get_node_status.active_rooms` only reflects
+`DiagnosticEventKind::RoomJoined`, and because the recipient side had no
+conversation entry until `OpenFriendChat`/`ConversationInvite` ran. The current
+run fixes both by driving the real friend accept + `OpenFriendChat` handlers and
+observing the live Iced snapshot (`boru_get_iced_state`) instead.
+
+## Unsupported / NOT VERIFIED matrix
+
+| Combination/workflow | Status | Exact boundary and missing proof |
+|---|---|---|
+| Iced→Iced direct-topic message delivery | VERIFIED | Two independent processes, real friend accept, same direct topic with a live neighbor on both sides, unique markers persisted on the peer in both directions (`tests/artifacts/t_9ddb8ec5-independent-peer-acceptance.json`). |
+| Iced→Iced sender-side protocol ACK | NOT VERIFIED | `AckReceived` exists only on the mailbox/outbox path (`src/store/outbox.rs::mark_acked` ← `src/bin/boru/app/chat.rs` `InboxEvent::AckReceived` ← `Storage::process_outgoing_ack`). The direct-topic composer path (`src/application_commands.rs::send_message` → `src/application_service.rs::ConversationApplicationService::send_text`) broadcasts over gossip and records no `AckReceived`. No registered control queues a `/whisper` DM to the durable outbox when the peer is reachable. |
+| Iced→Iced file transfer | VERIFIED | Share/grant/catalogue/download + `boru_get_download_status` complete with matching byte count and content hash + reopen readback. |
+| Iced→Iced sender-visible file ACK | NOT VERIFIED | `src/file_offer_protocol.rs::FileOfferCompletion` is sender→receiver, `FileOfferResponse` is Header/Error; no reverse signed ACK is exposed by any registered observer. |
+| Offline relay / mailbox across app processes | NOT VERIFIED | Missing the only push-button route into the durable outbox: the `/whisper` branch (`src/bin/boru/app/chat.rs`) queues an outbox entry only when `WhisperHandle::send_dm` fails *and* the friend record carries a mailbox key. With the recipient process stopped, `boru_get_outbox_status` reported `queued_count = 0`, so no mailbox envelope/ACK was produced. Also missing: a recipient inbox/ack observer (`InboxEvent::AckReceived` is internal to the Iced update loop) and a reconnect control for the stopped peer. Adding that sender-side production control is outside this card's scope. |
+| Companion app-process pairing/relay | NOT VERIFIED | `tests/companion_protocol_compat.rs` covers the wire protocol only. There is no app-process pairing/registration/request control and no persisted companion-sequence observer, so two running app processes cannot be driven through a companion session. |
+| Secure tunnel across app processes | NOT VERIFIED | `tests/tunnel_reconnect.rs` covers core tunnel APIs. No app-process command exists to create/enrol/accept/open a tunnel or to read back persisted enrolment; `desktop/src-tauri/src/tunnel_ipc.rs` has no external-process IPC client in this harness and the Iced actions expose no rendezvous/readback. |
+| Tauri→Tauri DM and file | NOT VERIFIED | `desktop/src-tauri/src/lib.rs::send_message` broadcasts room gossip; `invoke_handler!` has no recipient-directed DM/ACK or peer file offer/accept/download command; the `media_*` commands stage/read IPC bytes only. No shared desktop process harness exists. |
+| Tauri→Iced and Iced→Tauri | NOT VERIFIED | Each direction requires the missing Tauri process controls/observers above. |
+| Mixed-version application executables | NOT VERIFIED | `mixed_version_old_client_still_chats` (`tests/test_required_matrix.rs`) is a compatibility model, not two production binaries. Missing fixture: a versioned pair of built `boru` executables (old + new) wired into a launch point; no such artifact pair exists in the repo or CI. |
+
+Absence of a control is never reported as a pass.
+
+## Focused test record (DEBSRV, this worktree, observed)
+
+| Command | Result |
+|---|---|
+| `rb test --features gui --test test_app_process_harness -- --nocapture` | **6 passed, 0 failed** — bounded MCP mock transport, pending-request observer payload, typed friend controls, process isolation/lifecycle (`app_process::tests::*`). |
+| `BORU_BIN=/media/4TBA/boru-build/work-target-3/debug/boru BORU_EVIDENCE=… cargo test --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1` | **1 passed, 0 failed (7.22 s)** — the real two-process workflow: friend accept with receiver-owned pending id → same direct topic, `neighbor_count = 1` on both → bidirectional composer messages persisted on the peer with matching `msg_hash` → file transfer `complete` (2910/2910 bytes, hash match) → identity-preserving reopen with the message row and download row intact. Evidence: `tests/artifacts/t_9ddb8ec5-independent-peer-acceptance.json`. |
+| `rb test --features gui --lib -- diagnostics::tests::test_friend_request_test_actions_validate_real_and_unsafe_ids diagnostics::tests::test_gui_test_command_json_roundtrip` | **2 passed, 0 failed** (real request-id format accepted; path/space/control ids rejected; JSON round-trip including the new test actions). |
+| `rb build --features gui --bin boru` | Finished; the Iced binary builds with the new controls. |
+| `git diff --check` (worktree, pre-commit) | clean (no whitespace errors; diff is additive only) |
+
+CI lane: `.github/workflows/tests.yaml` (`peer-integration`) gained
+`cargo test --locked --features gui --test test_app_process_harness`. The live
+two-process test stays `#[ignore]`d there because it needs a built `boru` binary
+and Xvfb; its observed run is the VM record above. No CI run has been observed
+for this branch — do not claim one.
+
+The live run used a private Xvfb display (`:312`) and distinct loopback MCP/UDP
+ports per process; no existing Xvfb/WebDriver session was touched, and both peer
+processes were terminated afterwards.

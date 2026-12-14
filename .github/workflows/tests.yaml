@@ -55,6 +55,8 @@ jobs:
       run: cargo test --locked --test test_required_matrix --features net,test-utils mixed_version_old_client_still_chats
     - name: Verify authenticated Tauri diagnostics test seam
       run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test diagnostics_test::tests
+    - name: Verify isolated app-process harness and typed GUI test controls
+      run: cargo test --locked --features gui --test test_app_process_harness
     - name: Verify the Iced frontend still builds
       run: cargo check --locked --features gui --bin boru
 
