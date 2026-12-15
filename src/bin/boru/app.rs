@@ -33771,26 +33771,35 @@ mod tests {
         app.topic = topic;
         app.screen = Screen::Chat { topic };
         app.entries.clear();
+
+        // Seed durable history, discard the writer, then load from a fresh
+        // MessageStore as the production RoomHistoryLoaded worker does.
+        let db_path = app.data_dir.join("message_store.db");
+        let writer = MessageStore::open(&db_path).unwrap();
+        let msg_hash = [7; 32];
+        writer.insert_chat_message(
+            &msg_hash,
+            topic.as_bytes(),
+            peer.as_bytes(),
+            1,
+            "text",
+            "persisted across restart",
+            None,
+            None,
+            app.local_public.as_bytes(),
+        ).unwrap();
+        drop(writer);
         let requested_generation = app.room_generation;
+        let rows = MessageStore::open(&db_path).unwrap()
+            .get_messages_for_topic(topic.as_bytes(), 200, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].msg_hash, msg_hash);
         app.room_generation = app.room_generation.wrapping_add(1);
-        let row = boru_core::store::ChatMessageRow {
-            id: 42,
-            msg_hash: [7; 32],
-            topic: *topic.as_bytes(),
-            sender: *peer.as_bytes(),
-            timestamp_ms: 1,
-            kind: "text".into(),
-            body: "persisted across restart".into(),
-            signed_bytes: None,
-            delivery_state: "received".into(),
-            image_identifier: None,
-            media_metadata: None,
-        };
 
         let task = app.update(AppMessage::RoomHistoryLoaded {
             topic,
             generation: requested_generation,
-            rows: vec![row],
+            rows,
             offer_states: Vec::new(),
             legacy_entries: Vec::new(),
             error: None,
