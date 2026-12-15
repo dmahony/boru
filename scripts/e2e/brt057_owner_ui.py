@@ -383,10 +383,18 @@ class OwnerWindow:
         ``threshold`` reads luminance-inverted text, which is how filled
         primary/danger buttons render their light labels.
         """
+        return self.find_box_region(label, threshold=threshold)
+
+    def find_box_region(self, label: str, *, offset: tuple[int, int] = (0, 0),
+                        size: tuple[int, int] | None = None,
+                        threshold: int | None = None) -> tuple[int, int, int, int]:
+        """Find one visible label/token only inside a bounded window region."""
         try:
-            return self._locate_box(lambda tsv: locate_label(tsv, label), threshold=threshold)
+            return self._locate_box(lambda tsv: locate_label(tsv, label), offset=offset,
+                                    size=size, threshold=threshold)
         except OwnerUiError:
-            return self._locate_box(lambda tsv: locate_token(tsv, label), threshold=threshold)
+            return self._locate_box(lambda tsv: locate_token(tsv, label), offset=offset,
+                                    size=size, threshold=threshold)
 
     def find_right_of(self, anchor: str, label: str, *, pads: tuple[int, ...] = (12, 16, 22),
                       threshold: int | None = None) -> tuple[int, int]:

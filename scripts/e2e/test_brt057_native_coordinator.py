@@ -56,6 +56,13 @@ class FakeWindow:
         self.actions.append((self.role, "find_box", label))
         return (1, 1, 2, 2)
 
+    def find_box_region(self, label, *, offset=(0, 0), size=None, threshold=None):
+        self.actions.append((self.role, "find_box_region", label, offset, size))
+        return (1, 1, 2, 2)
+
+    def geometry(self):
+        return ("window", (0, 0, 1280, 900))
+
     def click_left_of_box(self, box, label, threshold=None):
         self.actions.append((self.role, "click_left_box", tuple(box), label))
         return (1, 1)
@@ -404,6 +411,13 @@ class IncomingRequestTests(unittest.TestCase):
 
 
 class MainRedactionTests(unittest.TestCase):
+    def test_safe_ui_diagnostic_is_allowlisted(self):
+        self.assertEqual(
+            coordinator._safe_error_detail(OwnerUiError("label is absent or not unique in the owned window")),
+            "label is absent or not unique in the owned window",
+        )
+        self.assertIsNone(coordinator._safe_error_detail(OwnerUiError(INVITATION)))
+
     def test_failure_output_names_only_the_exception_class(self):
         error = coordinator.LiveFlowError(INVITATION + " type_text peer-key")
         with mock.patch.object(coordinator, "run_live_flow", side_effect=error), \

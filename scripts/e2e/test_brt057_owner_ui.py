@@ -117,6 +117,13 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(point, (6, 107))
         self.assertEqual(ocr.call_args[0][1], [100, 116, 150, 178])
 
+    def test_find_box_region_scopes_label_to_bounded_dialog_band(self):
+        with mock.patch.object(self.window, "_locate_box", return_value=(120, 180, 180, 192)) as locate:
+            box = self.window.find_box_region("Group Name", offset=(0, 150), size=(300, 60))
+        self.assertEqual(box, (120, 180, 180, 192))
+        self.assertEqual(locate.call_args.kwargs["offset"], (0, 150))
+        self.assertEqual(locate.call_args.kwargs["size"], (300, 60))
+
     def test_find_rejects_label_outside_owned_window(self):
         rows = tsv([("Send", 4000, 4000, 99.0)])
         with mock.patch.object(self.window, "capture", return_value=self.captured), \

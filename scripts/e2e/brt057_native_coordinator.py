@@ -486,11 +486,13 @@ def _create_group(window, group_name: str, timeout: float) -> None:
     window.wait_left_pane("Create Group", timeout)
     window.click_left_pane("Create Group")
     window.wait_for("Group Details", timeout)
-    # The field's own label and its placeholder both normalize to "groupname",
-    # so the input is taken from the verified label's own box (directly below
-    # it) and the entry is confirmed by reading the rendered value back.
-    anchor = window.find_box("Group Name")
-    window.click(anchor[0] + 24, anchor[3] + 16)
+    # The field label and placeholder both match "Group Name" in the full
+    # window. Anchor the search below the verified dialog title and limit it
+    # to the label band, then click immediately below that OCR-derived box.
+    title = window.find_box("Group Details")
+    label = window.find_box_region("Group Name", offset=(0, title[3]),
+                                   size=(window.geometry()[1][2], 64))
+    window.click(label[0] + 24, label[3] + 16)
     window.type_text(group_name)
     window.wait_for_token(group_name, timeout)
     # The dialog reuses the sidebar button label; scope the click below the
@@ -663,6 +665,49 @@ def accept_room_invitation(*, owner_port: int, owner_process, webdriver, room_id
     }
 
 
+def _safe_error_detail(exc: Exception) -> str | None:
+    """Expose only fixed, non-user-derived UI diagnostics."""
+    if not isinstance(exc, (OwnerUiError, LiveFlowError)):
+        return None
+    safe = {
+        "friend request input was rejected by the application",
+        "friend request was not dispatched by the application",
+        "incoming friend request never rendered a verified Accept control",
+        "owner did not render the accepted friend",
+        "owner identity is unavailable",
+        "recipient identity is unavailable",
+        "owner and recipient identities are not distinct",
+        "owner endpoint ownership or read API check failed",
+        "desktop identity does not own the invitation",
+        "group creation did not publish exactly one room",
+        "owner clipboard did not receive a cold-start invitation",
+        "native acceptance did not transition room membership",
+        "label is absent or not unique in the owned window",
+        "label is not unique right of the anchor",
+        "label is absent right of the anchor",
+        "field is absent below the anchor",
+        "control label is absent or not unique",
+        "control label does not match the expected action",
+        "navigation control tooltip did not render the label",
+        "row toggle is absent or not unique",
+        "row toggle did not change state",
+        "bounded UI state did not appear",
+        "bounded OCR bridge call failed",
+        "bounded OCR bridge returned no word boxes",
+        "bounded X11 command failed",
+        "bounded X11 command timed out",
+        "no PID-owned application window is viewable",
+        "owned window geometry is unavailable",
+    }
+    message = str(exc)
+    if message in safe:
+        return message
+    match = re.fullmatch(r"owner did not render the accepted friend \(words=(\d+), candidates=(\d+)\)", message)
+    if match:
+        return f"owner contact label not found; words={int(match.group(1))}, candidates={int(match.group(2))}"
+    return None
+
+
 def main() -> int:
     """Run the bounded owner/recipient native membership flow end to end."""
     import argparse
@@ -696,8 +741,12 @@ def main() -> int:
         raise
     except Exception as exc:
         # Exception text can carry peer keys, URIs or clipboard data.
-        print(json.dumps({"status": "not_verified", "stage": last_stage(),
-                          "error": type(exc).__name__}), file=sys.stderr)
+        failure = {"status": "not_verified", "stage": last_stage(),
+                   "error": type(exc).__name__}
+        detail = _safe_error_detail(exc)
+        if detail is not None:
+            failure["detail"] = detail
+        print(json.dumps(failure), file=sys.stderr)
         return 1
 
 
