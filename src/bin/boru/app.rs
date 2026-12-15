@@ -15470,12 +15470,12 @@ impl ChatCallbacks for IcedChat {
             );
             return;
         }
-        // Persist by signed-envelope identity, matching the sender's local
-        // projection. Content hashes intentionally collide for identical
-        // bodies, while each signed send instance has distinct envelope bytes.
+        // Persist by the canonical signed message identity shared by the
+        // sender, wire envelope, and receiver. Content hashes intentionally
+        // collide for identical bodies, while each signed send has its own ID.
         let persistence_hash = signed_bytes
             .as_deref()
-            .map(|bytes| *blake3::hash(bytes).as_bytes())
+            .map(boru_core::chat_core::signed_message_id)
             .unwrap_or(hash);
         let store_path = self.data_dir.join("message_store.db");
         match MessageStore::open(&store_path).and_then(|store| {

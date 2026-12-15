@@ -27,6 +27,52 @@ fn delivery_evidence_and_read_watermarks_are_monotonic() {
 }
 
 #[test]
+fn signed_message_ids_are_shared_for_repeated_sends_and_backfill() {
+    use crate::chat_core::{Message, SignedMessage};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("messages.db");
+    let topic = [17u8; 32];
+    let key = iroh::SecretKey::generate();
+    let sender = *key.public().as_bytes();
+    let local = [19u8; 32];
+    let store = MessageStore::open(&db_path).unwrap();
+    let mut ids = Vec::new();
+
+    for sent_at in [100, 200] {
+        let envelope = SignedMessage::sign_and_encode(
+            &key,
+            &Message::Message { text: "same body".into() },
+        ).unwrap();
+        let id = crate::chat_core::signed_message_id(&envelope);
+        ids.push(id);
+        assert!(store.insert_chat_message(
+            &id, &topic, &sender, sent_at, "text", "same body", Some(&envelope), None, &local,
+        ).unwrap());
+        assert!(!store.insert_chat_message(
+            &id, &topic, &sender, sent_at, "text", "same body", Some(&envelope), None, &local,
+        ).unwrap(), "backfill of the same envelope must be idempotent");
+    }
+    assert_ne!(ids[0], ids[1], "each signed send has a distinct canonical identity");
+    assert!(store.find_message_by_hash(&ids[0]).unwrap().is_some());
+    assert!(store.find_message_by_hash(&ids[1]).unwrap().is_some());
+    drop(store);
+
+    let reopened = MessageStore::open(&db_path).unwrap();
+    for id in ids {
+        assert!(!reopened.insert_chat_message(
+            &id, &topic, &sender, 300, "text", "same body", None, None, &local,
+        ).unwrap(), "restart/backfill must not insert a second row");
+    }
+    let count: i64 = reopened.conn.lock().unwrap().query_row(
+        "SELECT COUNT(*) FROM messages WHERE topic = ?1 AND sender = ?2",
+        rusqlite::params![topic.as_slice(), sender.as_slice()],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(count, 2);
+}
+
+#[test]
 fn exact_message_receipt_updates_only_matching_signed_envelope_and_topic() {
     use crate::chat_core::{Message, SignedMessage};
 
