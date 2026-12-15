@@ -448,6 +448,18 @@ def _accept_friend_request(window, timeout: float) -> None:
     raise LiveFlowError("incoming friend request never rendered a verified Accept control")
 
 
+def _navigate_owner_to_friends(port: int, window, timeout: float) -> None:
+    """Use the gated navigation test action only on the disposable owner.
+
+    The action opens the real Friends pane; OCR must then verify the rendered
+    pane before any subsequent owner UI action proceeds.
+    """
+    result = _mcp_result(port, "boru_gui_navigate", {"destination": "friends"})
+    if not (result.get("accepted") is True and isinstance(result.get("action_id"), str)):
+        raise LiveFlowError("owner Friends pane navigation was not accepted")
+    window.wait_for("Friends", timeout)
+
+
 def _friend_token(window, name: str, peer_key: str, timeout: float) -> str:
     """Return the label the owner renders for the accepted contact.
 
@@ -539,7 +551,8 @@ def run_live_flow(*, boru_bin: Path, desktop_bin: Path, timeout: float = ACTION_
     owned = run or NativeRun()
     try:
         with _Stage("launch"):
-            owner = owned.launch("owner", [str(boru_bin), "--name", OWNER_NAME])
+            owner = owned.launch("owner", [str(boru_bin), "--name", OWNER_NAME,
+                                             "--enable-gui-test-actions"])
             owned.wait_mcp_ready("owner", timeout)
             owner_status = owner_node_status(owner["port"])
             owner_node_id = owner_status.get("node_id")
@@ -563,6 +576,7 @@ def run_live_flow(*, boru_bin: Path, desktop_bin: Path, timeout: float = ACTION_
             _open_friend_requests(owner_window, timeout)
             _send_owner_friend_request(owner_window, recipient_node_id, timeout)
             _accept_friend_request(recipient_window, timeout)
+            _navigate_owner_to_friends(owner["port"], owner_window, timeout)
             friend_marker = _friend_token(owner_window, RECIPIENT_NAME, recipient_node_id, timeout)
         if until == "friend":
             return {"checkpoint": "friend", "distinct_endpoints": True,

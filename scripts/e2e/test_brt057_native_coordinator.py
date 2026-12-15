@@ -200,6 +200,8 @@ class LiveFlowTests(unittest.TestCase):
 
         patches = {
             "owner_node_status": node_reader,
+            "_mcp_result": lambda port, method, params=None, timeout=5.0: {
+                "accepted": True, "action_id": "test-action"},
             "accept_room_invitation": mock.Mock(return_value={
                 "driver_accept_actions": 1, "room_present_before": False,
                 "before_participant_count": 0, "after_participant_count": 1,
@@ -374,6 +376,21 @@ class IncomingRequestTests(unittest.TestCase):
         coordinator._accept_friend_request(window, timeout=5)
         self.assertEqual(len(attempts), 4)  # three lookups plus the post-click re-read
         self.assertIn(("recipient", "click_xy", 735, 55), window.actions)
+
+    def test_owner_friends_navigation_requires_accepted_action_and_rendered_pane(self):
+        window = mock.Mock()
+        with mock.patch.object(coordinator, "_mcp_result", return_value={
+                "accepted": True, "action_id": "private-action-id"}) as call:
+            coordinator._navigate_owner_to_friends(12345, window, 4)
+        call.assert_called_once_with(12345, "boru_gui_navigate", {"destination": "friends"})
+        window.wait_for.assert_called_once_with("Friends", 4)
+
+    def test_owner_friends_navigation_fails_closed_when_action_rejected(self):
+        window = mock.Mock()
+        with mock.patch.object(coordinator, "_mcp_result", return_value={"accepted": False}):
+            with self.assertRaises(coordinator.LiveFlowError):
+                coordinator._navigate_owner_to_friends(12345, window, 4)
+        window.wait_for.assert_not_called()
 
     def test_friend_token_reads_the_rendered_label_from_the_pane(self):
         class Window:
