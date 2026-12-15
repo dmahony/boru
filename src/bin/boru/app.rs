@@ -9106,6 +9106,63 @@ impl IcedChat {
         self.typing_emitter.reset();
     }
 
+    fn room_history_load_task(&self, topic: TopicId, generation: u64) -> iced::Task<AppMessage> {
+        const PAGE_SIZE: usize = 200;
+        let history_path = self.data_dir.join("message_store.db");
+        let history_store = self.chat_history.clone();
+        let local_user = *self.local_public.as_bytes();
+        iced::Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let legacy_entries: Vec<HistoryEntry> = history_store
+                        .lock()
+                        .map_err(|_| "chat history lock poisoned".to_string())?
+                        .for_topic(&topic)
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                    let store = MessageStore::open(&history_path)
+                        .map_err(|error| format!("open message history: {error}"))?;
+                    let mut rows = store
+                        .get_messages_for_topic(topic.as_bytes(), PAGE_SIZE, 0)
+                        .map_err(|error| format!("read message history: {error}"))?;
+                    if rows.is_empty() && !legacy_entries.is_empty() {
+                        store
+                            .import_legacy_history(&legacy_entries, &local_user)
+                            .map_err(|error| format!("import legacy history: {error}"))?;
+                        rows = store
+                            .get_messages_for_topic(topic.as_bytes(), PAGE_SIZE, 0)
+                            .map_err(|error| format!("read imported history: {error}"))?;
+                    }
+                    let offer_states = store
+                        .direct_offer_states_for_topic(topic.as_bytes())
+                        .map_err(|error| format!("read attachment projections: {error}"))?;
+                    Ok::<_, String>((rows, offer_states, legacy_entries))
+                })
+                .await
+                .map_err(|error| format!("history worker failed: {error}"))?
+            },
+            move |result| match result {
+                Ok((rows, offer_states, legacy_entries)) => AppMessage::RoomHistoryLoaded {
+                    topic,
+                    generation,
+                    rows,
+                    offer_states,
+                    legacy_entries,
+                    error: None,
+                },
+                Err(error) => AppMessage::RoomHistoryLoaded {
+                    topic,
+                    generation,
+                    rows: Vec::new(),
+                    offer_states: Vec::new(),
+                    legacy_entries: Vec::new(),
+                    error: Some(error),
+                },
+            },
+        )
+    }
+
     fn switch_to_conversation(&mut self, topic: TopicId) -> bool {
         tracing::info!(topic=%topic, "switch_to_conversation called");
         if let Some(mut conversation) = self.conversations.remove(&topic) {
@@ -10222,16 +10279,21 @@ impl IcedChat {
                 // draft text, and all other per-conversation state.
                 if self.switch_to_conversation(topic) {
                     complete_open_room_action(self);
+                    let history_task = self.room_history_load_task(topic, self.room_generation);
                     let task = if !self.pending_image.is_empty()
                         || !self.pending_thumbnail_fetch.is_empty()
                         || !self.pending_gif.is_empty()
                     {
                         iced::Task::batch([
+                            history_task,
                             self.replay_pending_events_batch(topic),
                             self.drain_pending_transfers(),
                         ])
                     } else {
-                        self.replay_pending_events_batch(topic)
+                        iced::Task::batch([
+                            history_task,
+                            self.replay_pending_events_batch(topic),
+                        ])
                     };
                     // `switch_to_conversation` armed the snap for THIS update.
                     // The fast path returns early, so the shared update tail
@@ -10843,71 +10905,9 @@ impl IcedChat {
                 }
 
                 // History reads, legacy migration, and attachment projections
-                // are deliberately off the Iced update path. Keep the page
-                // bounded; older pages can be requested without OFFSET drift.
-                const ROOM_HISTORY_PAGE_SIZE: usize = 200;
-                let history_path = self.data_dir.join("message_store.db");
-                let history_store = self.chat_history.clone();
-                let local_user = *self.local_public.as_bytes();
-                let history_generation = self.room_generation;
-                bg_tasks.push(iced::Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            let legacy_entries: Vec<HistoryEntry> = history_store
-                                .lock()
-                                .map_err(|_| "chat history lock poisoned".to_string())?
-                                .for_topic(&topic)
-                                .into_iter()
-                                .cloned()
-                                .collect();
-                            let store = MessageStore::open(&history_path)
-                                .map_err(|error| format!("open message history: {error}"))?;
-                            let mut rows = store
-                                .get_messages_for_topic(
-                                    topic.as_bytes(),
-                                    ROOM_HISTORY_PAGE_SIZE,
-                                    0,
-                                )
-                                .map_err(|error| format!("read message history: {error}"))?;
-                            if rows.is_empty() && !legacy_entries.is_empty() {
-                                store
-                                    .import_legacy_history(&legacy_entries, &local_user)
-                                    .map_err(|error| format!("import legacy history: {error}"))?;
-                                rows = store
-                                    .get_messages_for_topic(
-                                        topic.as_bytes(),
-                                        ROOM_HISTORY_PAGE_SIZE,
-                                        0,
-                                    )
-                                    .map_err(|error| format!("read imported history: {error}"))?;
-                            }
-                            let offer_states = store
-                                .direct_offer_states_for_topic(topic.as_bytes())
-                                .map_err(|error| format!("read attachment projections: {error}"))?;
-                            Ok::<_, String>((rows, offer_states, legacy_entries))
-                        })
-                        .await
-                        .map_err(|error| format!("history worker failed: {error}"))?
-                    },
-                    move |result| match result {
-                        Ok((rows, offer_states, legacy_entries)) => AppMessage::RoomHistoryLoaded {
-                            topic,
-                            generation: history_generation,
-                            rows,
-                            offer_states,
-                            legacy_entries,
-                            error: None,
-                        },
-                        Err(error) => AppMessage::RoomHistoryLoaded {
-                            topic,
-                            generation: history_generation,
-                            rows: Vec::new(),
-                            offer_states: Vec::new(),
-                            legacy_entries: Vec::new(),
-                            error: Some(error),
-                        },
-                    },
-                ));
+                // stay off the Iced update path. The same task is used by the
+                // cached conversation-open path so both open paths hydrate SQLite.
+                bg_tasks.push(self.room_history_load_task(topic, self.room_generation));
 
                     // Overlay the durable event-id delivery state for locally
                     // composed messages. The message-store row id is not the
@@ -11110,6 +11110,9 @@ impl IcedChat {
                         .map(|row| ((row.owner, row.offer_id), row.state))
                         .collect();
                 for row in &rows {
+                    if self.message_hash_to_index.contains_key(&row.msg_hash) {
+                        continue;
+                    }
                     let state = row.signed_bytes.as_deref().and_then(|signed| {
                         let (_, message, _) = SignedMessage::verify_and_decode(signed).ok()?;
                         let Message::FileOffer { offer_id, .. } = message else {
@@ -33768,12 +33771,14 @@ mod tests {
     fn room_history_loaded_survives_generation_bump_for_active_dm() {
         let (runtime, mut app, _local, peer) = build_join_request_test_app();
         let topic = direct_topic(&app.local_public, &peer);
-        app.topic = topic;
-        app.screen = Screen::Chat { topic };
+        assert!(!app.conversations.contains_key(&topic));
+        app.topic = TopicId::from_bytes([42; 32]);
+        app.screen = Screen::ChatList;
         app.entries.clear();
 
-        // Seed durable history, discard the writer, then load from a fresh
-        // MessageStore as the production RoomHistoryLoaded worker does.
+        // Seed durable history. A fresh process may already have an empty
+        // background subscription when the user opens this DM; the cached
+        // OpenRoom path must still schedule the production SQLite hydration.
         let db_path = app.data_dir.join("message_store.db");
         let writer = MessageStore::open(&db_path).unwrap();
         let msg_hash = [7; 32];
@@ -33789,24 +33794,69 @@ mod tests {
             app.local_public.as_bytes(),
         ).unwrap();
         drop(writer);
+        app.conversations
+            .insert(topic, ConversationLive::new(topic));
+        let open_task = app.update(AppMessage::OpenRoom(topic));
         let requested_generation = app.room_generation;
-        let rows = MessageStore::open(&db_path).unwrap()
-            .get_messages_for_topic(topic.as_bytes(), 200, 0).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].msg_hash, msg_hash);
+        // Reproduce navigation racing an in-flight history page. The active
+        // topic remains authoritative despite this generation bump.
         app.room_generation = app.room_generation.wrapping_add(1);
-
-        let task = app.update(AppMessage::RoomHistoryLoaded {
-            topic,
-            generation: requested_generation,
-            rows,
-            offer_states: Vec::new(),
-            legacy_entries: Vec::new(),
-            error: None,
+        let loaded = runtime.block_on(async {
+            let mut stream = iced_runtime::task::into_stream(open_task)
+                .expect("cached DM-open task stream");
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while let Some(action) = iced::futures::StreamExt::next(&mut stream).await {
+                    if let iced_runtime::Action::Output(
+                        message @ AppMessage::RoomHistoryLoaded { .. },
+                    ) = action
+                    {
+                        return message;
+                    }
+                }
+                panic!("expected cached DM-open history output");
+            })
+            .await
+            .expect("room history load completes")
         });
+        assert!(matches!(
+            &loaded,
+            AppMessage::RoomHistoryLoaded {
+                topic: loaded_topic,
+                generation,
+                ..
+            } if *loaded_topic == topic && *generation == requested_generation
+        ));
+
+        let task = app.update(loaded);
         drop(task);
+        let repeated_task = app.room_history_load_task(topic, app.room_generation);
+        let repeated = runtime.block_on(async {
+            let mut stream = iced_runtime::task::into_stream(repeated_task)
+                .expect("repeated room history task stream");
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while let Some(action) = iced::futures::StreamExt::next(&mut stream).await {
+                    if let iced_runtime::Action::Output(
+                        message @ AppMessage::RoomHistoryLoaded { .. },
+                    ) = action
+                    {
+                        return message;
+                    }
+                }
+                panic!("expected repeated room history output");
+            })
+            .await
+            .expect("repeated room history load completes")
+        });
+        drop(app.update(repeated));
+        assert_eq!(
+            app.entries
+                .iter()
+                .filter(|entry| entry.message_hash == Some(msg_hash))
+                .count(),
+            1,
+            "persisted message identity appears once after a generation bump"
+        );
         assert_eq!(app.entries.iter().filter(|entry| entry.body == "persisted across restart").count(), 1);
-        drop(runtime);
     }
 
     #[test]
