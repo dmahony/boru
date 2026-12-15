@@ -11090,10 +11090,13 @@ impl IcedChat {
                 legacy_entries,
                 error,
             } => {
-                if self.room_generation != generation
-                    || !matches!(self.screen, Screen::Chat { topic: selected } if selected == topic)
-                {
-                    debug!(%topic, generation, current = self.room_generation, "dropping stale room history page");
+                // A room-generation bump can happen while the selected topic
+                // remains the same (for example, a duplicate open request).
+                // History is topic-scoped, so only the active topic/screen is
+                // authoritative; rejecting by generation can permanently lose
+                // durable history with no later reload scheduled.
+                if !matches!(self.screen, Screen::Chat { topic: selected } if selected == topic) {
+                    debug!(%topic, generation, current = self.room_generation, "dropping inactive room history page");
                     return iced::Task::none();
                 }
                 if let Some(error) = error {
@@ -33759,6 +33762,42 @@ mod tests {
                 DownloadState::Ready { .. }
             ));
         }
+    }
+
+    #[test]
+    fn room_history_loaded_survives_generation_bump_for_active_dm() {
+        let (runtime, mut app, _local, peer) = build_join_request_test_app();
+        let topic = direct_topic(&app.local_public, &peer);
+        app.topic = topic;
+        app.screen = Screen::Chat { topic };
+        app.entries.clear();
+        let requested_generation = app.room_generation;
+        app.room_generation = app.room_generation.wrapping_add(1);
+        let row = boru_core::store::ChatMessageRow {
+            id: 42,
+            msg_hash: [7; 32],
+            topic: *topic.as_bytes(),
+            sender: *peer.as_bytes(),
+            timestamp_ms: 1,
+            kind: "text".into(),
+            body: "persisted across restart".into(),
+            signed_bytes: None,
+            delivery_state: "received".into(),
+            image_identifier: None,
+            media_metadata: None,
+        };
+
+        let task = app.update(AppMessage::RoomHistoryLoaded {
+            topic,
+            generation: requested_generation,
+            rows: vec![row],
+            offer_states: Vec::new(),
+            legacy_entries: Vec::new(),
+            error: None,
+        });
+        drop(task);
+        assert_eq!(app.entries.iter().filter(|entry| entry.body == "persisted across restart").count(), 1);
+        drop(runtime);
     }
 
     #[test]
