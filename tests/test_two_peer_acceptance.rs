@@ -40,16 +40,24 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-fn boru_bin() -> PathBuf {
-    let path = std::env::var_os("BORU_BIN").unwrap_or_else(|| {
-        panic!(
-            "BORU_BIN must point at a built `boru` binary (e.g. \
-             BORU_BIN=/media/4TBA/boru-build/work-target-1/debug/boru)"
-        )
-    });
+fn required_path(variable: &str) -> PathBuf {
+    let path = std::env::var_os(variable)
+        .unwrap_or_else(|| panic!("{variable} must point at a built `boru` executable"));
     let path = PathBuf::from(path);
-    assert!(path.is_file(), "BORU_BIN does not exist: {}", path.display());
+    assert!(path.is_file(), "{variable} does not exist: {}", path.display());
     path
+}
+
+fn binary_sha256(path: &Path) -> String {
+    let output = std::process::Command::new("sha256sum")
+        .arg(path).output().expect("run sha256sum");
+    assert!(output.status.success(), "sha256sum failed for {}", path.display());
+    String::from_utf8(output.stdout).expect("sha256sum output is UTF-8")
+        .split_whitespace().next().expect("sha256 digest").to_string()
+}
+
+fn required_revision(variable: &str) -> String {
+    std::env::var(variable).unwrap_or_else(|_| panic!("{variable} must identify the source revision used to build the executable"))
 }
 
 fn free_tcp_port() -> u16 {
@@ -114,7 +122,7 @@ impl Drop for Xvfb {
     }
 }
 
-fn peer_args(bin: &Path, data_dir: &Path, bind_port: u16, mcp_port: u16, name: &str) -> Vec<String> {
+fn peer_args(data_dir: &Path, bind_port: u16, mcp_port: u16, name: &str) -> Vec<String> {
     vec![
         "--data-dir".into(),
         data_dir.display().to_string(),
@@ -165,17 +173,14 @@ fn record(evidence: &mut Value, step: &str, payload: Value) {
     );
 }
 
-#[test]
-#[ignore = "launches real GUI peer processes; requires BORU_BIN and Xvfb"]
-fn two_iced_processes_exchange_message_and_file_with_reopen() {
-    let bin = boru_bin();
+fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
     let xvfb = Xvfb::start();
     std::env::set_var("DISPLAY", format!(":{}", xvfb.display));
     std::env::remove_var("WAYLAND_DISPLAY");
 
     let mut evidence = json!({
         "kind": "iced-to-iced independent process acceptance",
-        "binary": bin.display().to_string(),
+        "binaries": binaries,
         "display": format!(":{}", xvfb.display),
         "steps": [],
         "sender_ack": "NOT OBSERVED — direct-topic gossip path emits no AckReceived; see tests/iced_peer_acceptance_gaps.md",
@@ -207,14 +212,14 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
 
     let mut a = AppProcess::spawn(
         AppKind::Iced,
-        &bin,
-        peer_args(&bin, &a_data, a_bind, a_mcp, "peer-a"),
+        a_bin,
+        peer_args(&a_data, a_bind, a_mcp, "peer-a"),
     )
     .expect("spawn peer A");
     let mut b = AppProcess::spawn(
         AppKind::Iced,
-        &bin,
-        peer_args(&bin, &b_data, b_bind, b_mcp, "peer-b"),
+        b_bin,
+        peer_args(&b_data, b_bind, b_mcp, "peer-b"),
     )
     .expect("spawn peer B");
     record(
@@ -473,7 +478,7 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
 
     // ── Persisted-state reopen on the same receiver data root ─────────────
     let reopen_mcp = free_tcp_port();
-    b.reopen(&bin, peer_args(&bin, &b_data, b_bind, reopen_mcp, "peer-b"))
+    b.reopen(b_bin, peer_args(&b_data, b_bind, reopen_mcp, "peer-b"))
         .expect("relaunch peer B on the same data root");
     let bc2 = wait_mcp(
         format!("127.0.0.1:{reopen_mcp}").parse().unwrap(),
@@ -520,4 +525,34 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
 
     a.shutdown(Duration::from_secs(5)).ok();
     b.shutdown(Duration::from_secs(5)).ok();
+}
+
+#[test]
+#[ignore = "launches real GUI peers; requires BORU_BIN and Xvfb"]
+fn two_iced_processes_exchange_message_and_file_with_reopen() {
+    let bin = required_path("BORU_BIN");
+    let hash = binary_sha256(&bin);
+    run_two_peer_acceptance(&bin, &bin, json!({
+        "mode": "same-version",
+        "binary": bin.display().to_string(),
+        "sha256": hash,
+    }));
+}
+
+#[test]
+#[ignore = "opt-in old/new executable interoperability; requires both builds and Xvfb"]
+fn old_and_new_iced_executables_exchange_message_and_file_with_reopen() {
+    let old_bin = required_path("BORU_OLD_BIN");
+    let new_bin = required_path("BORU_NEW_BIN");
+    let old_revision = required_revision("BORU_OLD_REVISION");
+    let new_revision = required_revision("BORU_NEW_REVISION");
+    assert_ne!(old_revision, new_revision, "source revisions must differ");
+    let old_hash = binary_sha256(&old_bin);
+    let new_hash = binary_sha256(&new_bin);
+    assert_ne!(old_hash, new_hash, "executable hashes must differ");
+    run_two_peer_acceptance(&old_bin, &new_bin, json!({
+        "mode": "mixed-version",
+        "old": {"path": old_bin.display().to_string(), "revision": old_revision, "sha256": old_hash},
+        "new": {"path": new_bin.display().to_string(), "revision": new_revision, "sha256": new_hash},
+    }));
 }

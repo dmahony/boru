@@ -114,7 +114,7 @@ observing the live Iced snapshot (`boru_get_iced_state`) instead.
 | Secure tunnel across app processes | NOT VERIFIED | `tests/tunnel_reconnect.rs` covers core tunnel APIs. No app-process command exists to create/enrol/accept/open a tunnel or to read back persisted enrolment; `desktop/src-tauri/src/tunnel_ipc.rs` has no external-process IPC client in this harness and the Iced actions expose no rendezvous/readback. |
 | Tauri→Tauri DM and file | NOT VERIFIED | `desktop/src-tauri/src/lib.rs::send_message` broadcasts room gossip; `invoke_handler!` has no recipient-directed DM/ACK or peer file offer/accept/download command; the `media_*` commands stage/read IPC bytes only. No shared desktop process harness exists. |
 | Tauri→Iced and Iced→Tauri | NOT VERIFIED | Each direction requires the missing Tauri process controls/observers above. |
-| Mixed-version application executables | NOT VERIFIED | `mixed_version_old_client_still_chats` (`tests/test_required_matrix.rs`) is a compatibility model, not two production binaries. Missing fixture: a versioned pair of built `boru` executables (old + new) wired into a launch point; no such artifact pair exists in the repo or CI. |
+| Mixed-version application executables | FIXTURE ADDED; NOT RUN | `old_and_new_iced_executables_exchange_message_and_file_with_reopen` in `tests/test_two_peer_acceptance.rs` requires explicit `BORU_OLD_BIN`, `BORU_NEW_BIN`, `BORU_OLD_REVISION`, and `BORU_NEW_REVISION`; it asserts distinct declared revisions and SHA-256 hashes before launching old A/new B and reopening B with the new executable. No earlier build with verified source-revision provenance was available on DEBSRV; existing leftover binaries have no trustworthy source-revision mapping. Do not treat the fixture or same-version run as mixed-version evidence. |
 
 Absence of a control is never reported as a pass.
 
@@ -125,9 +125,11 @@ Absence of a control is never reported as a pass.
 | `rb test --features gui --test test_app_process_harness -- --nocapture` | **6 passed, 0 failed** — bounded MCP mock transport, pending-request observer payload, typed friend controls, process isolation/lifecycle (`app_process::tests::*`). |
 | `BORU_BIN=/media/4TBA/boru-build/work-target-3/debug/boru BORU_EVIDENCE=… cargo test --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1` | **1 passed, 0 failed (7.22 s)** — the real two-process workflow: friend accept with receiver-owned pending id → same direct topic, `neighbor_count = 1` on both → bidirectional composer messages persisted on the peer with matching `msg_hash` → file transfer `complete` (2910/2910 bytes, hash match) → identity-preserving reopen with the message row and download row intact. Evidence: `tests/artifacts/t_9ddb8ec5-independent-peer-acceptance.json`. |
 | `rb test --features gui --lib -- diagnostics::tests::test_friend_request_test_actions_validate_real_and_unsafe_ids diagnostics::tests::test_gui_test_command_json_roundtrip` | **2 passed, 0 failed** (real request-id format accepted; path/space/control ids rejected; JSON round-trip including the new test actions). |
-| `rb build --features gui --bin boru` | Finished; the Iced binary builds with the new controls. |
-| `rb test --features net,test-utils --test test_peer_chat_e2e -- --nocapture` | **3 passed, 0 failed** — the pre-existing signed-gossip process baseline (bidirectional signed messages + receipt + SQLite persistence, three-process fan-out/dedup) is unchanged by this slice. |
-| `git diff --check` (worktree, pre-commit) | clean (no whitespace errors; diff is additive only) |
+| `rb test --features gui --test test_two_peer_acceptance --no-run` (current source; DEBSRV `work-3`, target `work-target-3`; source test hash `8a2eb0e68feb55db0bd0095cd603babefaad7e72d7d5926dc833411989557495`) | **PASS** — test binary compiled, including the opt-in mixed-version fixture. Remote source file SHA-256 matched the local file before the run. |
+| Same-version live run from the matching remote checkout with `BORU_BIN` and `BORU_EVIDENCE` exported inside the DEBSRV shell | **1 passed, 0 failed (12.53 s)** — normal two-process message/file/reopen acceptance; this is not a mixed-version result. |
+| `rb test --features gui --test test_app_process_harness -- --nocapture` (current worktree) | **6 passed, 0 failed**. |
+| `git diff --check` | clean |
+
 
 CI lane: `.github/workflows/tests.yaml` (`peer-integration`) gained
 `cargo test --locked --features gui --test test_app_process_harness`. The live
