@@ -32,6 +32,9 @@
 
 #[path = "support/app_process.rs"]
 mod app_process;
+#[path = "support/app_process_two_peer.rs"]
+mod app_process_two_peer;
+use app_process_two_peer::TwoPeerMcpClientExt;
 
 use app_process::{AppKind, AppProcess, McpClient};
 use serde_json::{json, Value};
@@ -114,7 +117,7 @@ impl Drop for Xvfb {
     }
 }
 
-fn peer_args(bin: &Path, data_dir: &Path, bind_port: u16, mcp_port: u16, name: &str) -> Vec<String> {
+fn peer_args(_bin: &Path, data_dir: &Path, bind_port: u16, mcp_port: u16, name: &str) -> Vec<String> {
     vec![
         "--data-dir".into(),
         data_dir.display().to_string(),

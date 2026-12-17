@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use boru_core::transfer_state_projection::{TransferRecord, TransferState};
 
 /// Upper bound for retained finished outbound transfers (history view).
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const MAX_OUTBOUND_HISTORY: usize = 50;
 
 /// Truthful lifecycle state for an outbound transfer. Mapped 1:1 from the
@@ -50,6 +51,7 @@ pub(crate) enum OutboundState {
 }
 
 impl OutboundState {
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Transferring => "Transferring",
@@ -105,6 +107,7 @@ impl OutboundProgress {
         }
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn fraction(&self) -> Option<f32> {
         match self {
             Self::Determinate { bytes, total } if *total > 0 => {
@@ -187,6 +190,7 @@ pub(crate) fn sort_outbound_rows(rows: &mut [PeersDownloadingRow]) {
 
 /// Apply a transfer record update to the active/history maps.
 /// Returns `true` if the row was newly archived to history.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn apply_outbound_update(
     record: &TransferRecord,
     active: &mut HashMap<String, TransferRecord>,
@@ -211,6 +215,7 @@ pub(crate) fn apply_outbound_update(
 }
 
 /// Rebuild active/history maps from a fresh projection snapshot.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn resync_outbound_panel(
     snapshot: &[TransferRecord],
 ) -> (HashMap<String, TransferRecord>, Vec<TransferRecord>) {

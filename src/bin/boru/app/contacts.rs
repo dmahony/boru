@@ -451,6 +451,7 @@ impl IcedChat {
                                 self.send_save_friend_requests();
                                 if let Ok(peer) = PublicKey::from_str(&req.requester) {
                                     iced::Task::done(AppMessage::IncomingFriendRequestProcessed {
+                                        #[cfg(any(test, feature = "dev-ui"))]
                                         request_id: req_id,
                                         peer,
                                         status: FriendRequestStatus::Accepted,
@@ -491,6 +492,7 @@ impl IcedChat {
                                 self.send_save_friend_requests();
                                 if let Ok(peer) = PublicKey::from_str(&req.requester) {
                                     iced::Task::done(AppMessage::IncomingFriendRequestProcessed {
+                                        #[cfg(any(test, feature = "dev-ui"))]
                                         request_id: req_id,
                                         peer,
                                         status: FriendRequestStatus::Declined,
@@ -526,6 +528,7 @@ impl IcedChat {
                 }
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestSentResult(result) => {
                 match result {
                     Ok(request) => {
@@ -545,6 +548,7 @@ impl IcedChat {
                 iced::Task::none()
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestActionResult(result) => {
                 if let Err(error) = result {
                     self.friend_request_error = error;
@@ -680,6 +684,7 @@ impl IcedChat {
                 self.try_save_friends();
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::RemoveFriend(peer) => {
                 self.call_handle.set_peer_authorized(peer, false);
                 let mgr = self.friend_mgr.clone();
@@ -733,6 +738,8 @@ impl IcedChat {
                     .send_request(&local_pk, &peer_pk, None)
                 {
                     Ok(request) => {
+                        #[cfg(not(test))]
+                        let _ = &request;
                         self.outgoing_request_states
                             .insert(peer, OutgoingRequestState::Pending);
                         self.rebuild_join_request_list();
@@ -777,7 +784,9 @@ impl IcedChat {
                             async move { whisper_handle.send_control(peer, payload).await },
                             move |result| match result {
                                 Ok(()) => AppMessage::FriendRequestSent {
+                                    #[cfg(any(test, feature = "dev-ui"))]
                                     peer,
+                                    #[cfg(any(test, feature = "dev-ui"))]
                                     request_id: request.id.clone(),
                                 },
                                 Err(e) => AppMessage::FriendRequestFailed {
@@ -806,7 +815,9 @@ impl IcedChat {
             }
 
             AppMessage::FriendRequestSent {
+                #[cfg(any(test, feature = "dev-ui"))]
                 peer: _,
+                #[cfg(any(test, feature = "dev-ui"))]
                 request_id: _,
             } => {
                 // Request was sent — keep state as Pending
@@ -824,6 +835,7 @@ impl IcedChat {
                 iced::Task::none()
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestReceived {
                 peer,
                 request_id: _,
@@ -846,6 +858,7 @@ impl IcedChat {
                 iced::Task::none()
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestRetry(peer) => {
                 // Re-send the friend request
                 iced::Task::done(AppMessage::SendFriendRequest(peer))
@@ -862,6 +875,7 @@ impl IcedChat {
                             self.requests_sidebar_revision.wrapping_add(1);
                         self.send_save_friend_requests();
                         iced::Task::done(AppMessage::IncomingFriendRequestProcessed {
+                            #[cfg(any(test, feature = "dev-ui"))]
                             request_id,
                             peer,
                             status: FriendRequestStatus::Accepted,
@@ -884,6 +898,7 @@ impl IcedChat {
                             self.requests_sidebar_revision.wrapping_add(1);
                         self.send_save_friend_requests();
                         iced::Task::done(AppMessage::IncomingFriendRequestProcessed {
+                            #[cfg(any(test, feature = "dev-ui"))]
                             request_id,
                             peer,
                             status: FriendRequestStatus::Declined,
@@ -896,6 +911,7 @@ impl IcedChat {
             }
 
             AppMessage::IncomingFriendRequestProcessed {
+                #[cfg(any(test, feature = "dev-ui"))]
                 request_id: _,
                 peer,
                 status,
@@ -1121,6 +1137,7 @@ impl IcedChat {
                 iced::Task::none()
             }
             // ── Import friend from file (state layer) ──
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ImportFriendFromFile => iced::Task::perform(
                 rfd::AsyncFileDialog::new()
                     .set_title("Select file with friend's public key")
@@ -1135,6 +1152,7 @@ impl IcedChat {
                     }
                 },
             ),
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ImportFriendFromFilePicked(path) => {
                 if path.is_empty() {
                     return iced::Task::none();

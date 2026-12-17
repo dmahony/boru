@@ -85,6 +85,7 @@ use iced::{alignment, Border, ContentFit, Element, Length, Theme};
 use tracing::warn;
 
 use crate::design_tokens;
+#[cfg(any(test, feature = "dev-ui"))]
 use crate::file_category::FileCategory;
 use crate::file_type_resolver::{papirus_asset_path, resolve_file_icon, ResolvedFileIcon};
 
@@ -105,8 +106,10 @@ pub enum FileTypeIconSize {
     #[default]
     Card,
     /// 48 px — generic attachments without a preview.
+    #[cfg(any(test, feature = "dev-ui"))]
     Large,
     /// 64 px — empty states, large selection summaries.
+    #[cfg(any(test, feature = "dev-ui"))]
     Hero,
 }
 
@@ -117,7 +120,9 @@ impl FileTypeIconSize {
             FileTypeIconSize::Compact => 16,
             FileTypeIconSize::List => 24,
             FileTypeIconSize::Card => 32,
+            #[cfg(any(test, feature = "dev-ui"))]
             FileTypeIconSize::Large => 48,
+            #[cfg(any(test, feature = "dev-ui"))]
             FileTypeIconSize::Hero => 64,
         }
     }
@@ -148,8 +153,10 @@ pub enum FileTypeIconTheme {
     #[default]
     Auto,
     /// Always use the bundled (light) asset set.
+    #[cfg(any(test, feature = "dev-ui"))]
     Light,
     /// Use the dark variant set (not bundled yet; same paths today).
+    #[cfg(any(test, feature = "dev-ui"))]
     Dark,
 }
 
@@ -223,6 +230,7 @@ impl<'a> FileTypeIcon<'a> {
     }
 
     /// Convenience constructor for a folder icon (explicit directory state).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn directory(name: &'a str) -> Self {
         Self::new(name, None, None, true)
     }
@@ -234,6 +242,7 @@ impl<'a> FileTypeIcon<'a> {
     }
 
     /// Set the theme variant hook (PAPIRUS-14).  Defaults to [`FileTypeIconTheme::Auto`].
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn theme(mut self, theme: FileTypeIconTheme) -> Self {
         self.theme = theme;
         self
@@ -242,6 +251,7 @@ impl<'a> FileTypeIcon<'a> {
     /// Provide an explicit accessible name.  Falls back to the resolver's
     /// friendly description of the resolved type (e.g. "Video file") when
     /// unset.  The raw asset filename is never used as an accessible name.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn accessibility_label(mut self, label: &'a str) -> Self {
         self.accessibility_label = Some(label);
         self
@@ -271,29 +281,34 @@ impl<'a> FileTypeIcon<'a> {
     /// Whether to draw the subtle neutral tile behind the icon
     /// (default `true`).  Set to `false` for inline contexts where the
     /// icon should sit directly on the surrounding surface.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn show_container(mut self, show: bool) -> Self {
         self.show_container = show;
         self
     }
 
     /// Padding (px) between the icon artwork and its container edge.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn container_padding(mut self, padding: f32) -> Self {
         self.container_padding = padding;
         self
     }
 
     /// Corner radius (px) for the container.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn container_radius(mut self, radius: f32) -> Self {
         self.container_radius = radius;
         self
     }
 
     /// The resolved icon (label, category, confidence, source, mismatch).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn resolved(&self) -> &ResolvedFileIcon {
         &self.resolved
     }
 
     /// The resolved file category (folder, pdf, video, archive, …).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn category(&self) -> FileCategory {
         self.resolved.file_category
     }
@@ -320,12 +335,14 @@ impl<'a> FileTypeIcon<'a> {
     /// The friendly accessible description **derived from the resolved
     /// type** (PAPIRUS-15): e.g. "Video file", "Shared folder",
     /// "Unknown file type".  Never the raw asset filename.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn accessible_description(&self) -> &'static str {
         self.resolved.file_category.accessible_description()
     }
 
     /// Whether this icon is purely decorative (hidden from assistive
     /// technology).  See [`FileTypeIcon::decorative`].
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn is_decorative(&self) -> bool {
         self.decorative
     }
@@ -357,7 +374,9 @@ impl<'a> FileTypeIcon<'a> {
     pub fn variant_dir(&self, theme: &Theme) -> Option<u16> {
         let wants_dark = match self.theme {
             FileTypeIconTheme::Auto => matches!(theme, Theme::Dark),
+            #[cfg(any(test, feature = "dev-ui"))]
             FileTypeIconTheme::Light => false,
+            #[cfg(any(test, feature = "dev-ui"))]
             FileTypeIconTheme::Dark => true,
         };
         if wants_dark {
@@ -382,7 +401,9 @@ impl<'a> FileTypeIcon<'a> {
         let semantic = self.size.papirus_dir();
         let dark = match self.theme {
             FileTypeIconTheme::Auto => matches!(theme, Theme::Dark),
+            #[cfg(any(test, feature = "dev-ui"))]
             FileTypeIconTheme::Light => false,
+            #[cfg(any(test, feature = "dev-ui"))]
             FileTypeIconTheme::Dark => true,
         };
         if dark

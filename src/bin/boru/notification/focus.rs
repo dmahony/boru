@@ -17,7 +17,10 @@
 //! forward changes to the notification service.
 
 use crate::notification::service::WindowFocusState;
-use std::time::{Duration, Instant};
+#[cfg(any(test, feature = "dev-ui"))]
+use std::time::Instant;
+#[cfg(any(test, feature = "dev-ui"))]
+use std::time::Duration;
 
 // ── Window focus tracker ───────────────────────────────────────────────────
 
@@ -31,14 +34,18 @@ pub struct WindowFocusTracker {
     /// Whether the window is visible on screen (not minimised or hidden).
     pub window_visible: bool,
     /// Whether the window is minimised.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub window_minimised: bool,
     /// Whether the app is running in background (tray/minimise-to-tray) mode.
     pub running_in_background: bool,
     /// The conversation topic currently active in the chat panel, if any.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub active_conversation_id: Option<String>,
     /// Timestamp of the last focus transition (for debounce logic).
+    #[cfg(any(test, feature = "dev-ui"))]
     last_focus_change: Instant,
     /// Number of focus events received (for diagnostics).
+    #[cfg(any(test, feature = "dev-ui"))]
     focus_event_count: u64,
 }
 
@@ -54,15 +61,20 @@ impl WindowFocusTracker {
         Self {
             window_focused: true,
             window_visible: true,
+            #[cfg(any(test, feature = "dev-ui"))]
             window_minimised: false,
             running_in_background: false,
+            #[cfg(any(test, feature = "dev-ui"))]
             active_conversation_id: None,
+            #[cfg(any(test, feature = "dev-ui"))]
             last_focus_change: Instant::now(),
+            #[cfg(any(test, feature = "dev-ui"))]
             focus_event_count: 0,
         }
     }
 
     /// Call when the window gains focus.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_focused(&mut self) -> Vec<(String, String)> {
         let prev = self.window_focused;
         self.window_focused = true;
@@ -80,6 +92,7 @@ impl WindowFocusTracker {
     }
 
     /// Call when the window loses focus.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_unfocused(&mut self) -> Vec<(String, String)> {
         let prev = self.window_focused;
         self.window_focused = false;
@@ -97,6 +110,7 @@ impl WindowFocusTracker {
     }
 
     /// Call when the window is minimised.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_minimised(&mut self) -> Vec<(String, String)> {
         let prev_visible = self.window_visible;
         let prev_min = self.window_minimised;
@@ -114,6 +128,7 @@ impl WindowFocusTracker {
     }
 
     /// Call when the window is restored from minimised state.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_restored(&mut self) -> Vec<(String, String)> {
         let prev_visible = self.window_visible;
         let prev_min = self.window_minimised;
@@ -131,6 +146,7 @@ impl WindowFocusTracker {
     }
 
     /// Call when the user switches to a different conversation.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_conversation_changed(&mut self, topic: Option<String>) {
         if self.active_conversation_id != topic {
             tracing::debug!(
@@ -143,6 +159,7 @@ impl WindowFocusTracker {
     }
 
     /// Call when the app enters or exits background (tray) mode.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn set_running_in_background(&mut self, bg: bool) {
         if self.running_in_background != bg {
             tracing::debug!("WindowFocusTracker: background mode = {bg}");
@@ -166,11 +183,13 @@ impl WindowFocusTracker {
     }
 
     /// Total focus events tracked (for diagnostics).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn focus_event_count(&self) -> u64 {
         self.focus_event_count
     }
 
     /// Time since last focus change.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn time_since_last_change(&self) -> Duration {
         Instant::now().duration_since(self.last_focus_change)
     }

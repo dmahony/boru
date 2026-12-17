@@ -59,14 +59,16 @@
 //! ```
 
 use iced::widget::{
-    button, checkbox, combo_box, container, pick_list, radio, text, text_editor, toggler,
-    Column, Row, Space,
+    button, checkbox, combo_box, container, radio, text, Column, Row, Space,
 };
+#[cfg(any(test, feature = "dev-ui"))]
+use iced::widget::{pick_list, text_editor, toggler};
 use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 
 use crate::app::AppMessage;
 use crate::design_tokens;
 use crate::fonts::TypeRole;
+#[cfg(any(test, feature = "dev-ui"))]
 use crate::icon_system::{Icon, IconSize};
 use crate::ui_components;
 
@@ -278,6 +280,7 @@ impl<'a> TextInput<'a> {
 /// Style for a multiline text area — mirrors the shared text-input styling
 /// (input background, muted border, focus ring, medium radius) so the two
 /// field types look consistent.
+#[cfg(any(test, feature = "dev-ui"))]
 fn text_editor_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let (border_color, border_width) = match status {
         text_editor::Status::Focused { .. } => (
@@ -300,6 +303,7 @@ fn text_editor_style(theme: &Theme, status: text_editor::Status) -> text_editor:
 }
 
 /// Style for a multiline text area in error state — danger border.
+#[cfg(any(test, feature = "dev-ui"))]
 fn text_editor_error_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let mut base = text_editor_style(theme, status);
     base.border = Border {
@@ -313,6 +317,7 @@ fn text_editor_error_style(theme: &Theme, status: text_editor::Status) -> text_e
 /// A labelled multiline text area with optional helper and error text.
 ///
 /// See the module docs for the `text_editor::Content` state pattern.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct TextArea<'a> {
     label: String,
     content: &'a text_editor::Content,
@@ -323,9 +328,11 @@ pub struct TextArea<'a> {
     min_height: f32,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a> TextArea<'a> {
     /// Start a labelled text area bound to the caller-owned `content` and the
     /// `on_action` message constructor.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(
         label: impl Into<String>,
         content: &'a text_editor::Content,
@@ -343,30 +350,35 @@ impl<'a> TextArea<'a> {
     }
 
     /// Set the placeholder text shown when the editor is empty.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
     /// Add an optional helper line below the editor.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn helper(mut self, helper: impl Into<String>) -> Self {
         self.helper = Some(helper.into());
         self
     }
 
     /// Mark the field as errored and show the error line below the editor.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn error(mut self, error: impl Into<String>) -> Self {
         self.error = Some(error.into());
         self
     }
 
     /// Override the default minimum height (96 px).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn min_height(mut self, px: f32) -> Self {
         self.min_height = px;
         self
     }
 
     /// Build the labelled text area.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self) -> Element<'a, AppMessage> {
         let has_error = self.error.is_some();
 
@@ -406,6 +418,7 @@ impl<'a> TextArea<'a> {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// Style for a pick-list — mirrors the shared text-input styling.
+#[cfg(any(test, feature = "dev-ui"))]
 fn pick_list_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
     let border_color = match status {
         pick_list::Status::Hovered | pick_list::Status::Opened { .. } => {
@@ -444,6 +457,7 @@ fn select_menu_style(theme: &Theme) -> iced::widget::overlay::menu::Style {
 }
 
 /// A labelled dropdown built on iced's `pick_list`.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct Select<'a, T> {
     label: String,
     options: Vec<T>,
@@ -454,12 +468,14 @@ pub struct Select<'a, T> {
     error: Option<String>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, T> Select<'a, T>
 where
     T: ToString + PartialEq + Clone + 'a,
 {
     /// Start a labelled select with the given options, current selection, and
     /// the message constructor called with the newly selected option.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(
         label: impl Into<String>,
         options: Vec<T>,
@@ -478,24 +494,28 @@ where
     }
 
     /// Set the placeholder shown when nothing is selected.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
         self
     }
 
     /// Add an optional helper line below the select.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn helper(mut self, helper: impl Into<String>) -> Self {
         self.helper = Some(helper.into());
         self
     }
 
     /// Mark the field as errored and show the error line below the select.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn error(mut self, error: impl Into<String>) -> Self {
         self.error = Some(error.into());
         self
     }
 
     /// Build the labelled select.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self) -> Element<'a, AppMessage> {
         let mut list = pick_list(self.options, self.selected, self.on_selected)
             .placeholder(self.placeholder)
@@ -731,6 +751,7 @@ where
 /// Style for a Boru toggle — primary green track + white knob when on, muted
 /// track when off. Shared by the sender screen-share audio switch
 /// (BORU-SSUI-06) so every toggle in the app looks identical.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn toggler_style(theme: &Theme, status: toggler::Status) -> toggler::Style {
     let is_toggled = match status {
         toggler::Status::Active { is_toggled }
@@ -756,6 +777,7 @@ pub(crate) fn toggler_style(theme: &Theme, status: toggler::Status) -> toggler::
 }
 
 /// A styled toggle/switch with an optional helper line.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn toggle_field<'a>(
     label: &'a str,
     is_toggled: bool,
@@ -1126,6 +1148,7 @@ impl<'a> SelectablePeerList<'a> {
 /// left of the primary action (Create / Save / Share), right-aligned.
 ///
 /// Reuses the canonical `secondary_button` / `primary_button` components.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct DialogFooter<'a> {
     cancel: Option<(&'a str, AppMessage)>,
     confirm: Option<(&'a str, AppMessage)>,
@@ -1133,8 +1156,10 @@ pub struct DialogFooter<'a> {
     extra: Vec<Element<'a, AppMessage>>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a> DialogFooter<'a> {
     /// Start an empty footer.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new() -> Self {
         Self {
             cancel: None,
@@ -1145,30 +1170,35 @@ impl<'a> DialogFooter<'a> {
     }
 
     /// Add the secondary (cancel) action.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn cancel(mut self, label: &'a str, msg: AppMessage) -> Self {
         self.cancel = Some((label, msg));
         self
     }
 
     /// Add the primary (confirm) action.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn confirm(mut self, label: &'a str, msg: AppMessage) -> Self {
         self.confirm = Some((label, msg));
         self
     }
 
     /// Disable the primary action (e.g. while a required field is empty).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn confirm_disabled(mut self, disabled: bool) -> Self {
         self.confirm_disabled = disabled;
         self
     }
 
     /// Append an extra element (e.g. a destructive action on the left).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn push(mut self, element: Element<'a, AppMessage>) -> Self {
         self.extra.push(element);
         self
     }
 
     /// Build the footer row.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self) -> Element<'a, AppMessage> {
         let mut row = Row::new()
             .spacing(design_tokens::SPACE_12)
@@ -1192,6 +1222,7 @@ impl<'a> DialogFooter<'a> {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a> Default for DialogFooter<'a> {
     fn default() -> Self {
         Self::new()
@@ -1203,6 +1234,7 @@ impl<'a> Default for DialogFooter<'a> {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// Filled destructive button style — danger background, white text.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn button_destructive_style(theme: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
         button::Status::Hovered => {
@@ -1238,6 +1270,7 @@ pub fn button_destructive_style(theme: &Theme, status: button::Status) -> button
 }
 
 /// A filled destructive button (danger background, white text).
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn destructive_button<'a>(
     label: &'a str,
     on_press: Option<AppMessage>,
@@ -1267,6 +1300,7 @@ pub fn destructive_button<'a>(
 /// so the same hot-reload path as the rest of the redesigned UI restyles
 /// the destructive action; `Default` mirrors the shared design tokens.
 #[derive(Debug, Clone, Copy)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct DestructiveButtonStyle {
     /// Horizontal padding inside the button (16 px — `SPACE_16`).
     pub padding_x: f32,
@@ -1278,6 +1312,7 @@ pub struct DestructiveButtonStyle {
     pub icon_gap: f32,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl Default for DestructiveButtonStyle {
     fn default() -> Self {
         Self {
@@ -1301,6 +1336,7 @@ impl Default for DestructiveButtonStyle {
 /// conventions" clause is satisfied by the shared primitive.
 /// BORU-SSUI-08: geometry (padding / radius / icon gap) comes from the
 /// caller-supplied [`DestructiveButtonStyle`].
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn destructive_button_icon(
     icon: Icon,
     label: impl Into<String>,
@@ -1347,6 +1383,7 @@ pub fn destructive_button_icon(
 
 /// Icon color for filled buttons (white glyph on the solid accent/danger
 /// fill). Mirrors `ui_components::white_color`.
+#[cfg(any(test, feature = "dev-ui"))]
 fn white_color(_theme: &Theme) -> Color {
     Color::WHITE
 }

@@ -2015,7 +2015,7 @@ impl IcedChat {
                 let copy_img = button(
                     crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, crate::i18n::t("common.copy_image")),
                 )
-                .on_press(AppMessage::ContextCopyImage(idx))
+                .on_press(AppMessage::ContextCopyImage)
                 .padding([SPACE_4, SPACE_8])
                 .style(|_t, _s| iced::widget::button::Style::default());
                 col = col.push(
@@ -4143,6 +4143,7 @@ impl IcedChat {
     }
 
     /// Right-side group info panel — shown when the active conversation is a group.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn view_group_info_panel(&self) -> iced::Element<'_, AppMessage> {
         use iced::widget::{button, column, container, row, Space};
         use iced::{Alignment, Length};
@@ -6418,11 +6419,13 @@ impl IcedChat {
                 self.chat_search_query = query;
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ClearConversation => {
                 // Keep legacy callers on the exact same persistence and
                 // runtime-cleanup path as the visible toolbar confirmation.
                 self.update_chat(AppMessage::ConfirmClearHistory)
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleDetailsPanel => {
                 self.details_panel_open = !self.details_panel_open;
                 iced::Task::none()
@@ -6440,10 +6443,12 @@ impl IcedChat {
                 }
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::InviteWhisperInputChanged(text) => {
                 self.invite_whisper_input = text;
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::InviteSendWhisper => {
                 let peer_key_str = self.invite_whisper_input.clone();
                 let whisper_handle = self.whisper_handle.clone();
@@ -7224,6 +7229,7 @@ impl IcedChat {
             } => {
                 let status_text = match status {
                     OfflineDeliveryStatus::Queued => "queued; delivery unconfirmed",
+                    #[cfg(any(test, feature = "dev-ui"))]
                     OfflineDeliveryStatus::Delivered => "delivered",
                 };
                 let mut entry = ChatEntry::local(
@@ -7553,7 +7559,7 @@ impl IcedChat {
                 iced::Task::none()
             }
 
-            AppMessage::ContextCopyImage(_) => {
+            AppMessage::ContextCopyImage => {
                 self.context_menu = None;
                 // Image copy not yet implemented for system clipboard;
                 // the context menu still appears for future wiring.
@@ -8385,6 +8391,7 @@ impl IcedChat {
                 self.push_system(format!("Could not start video stream: {error}"));
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::StreamUrl(url) => {
                 self.push_system(Self::external_stream_hint(&url));
                 // Open the stream in the OS default player (VLC/browser).
@@ -8446,6 +8453,7 @@ impl IcedChat {
                 iced::Task::none()
             }
             #[cfg(any(not(feature = "video-playback"), target_os = "windows"))]
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::InlineVideoShowControls => iced::Task::none(),
             #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
             AppMessage::InlineVideoShowControls => {
@@ -8728,14 +8736,22 @@ impl IcedChat {
                 };
                 match result {
                     Ok(report) => self.update_chat(AppMessage::ClearHistoryFinished {
-                        topic, room_history: self.room_history.clone(), report,
+                        topic,
+                        #[cfg(any(test, feature = "dev-ui"))]
+                        room_history: self.room_history.clone(),
+                        report,
                     }),
-                    Err(error) => self.update_chat(AppMessage::ClearHistoryFailed { topic, error }),
+                    Err(error) => self.update_chat(AppMessage::ClearHistoryFailed {
+                        #[cfg(any(test, feature = "dev-ui"))]
+                        topic,
+                        error,
+                    }),
                 }
             }
 
             AppMessage::ClearHistoryFinished {
                 topic,
+                #[cfg(any(test, feature = "dev-ui"))]
                 room_history: _,
                 report,
             } => {
@@ -8750,7 +8766,11 @@ impl IcedChat {
                 iced::Task::none()
             }
 
-            AppMessage::ClearHistoryFailed { topic: _, error } => {
+            AppMessage::ClearHistoryFailed {
+                #[cfg(any(test, feature = "dev-ui"))]
+                topic: _,
+                error,
+            } => {
                 self.history_clear_pending = false;
                 self.history_confirm_clear = true;
                 self.history_clear_feedback_is_error = true;
@@ -8895,6 +8915,7 @@ impl IcedChat {
                 iced::Task::done(AppMessage::OpenRoom(topic))
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::CloseConversation(topic) => {
                 // Remove conversation from local list without affecting friendship,
                 // subscriptions, or the live forwarder. The conversation stays
@@ -8970,6 +8991,7 @@ impl IcedChat {
                 self.reconcile_inline_video_viewport();
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SendMessage {
                 conversation_topic,
                 content,
@@ -9136,6 +9158,7 @@ impl IcedChat {
                 self.chats_sidebar_revision = self.chats_sidebar_revision.wrapping_add(1);
                 send_task
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DeleteRoom(topic) => {
                 #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
                 if self.topic == topic {

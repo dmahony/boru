@@ -286,6 +286,7 @@ pub struct MimeMismatch {
 #[derive(Debug)]
 struct PapirusCatalog {
     icons: HashMap<String, HashMap<u16, String>>,
+    #[cfg(any(test, feature = "dev-ui"))]
     required_fallbacks: Vec<String>,
     /// Alias dedup (PAPIRUS-17): manifest-relative path -> canonical member
     /// of the same content-duplicate group (e.g. `32/audio-x-m4a.svg` ->
@@ -323,6 +324,7 @@ impl PapirusCatalog {
             }
         }
 
+        #[cfg(any(test, feature = "dev-ui"))]
         let required_fallbacks = value
             .get("required_fallbacks")
             .and_then(serde_json::Value::as_array)
@@ -368,6 +370,7 @@ impl PapirusCatalog {
 
         PapirusCatalog {
             icons,
+            #[cfg(any(test, feature = "dev-ui"))]
             required_fallbacks,
             canonical_paths,
         }

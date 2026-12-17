@@ -33,10 +33,14 @@
 //! | Loading skeleton   | `LoadingSkeleton::new(…)` | row count, optional row height   |
 
 use iced::widget::{
-    button, container, rule, svg, text, text_input, tooltip as iced_tooltip, Column, Row, Space,
+    button, container, svg, text, text_input, tooltip as iced_tooltip, Column, Row, Space,
     Stack,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Pixels, Theme};
+use iced::{Alignment, Background, Border, Color, Element, Length, Pixels, Theme};
+#[cfg(any(test, feature = "dev-ui"))]
+use iced::widget::rule;
+#[cfg(any(test, feature = "dev-ui"))]
+use iced::Padding;
 
 use crate::app::AppMessage;
 use crate::design_tokens;
@@ -50,6 +54,7 @@ use crate::presentation;
 /// The component is deliberately data-only: callers provide the latest
 /// counts and status labels from application state, so it can be reused by
 /// responsive layouts without coupling it to `IcedChat`.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn connection_footer<'a>(
     health_label: String,
     health_color: fn(&Theme) -> Color,
@@ -202,6 +207,7 @@ fn white_color(_theme: &Theme) -> Color {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// Builder for a standard card container.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct Card<'a, Message> {
     children: Vec<Element<'a, Message>>,
     padding_v: f32,
@@ -211,8 +217,10 @@ pub struct Card<'a, Message> {
     on_press: Option<Message>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, Message: Clone + 'a> Card<'a, Message> {
     /// Start a card with the given content.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(children: Vec<Element<'a, Message>>) -> Self {
         Self {
             children,
@@ -225,6 +233,7 @@ impl<'a, Message: Clone + 'a> Card<'a, Message> {
     }
 
     /// Override the default padding.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn padding(mut self, vertical: f32, horizontal: f32) -> Self {
         self.padding_v = vertical;
         self.padding_h = horizontal;
@@ -232,24 +241,28 @@ impl<'a, Message: Clone + 'a> Card<'a, Message> {
     }
 
     /// Override spacing between children.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn spacing(mut self, s: f32) -> Self {
         self.spacing = s;
         self
     }
 
     /// Override width.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn width(mut self, w: Length) -> Self {
         self.width = w;
         self
     }
 
     /// Make the card clickable with the given message on press.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_press(mut self, msg: Message) -> Self {
         self.on_press = Some(msg);
         self
     }
 
     /// Build the card element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
         let _ = theme; // used by style closures below
         let content: Element<'_, Message> = if self.children.is_empty() {
@@ -288,6 +301,7 @@ impl<'a, Message: Clone + 'a> Card<'a, Message> {
 }
 
 /// Button style that looks like a card — surface bg with hover tint.
+#[cfg(any(test, feature = "dev-ui"))]
 fn card_button_style(theme: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
         button::Status::Hovered => design_tokens::surface_hover(theme),
@@ -324,6 +338,7 @@ fn card_button_style(theme: &Theme, status: button::Status) -> button::Style {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// A card with a higher shadow — suitable for dialogs, popovers, and modals.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn elevated_card<'a, Message: 'a>(children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     container(Column::with_children(children).spacing(design_tokens::SPACE_8))
         .padding(design_tokens::SPACE_16)
@@ -339,6 +354,7 @@ pub fn elevated_card<'a, Message: 'a>(children: Vec<Element<'a, Message>>) -> El
 /// A circular tile containing a centred icon, used in home cards and quick
 /// actions. The container is a full circle (Figure 3: soft green circular
 /// icon wells) whose diameter scales with the icon size class.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn icon_tile<'a, Message: 'a>(
     icon: Icon,
     size: IconSize,
@@ -424,6 +440,7 @@ pub fn button_secondary_style(theme: &Theme, status: button::Status) -> button::
 }
 
 /// Ghost / minimal button style — no background, subtle text.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn button_ghost_style(theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: match status {
@@ -479,6 +496,7 @@ pub fn primary_button(
 }
 
 /// A primary button with a leading icon.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn primary_button_icon(
     icon: Icon,
     label: impl Into<String>,
@@ -700,7 +718,9 @@ pub fn text_input_field_opts<'a, 'b>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusDotKind {
     Online,
+    #[cfg(any(test, feature = "dev-ui"))]
     Offline,
+    #[cfg(any(test, feature = "dev-ui"))]
     Warning,
 }
 
@@ -717,7 +737,9 @@ pub fn status_dot<'a, Message: 'a>(kind: StatusDotKind, dot_size: f32) -> Elemen
     .style(move |t| container::Style {
         background: Some(Background::Color(match kind {
             StatusDotKind::Online => design_tokens::color_success(t),
+            #[cfg(any(test, feature = "dev-ui"))]
             StatusDotKind::Offline => design_tokens::text_muted(t),
+            #[cfg(any(test, feature = "dev-ui"))]
             StatusDotKind::Warning => design_tokens::color_warning(t),
         })),
         border: Border {
@@ -812,6 +834,7 @@ pub fn badge_owned<'a, Message: 'a>(label: String, kind: BadgeKind) -> Element<'
 // ═══════════════════════════════════════════════════════════════════════
 
 /// A single option for [`segmented_control`].
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct SegmentedOption<Message> {
     /// Segment label (caller-localized).
     pub label: String,
@@ -834,6 +857,7 @@ pub struct SegmentedOption<Message> {
 /// so the same hot-reload path as the rest of the redesigned UI restyles
 /// the segments; `Default` mirrors the shared design tokens.
 #[derive(Debug, Clone, Copy)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct SegmentedControlStyle {
     /// Segment corner radius (10 px — `RADIUS_MD`).
     pub radius: f32,
@@ -849,6 +873,7 @@ pub struct SegmentedControlStyle {
     pub check_icon_size: f32,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl Default for SegmentedControlStyle {
     fn default() -> Self {
         Self {
@@ -870,6 +895,7 @@ impl Default for SegmentedControlStyle {
 /// via the caller-supplied [`SegmentedControlStyle`]; the sender quality
 /// control passes `BoruTheme::screen_share.segmented` so BORU-SSUI-08
 /// TOML tokens drive the geometry.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn segmented_control<'a, Message: Clone + 'a>(
     options: Vec<SegmentedOption<Message>>,
     style: SegmentedControlStyle,
@@ -994,6 +1020,7 @@ pub fn segmented_control<'a, Message: Clone + 'a>(
 // ═══════════════════════════════════════════════════════════════════════
 
 /// A horizontal divider line.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
     rule::horizontal(1)
         .style(move |t| rule::Style {
@@ -1011,6 +1038,7 @@ pub fn divider<'a, Message: 'a>() -> Element<'a, Message> {
 
 /// A builder for list rows — supports leading icon/avatar, primary +
 /// secondary text, trailing metadata, selected background, full-row click.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct ListRow<'a, Message> {
     leading: Option<Element<'a, Message>>,
     primary_text: String,
@@ -1022,8 +1050,10 @@ pub struct ListRow<'a, Message> {
     padding_h: f32,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, Message: Clone + 'a> ListRow<'a, Message> {
     /// Start a list row with primary text.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(primary_text: impl Into<String>) -> Self {
         Self {
             leading: None,
@@ -1038,36 +1068,42 @@ impl<'a, Message: Clone + 'a> ListRow<'a, Message> {
     }
 
     /// Add a leading element (icon, avatar, etc.).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn leading(mut self, element: Element<'a, Message>) -> Self {
         self.leading = Some(element);
         self
     }
 
     /// Add secondary text below the primary.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn secondary(mut self, text: impl Into<String>) -> Self {
         self.secondary_text = Some(text.into());
         self
     }
 
     /// Add trailing metadata or control.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn trailing(mut self, element: Element<'a, Message>) -> Self {
         self.trailing = Some(element);
         self
     }
 
     /// Mark as selected — uses the selected-surface background.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn selected(mut self, yes: bool) -> Self {
         self.selected = yes;
         self
     }
 
     /// Make the row clickable with full-row hit area.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_press(mut self, msg: Message) -> Self {
         self.on_press = Some(msg);
         self
     }
 
     /// Set custom padding.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn padding(mut self, vertical: f32, horizontal: f32) -> Self {
         self.padding_v = vertical;
         self.padding_h = horizontal;
@@ -1075,6 +1111,7 @@ impl<'a, Message: Clone + 'a> ListRow<'a, Message> {
     }
 
     /// Build the row element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
         let mut row = Row::new()
             .spacing(design_tokens::SPACE_8)
@@ -1145,6 +1182,7 @@ impl<'a, Message: Clone + 'a> ListRow<'a, Message> {
 }
 
 /// Button style for a clickable list row — matches selected/enabled states.
+#[cfg(any(test, feature = "dev-ui"))]
 fn list_row_button_style(theme: &Theme, status: button::Status, selected: bool) -> button::Style {
     let bg = match status {
         button::Status::Hovered => design_tokens::surface_hover(theme),
@@ -1288,6 +1326,7 @@ impl<Message: 'static> Avatar<Message> {
     }
 
     /// Show an unread count badge.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn unread_badge(mut self, count: u32) -> Self {
         self.unread_count = Some(count);
         self
@@ -1306,21 +1345,25 @@ impl<Message: 'static> Avatar<Message> {
     }
 
     /// Convenience presets so callers don't need to memorise the numbers.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn profile_size(mut self) -> Self {
         self.size = crate::theme::BoruTheme::default().avatars.profile;
         self
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn chat_list_size(mut self) -> Self {
         self.size = crate::theme::BoruTheme::default().avatars.chat_list;
         self
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn chat_header_size(mut self) -> Self {
         self.size = crate::theme::BoruTheme::default().avatars.chat_header;
         self
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn message_size(mut self) -> Self {
         self.size = crate::theme::BoruTheme::default().avatars.msg;
         self
@@ -1494,6 +1537,7 @@ impl<Message: 'static> Avatar<Message> {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// A section header with label and optional trailing action button.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn section_header<'a>(
     title: &'a str,
     trailing: Option<Element<'a, AppMessage>>,
@@ -1528,6 +1572,7 @@ pub fn section_header<'a>(
 
 /// A card header pattern — icon, title, count/status badge, optional trailing
 /// action button.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn card_header<'a>(
     icon: Option<Icon>,
     title: &'a str,
@@ -1587,6 +1632,7 @@ pub fn card_header<'a>(
 /// The whole label row is clickable when `on_toggle` is supplied (expand /
 /// collapse); the optional add action is a separate icon button so it never
 /// triggers the toggle.  All colours are theme-aware.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct SidebarSectionHeader<'a> {
     title: &'a str,
     count: Option<usize>,
@@ -1595,8 +1641,10 @@ pub struct SidebarSectionHeader<'a> {
     add_action: Option<(Icon, AppMessage)>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a> SidebarSectionHeader<'a> {
     /// Start a header with an ALL-CAPS section label.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(title: &'a str) -> Self {
         Self {
             title,
@@ -1608,30 +1656,35 @@ impl<'a> SidebarSectionHeader<'a> {
     }
 
     /// Show a count badge.  Zero is treated as no badge.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn count(mut self, count: usize) -> Self {
         self.count = (count > 0).then_some(count);
         self
     }
 
     /// Mark the section collapsed so the header shows a right chevron.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn collapsed(mut self, collapsed: bool) -> Self {
         self.collapsed = collapsed;
         self
     }
 
     /// Make the whole header row clickable with the given message.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn on_toggle(mut self, msg: AppMessage) -> Self {
         self.on_toggle = Some(msg);
         self
     }
 
     /// Add a trailing icon action (e.g. a "＋" add button).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn add_action(mut self, icon: Icon, msg: AppMessage) -> Self {
         self.add_action = Some((icon, msg));
         self
     }
 
     /// Build the header element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, theme: &Theme) -> Element<'a, AppMessage> {
         let chevron = if self.collapsed {
             Icon::ChevronRight
@@ -2068,6 +2121,7 @@ impl<'a> iced::advanced::Widget<AppMessage, Theme, iced::Renderer> for SectionFa
 /// Returns the content unchanged once `frame >= SIDEBAR_FADE_FRAMES` so the
 /// widget tree is identical to the pre-animation state (no extra wrapper, no
 /// per-frame work) when the section is idle.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn section_fade<'a>(
     frame: u32,
     content: impl Into<Element<'a, AppMessage>>,
@@ -2193,6 +2247,7 @@ pub fn date_separator<'a, Message: 'a>(
 /// by the original event text (`body`). The muted secondary surface keeps the
 /// event readable but visually secondary to user message bubbles. No mapping
 /// logic — the caller decides the label/accent pair.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn system_event_chip<'a, Message: 'a>(
     label: &'a str,
     accent: Color,
@@ -2241,14 +2296,17 @@ pub fn system_event_chip<'a, Message: 'a>(
 
 /// A horizontal tab strip builder. Each tab is a `button` styled as a tab;
 /// the active tab gets a primary underline and SemiBold text.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct TabStrip<Message> {
     pub(crate) tabs: Vec<(String, Message)>,
     pub(crate) active_index: usize,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, Message: Clone + 'a> TabStrip<Message> {
     /// Create a tab strip with labelled tabs, each with its own message.
     /// The first tab is active by default.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(tabs: Vec<(String, Message)>) -> Self {
         Self {
             tabs,
@@ -2257,12 +2315,14 @@ impl<'a, Message: Clone + 'a> TabStrip<Message> {
     }
 
     /// Override which tab is active.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn active(mut self, index: usize) -> Self {
         self.active_index = index.min(self.tabs.len().saturating_sub(1));
         self
     }
 
     /// Build the tab strip element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, _theme: &Theme) -> Element<'a, Message> {
         let active = self.active_index;
 
@@ -2318,6 +2378,7 @@ impl<'a, Message: Clone + 'a> TabStrip<Message> {
 
 /// Button style for a tab — switches between active (primary text, bottom border)
 /// and inactive (muted text, no border). Hover on inactive shows primary text.
+#[cfg(any(test, feature = "dev-ui"))]
 fn tab_button_style(theme: &Theme, status: button::Status, active: bool) -> button::Style {
     let text_color = if active {
         design_tokens::text_primary(theme)
@@ -2364,10 +2425,13 @@ pub enum ProgressKind {
     /// Normal determinate progress (percentage). Fill uses `primary`.
     Normal,
     /// Paused — fill uses `color_warning`.
+    #[cfg(any(test, feature = "dev-ui"))]
     Paused,
     /// Error — fill uses `color_danger`.
+    #[cfg(any(test, feature = "dev-ui"))]
     Error,
     /// Complete — fill uses `color_success`.
+    #[cfg(any(test, feature = "dev-ui"))]
     Complete,
 }
 
@@ -2396,6 +2460,7 @@ impl<'a, Message: 'a> ProgressBar<'a, Message> {
     }
 
     /// Set the progress kind (Normal, Paused, Error, Complete).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn kind(mut self, kind: ProgressKind) -> Self {
         self.kind = kind;
         self
@@ -2426,8 +2491,11 @@ impl<'a, Message: 'a> ProgressBar<'a, Message> {
     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
         let fill_color = match self.kind {
             ProgressKind::Normal => design_tokens::primary(theme),
+            #[cfg(any(test, feature = "dev-ui"))]
             ProgressKind::Paused => design_tokens::color_warning(theme),
+            #[cfg(any(test, feature = "dev-ui"))]
             ProgressKind::Error => design_tokens::color_danger(theme),
+            #[cfg(any(test, feature = "dev-ui"))]
             ProgressKind::Complete => design_tokens::color_success(theme),
         };
 
@@ -2542,6 +2610,7 @@ impl<'a, Message: 'a> ProgressBar<'a, Message> {
 /// [`crate::download_progress_view::file_type_icon_element`] /
 /// `directory_icon_element`), never a Lucide `Icon` — the icon answers "what
 /// type of file is this?", and status is shown separately by the caller.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct FileIdentityCell<'a, Message> {
     icon: Element<'a, Message>,
     name: &'a str,
@@ -2549,11 +2618,13 @@ pub struct FileIdentityCell<'a, Message> {
     _phantom: std::marker::PhantomData<Message>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, Message: 'a> FileIdentityCell<'a, Message> {
     /// Start a file identity cell with a pre-built icon element.
     ///
     /// The icon must come from the central Papirus file-type component so
     /// every surface shows the same full-colour icon for the same file.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(icon: Element<'a, Message>, name: &'a str, metadata: &'a str) -> Self {
         Self {
             icon,
@@ -2564,6 +2635,7 @@ impl<'a, Message: 'a> FileIdentityCell<'a, Message> {
     }
 
     /// Build the cell element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
         let icon_el = self.icon;
 
@@ -2605,14 +2677,17 @@ impl<'a, Message: 'a> FileIdentityCell<'a, Message> {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// Builder for a stack of peer chips with overflow count.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct PeerChipStack<'a, Message> {
     peers: Vec<&'a str>,
     max_visible: usize,
     _phantom: std::marker::PhantomData<Message>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, Message: 'a> PeerChipStack<'a, Message> {
     /// Start with a list of peer display names.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(peers: Vec<&'a str>) -> Self {
         Self {
             peers,
@@ -2622,12 +2697,14 @@ impl<'a, Message: 'a> PeerChipStack<'a, Message> {
     }
 
     /// Override how many chips are visible before the "+N" overflow.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn max_visible(mut self, n: usize) -> Self {
         self.max_visible = n;
         self
     }
 
     /// Build the chip stack element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, _theme: &Theme) -> Element<'a, Message> {
         let total = self.peers.len();
         let visible = if total > self.max_visible {
@@ -2659,6 +2736,7 @@ impl<'a, Message: 'a> PeerChipStack<'a, Message> {
 }
 
 /// A single peer chip — a small, rounded pill with peer name.
+#[cfg(any(test, feature = "dev-ui"))]
 fn peer_chip<'a, Message: 'a>(name: &str) -> Element<'a, Message> {
     let name_owned = name.to_string();
     container(
@@ -2687,6 +2765,7 @@ fn peer_chip<'a, Message: 'a>(name: &str) -> Element<'a, Message> {
 // ═══════════════════════════════════════════════════════════════════════
 
 /// A compact metric display: a large value and a small label below it.
+#[cfg(any(test, feature = "dev-ui"))]
 pub struct MetricBlock<'a, Message> {
     value: &'a str,
     label: &'a str,
@@ -2694,8 +2773,10 @@ pub struct MetricBlock<'a, Message> {
     _phantom: std::marker::PhantomData<Message>,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl<'a, Message: 'a> MetricBlock<'a, Message> {
     /// Start a metric block.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn new(value: &'a str, label: &'a str) -> Self {
         Self {
             value,
@@ -2706,12 +2787,14 @@ impl<'a, Message: 'a> MetricBlock<'a, Message> {
     }
 
     /// Apply an accent colour to the value.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn accent(mut self, color_fn: fn(&Theme) -> Color) -> Self {
         self.accent = Some(color_fn);
         self
     }
 
     /// Build the metric element.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn build(self, theme: &Theme) -> Element<'a, Message> {
         let value_color = self.accent.unwrap_or(design_tokens::text_primary);
 
@@ -3072,6 +3155,7 @@ pub(crate) enum NoticeSeverity {
     /// Data may be stale — cached values shown, network is recovering.
     Stale,
     /// Warning about a specific condition (e.g. storage degraded).
+    #[cfg(any(test, feature = "dev-ui"))]
     Warning,
 }
 
@@ -3117,6 +3201,7 @@ impl ConnectivityNotice {
                 design_tokens::color_warning(theme),
                 Icon::Activity,
             ),
+            #[cfg(any(test, feature = "dev-ui"))]
             NoticeSeverity::Warning => (
                 design_tokens::color_warning(theme).scale_alpha(0.07),
                 design_tokens::color_warning(theme).scale_alpha(0.25),
@@ -3129,7 +3214,9 @@ impl ConnectivityNotice {
         // function per severity instead of capturing the computed color.
         let icon_color: fn(&iced::Theme) -> iced::Color = match self.severity {
             NoticeSeverity::Offline => design_tokens::color_danger,
-            NoticeSeverity::Stale | NoticeSeverity::Warning => design_tokens::color_warning,
+            NoticeSeverity::Stale => design_tokens::color_warning,
+            #[cfg(any(test, feature = "dev-ui"))]
+            NoticeSeverity::Warning => design_tokens::color_warning,
         };
         let icon_el = icon
             .build()

@@ -28,6 +28,7 @@ const CANVAS: Color = Color::from_rgb(
     0xF9 as f32 / 255.0,
     0xF8 as f32 / 255.0,
 );
+#[cfg(any(test, feature = "dev-ui"))]
 const SIDEBAR: Color = Color::from_rgb(
     0xFC as f32 / 255.0,
     0xFD as f32 / 255.0,
@@ -114,6 +115,7 @@ const FOCUS: Color = Color::from_rgb(
 // They will be replaced by the spec values above as screens are touched.
 
 #[deprecated(since = "0.109.0", note = "use `primary()` (reference accent #8EC07C)")]
+#[cfg(any(test, feature = "dev-ui"))]
 pub const PRIMARY_LEGACY: Color = Color::from_rgb(
     0x2f as f32 / 255.0,
     0x6b as f32 / 255.0,
@@ -123,6 +125,7 @@ pub const PRIMARY_LEGACY: Color = Color::from_rgb(
     since = "0.109.0",
     note = "use `primary_hover()` (derived accent hover)"
 )]
+#[cfg(any(test, feature = "dev-ui"))]
 pub const PRIMARY_HOVER_LEGACY: Color = Color::from_rgb(
     0x28 as f32 / 255.0,
     0x5b as f32 / 255.0,
@@ -154,16 +157,20 @@ pub const SPACE_20: f32 = 20.0;
 pub const SPACE_24: f32 = 24.0;
 pub const SPACE_28: f32 = 28.0;
 pub const SPACE_32: f32 = 32.0;
+#[cfg(any(test, feature = "dev-ui"))]
 pub const SPACE_40: f32 = 40.0;
 
 // ── Control heights ───────────────────────────────────────────────────
+#[cfg(any(test, feature = "dev-ui"))]
 pub const CONTROL_HEIGHT: f32 = 40.0;
+#[cfg(any(test, feature = "dev-ui"))]
 pub const CONTROL_HEIGHT_COMPACT: f32 = 36.0;
 
 // ── Corner radii ──────────────────────────────────────────────────────
 pub const RADIUS_SM: f32 = 8.0; // small controls
 pub const RADIUS_MD: f32 = 10.0; // buttons, list selections
 pub const RADIUS_LG: f32 = 12.0; // chat bubbles, dialogs
+#[cfg(any(test, feature = "dev-ui"))]
 pub const RADIUS_XL: f32 = 16.0; // hero cards, composer
 pub const RADIUS_CARD: f32 = 16.0; // card containers (plan: 14-18 px band; same value as RADIUS_XL today)
 
@@ -176,6 +183,7 @@ pub const FOCUS_WIDTH: f32 = 2.0; // focus ring width
 // ── Avatar sizes ──────────────────────────────────────────────────────
 pub const AVATAR_SM: f32 = 36.0;
 pub const AVATAR_MD: f32 = 48.0;
+#[cfg(any(test, feature = "dev-ui"))]
 pub const AVATAR_LG: f32 = 64.0;
 
 /// Sidebar profile header avatar — target 72px per spec.
@@ -234,6 +242,7 @@ pub const PROGRESS_BAR_HEIGHT_BOLD: f32 = 6.0;
 pub const TABLE_ROW_HEIGHT: f32 = 56.0;
 /// Compact row height (48 px) — for activity-log entries and other
 /// single-line rows. Matches `card_shell::CARD_ROW_HEIGHT`.
+#[cfg(any(test, feature = "dev-ui"))]
 pub const TABLE_ROW_HEIGHT_COMPACT: f32 = 48.0;
 /// Standard peer/status chip height (28 px).
 pub const CHIP_HEIGHT: f32 = 28.0;
@@ -257,6 +266,7 @@ pub const DASHBOARD_MAX_WIDTH: f32 = 1480.0;
 
 /// Returns a sidebar width clamped to the allowed range for a given window width.
 /// At the reference viewport (1280 px) this returns the target 304 px.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn sidebar_width_for(window_width: f32) -> f32 {
     let fraction = (window_width - VIEWPORT_MIN_WIDTH) / (VIEWPORT_REF_WIDTH - VIEWPORT_MIN_WIDTH);
     let clamped_fraction = fraction.clamp(0.0, 1.0);
@@ -264,16 +274,19 @@ pub fn sidebar_width_for(window_width: f32) -> f32 {
 }
 
 /// Returns true when the window width is at or below the compact threshold.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn is_compact(width: f32) -> bool {
     width <= VIEWPORT_MIN_WIDTH
 }
 
 /// Returns true when the window width is between compact and reference thresholds.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn is_medium(width: f32) -> bool {
     width > VIEWPORT_MIN_WIDTH && width < VIEWPORT_REF_WIDTH
 }
 
 /// Returns true when the window width is at or above the large threshold.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn is_large(width: f32) -> bool {
     width >= VIEWPORT_LG_WIDTH
 }
@@ -285,6 +298,7 @@ pub fn is_large(width: f32) -> bool {
 /// width rather than the raw window width so the fixed 288–320 px sidebar
 /// never starves the dashboard: at 1280 window, sidebar 304 + divider 1 +
 /// padding 56 leaves 919 px of dashboard, not 1280.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn home_content_width(window_width: f32) -> f32 {
     let sidebar = sidebar_width_for(window_width);
     let h_padding = if is_large(window_width) {
@@ -320,6 +334,7 @@ pub const HOME_TWO_COL_CONTENT: f32 = 720.0;
 /// intentionally not modelled: it only binds above ~1785 px windows, where
 /// both the derived and the real card width exceed the Full-tier threshold,
 /// so it never changes a tier decision.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn status_card_content_width(content_width: f32) -> f32 {
     if content_width < HOME_TWO_COL_CONTENT {
         content_width
@@ -427,6 +442,7 @@ pub fn color_canvas(theme: &Theme) -> Color {
 }
 
 /// Sidebar background. Spec: #FCFDFC.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn color_sidebar(theme: &Theme) -> Color {
     if let Some(colors) = active_colors(theme) {
         return colors.sidebar;
@@ -614,6 +630,7 @@ pub fn destructive_soft(theme: &Theme) -> Color {
 /// Success soft background (8 % opacity on success green).
 /// Used for status badges and positive emphasis surfaces (mirrors
 /// `destructive_soft` so the card status palette stays symmetric).
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn success_soft(theme: &Theme) -> Color {
     let s = color_success(theme);
     let a = if dark(theme) { 0.12 } else { 0.08 };
@@ -623,6 +640,7 @@ pub fn success_soft(theme: &Theme) -> Color {
 /// Warning soft background (8 % opacity on warning amber).
 /// Used for status badges and caution surfaces (mirrors
 /// `destructive_soft` so the card status palette stays symmetric).
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn warning_soft(theme: &Theme) -> Color {
     let w = color_warning(theme);
     let a = if dark(theme) { 0.12 } else { 0.08 };
@@ -804,6 +822,7 @@ pub fn destructive(theme: &Theme) -> Color {
 }
 
 /// @deprecated use `surface_selected(theme)` instead.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn selected_surface(theme: &Theme) -> Color {
     surface_selected(theme)
 }
@@ -827,6 +846,7 @@ pub fn surface_secondary(theme: &Theme) -> Color {
 // ── Style helpers ─────────────────────────────────────────────────────
 
 /// Focus ring border style.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn focus_border(theme: &Theme) -> iced::Border {
     iced::Border {
         color: color_focus(theme),
@@ -836,6 +856,7 @@ pub fn focus_border(theme: &Theme) -> iced::Border {
 }
 
 /// Surface container style — white bg, standard border, rounded corners.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn surface_style(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(surface(theme))),
@@ -866,6 +887,7 @@ pub fn card_style(theme: &Theme) -> container::Style {
 }
 
 /// Elevated container style — for dialogs, popovers, modals.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn elevated_style(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(surface(theme))),
@@ -923,18 +945,21 @@ pub fn icon_button(theme: &Theme, status: button::Status) -> button::Style {
 //   #10201C → #091714 → #06100E
 
 /// Status card background — top/left gradient stop (#10201C).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_CARD_BG_TOP: Color = Color::from_rgb(
     0x10 as f32 / 255.0,
     0x20 as f32 / 255.0,
     0x1C as f32 / 255.0,
 );
 /// Status card background — middle gradient stop (#091714).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_CARD_BG_MID: Color = Color::from_rgb(
     0x09 as f32 / 255.0,
     0x17 as f32 / 255.0,
     0x14 as f32 / 255.0,
 );
 /// Status card background — bottom/right gradient stop (#06100E).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_CARD_BG_BOTTOM: Color = Color::from_rgb(
     0x06 as f32 / 255.0,
     0x10 as f32 / 255.0,
@@ -942,6 +967,7 @@ pub const STATUS_CARD_BG_BOTTOM: Color = Color::from_rgb(
 );
 
 /// Status card border — thin, low-contrast green outline.
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_CARD_BORDER: Color = Color::from_rgba(
     0x4D as f32 / 255.0,
     0xE5 as f32 / 255.0,
@@ -951,6 +977,7 @@ pub const STATUS_CARD_BORDER: Color = Color::from_rgba(
 
 /// Status card corner radius (px) — matches RADIUS_CARD for consistent
 /// card geometry across the dashboard.
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_CARD_RADIUS: f32 = RADIUS_CARD;
 
 /// Status card shadow — subtle dark outer shadow so the dark panel lifts
@@ -980,6 +1007,7 @@ pub const STATUS_PRIMARY_TEXT: Color = Color::from_rgb(
 
 /// Status card secondary text — medium grey-green, clearly secondary to
 /// the heading but readable on the dark panel.
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_SECONDARY_TEXT: Color = Color::from_rgb(
     0x9F as f32 / 255.0,
     0xB3 as f32 / 255.0,
@@ -988,6 +1016,7 @@ pub const STATUS_SECONDARY_TEXT: Color = Color::from_rgb(
 
 /// Status card network mesh — connection line base colour (the canvas
 /// modulates its alpha per line).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_NETWORK_LINE: Color = Color::from_rgb(
     0x4D as f32 / 255.0,
     0xE5 as f32 / 255.0,
@@ -996,6 +1025,7 @@ pub const STATUS_NETWORK_LINE: Color = Color::from_rgb(
 
 /// Status card network mesh — node base colour (the canvas modulates its
 /// alpha per node for the subtle pulse).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const STATUS_NETWORK_NODE: Color = Color::from_rgb(
     0x4D as f32 / 255.0,
     0xE5 as f32 / 255.0,

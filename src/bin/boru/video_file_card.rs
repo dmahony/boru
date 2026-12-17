@@ -66,9 +66,9 @@ pub(crate) enum VideoPresentationState {
 pub(crate) fn video_presentation_state(attachment: &DownloadAttachment) -> VideoPresentationState {
     match &attachment.state {
         DownloadState::Ready { .. } | DownloadState::Cancelled => VideoPresentationState::Remote,
-        DownloadState::Active { .. } | DownloadState::Paused { .. } => {
-            VideoPresentationState::Downloading
-        }
+        DownloadState::Active { .. } => VideoPresentationState::Downloading,
+        #[cfg(any(test, feature = "dev-ui"))]
+        DownloadState::Paused { .. } => VideoPresentationState::Downloading,
         DownloadState::Completed {
             saved_path: None, ..
         } => VideoPresentationState::Verifying,
@@ -165,11 +165,13 @@ impl CardBand {
 /// portrait (or very narrow) frames use the compact row so controls stay
 /// inside the media frame without changing that frame's dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(any(test, feature = "dev-ui"))]
 enum ControlLayout {
     Compact,
     Regular,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn control_layout(dimensions: Option<(u32, u32)>, frame_width: f32) -> ControlLayout {
     let portrait = dimensions
         .filter(|(width, height)| *width > 0 && *height > 0)
@@ -491,6 +493,7 @@ fn header_badge(state: &DownloadState, theme: &iced::Theme) -> (String, Color, C
             design_tokens::primary_soft(theme),
             design_tokens::primary(theme),
         ),
+        #[cfg(any(test, feature = "dev-ui"))]
         DownloadState::Paused { .. } => (
             "Paused".to_string(),
             design_tokens::primary_soft(theme),
@@ -771,9 +774,14 @@ impl<'a> BoruVideoFileCard<'a> {
                 |path| AppMessage::SaveVideoCopy(path.clone()),
             );
             let mut controls = Row::new().spacing(SPACE_6);
-            if local_path.is_some() || !matches!(state,
-                DownloadState::Active { .. } | DownloadState::Paused { .. }
-                | DownloadState::Completed { saved_path: None, .. }) {
+            let active_or_paused = matches!(state, DownloadState::Active { .. });
+            #[cfg(any(test, feature = "dev-ui"))]
+            let active_or_paused =
+                active_or_paused || matches!(state, DownloadState::Paused { .. });
+            if local_path.is_some()
+                || !(active_or_paused
+                    || matches!(state, DownloadState::Completed { saved_path: None, .. }))
+            {
                 controls = controls.push(secondary_button(None, "Download", download));
             }
             if let Some(path) = local_path.as_ref() {
@@ -1115,9 +1123,15 @@ impl<'a> BoruVideoFileCard<'a> {
                 ));
             }
             DownloadState::Active { .. }
-            | DownloadState::Paused { .. }
             | DownloadState::Failed { .. }
             | DownloadState::Cancelled => {
+                menu = menu.push(overflow_menu_item(
+                    "Remove",
+                    AppMessage::CancelDownloadAt(self.entry_index),
+                ));
+            }
+            #[cfg(any(test, feature = "dev-ui"))]
+            DownloadState::Paused { .. } => {
                 menu = menu.push(overflow_menu_item(
                     "Remove",
                     AppMessage::CancelDownloadAt(self.entry_index),
@@ -1545,9 +1559,11 @@ impl<'a> BoruVideoFileCard<'a> {
                     format!("Downloading from {}", attachment.source_peer)
                 }
                 DownloadState::Active { .. } => "Downloading video…".to_string(),
+                #[cfg(any(test, feature = "dev-ui"))]
                 DownloadState::Paused { .. } if !attachment.source_peer.is_empty() => {
                     format!("Paused — from {}", attachment.source_peer)
                 }
+                #[cfg(any(test, feature = "dev-ui"))]
                 DownloadState::Paused { .. } => "Paused".to_string(),
                 _ => match presentation {
                     VideoPresentationState::Ready => "Ready to play".to_string(),
@@ -1566,6 +1582,7 @@ impl<'a> BoruVideoFileCard<'a> {
         // only cue.  Other states keep the badge colour.
         let status_color = match state {
             DownloadState::Active { .. } => accent_green(theme),
+            #[cfg(any(test, feature = "dev-ui"))]
             DownloadState::Paused { .. } => text_system(theme),
             _ => tone,
         };
@@ -1576,10 +1593,11 @@ impl<'a> BoruVideoFileCard<'a> {
         // (or paused) with a known source, the peer is already named in the
         // status line, so the separate "From:" group is skipped to avoid
         // duplication.
-        let status_carries_peer = matches!(
-            state,
-            DownloadState::Active { .. } | DownloadState::Paused { .. }
-        ) && !attachment.source_peer.is_empty();
+        let active_or_paused = matches!(state, DownloadState::Active { .. });
+        #[cfg(any(test, feature = "dev-ui"))]
+        let active_or_paused =
+            active_or_paused || matches!(state, DownloadState::Paused { .. });
+        let status_carries_peer = active_or_paused && !attachment.source_peer.is_empty();
         let source_label = if status_carries_peer || attachment.source_peer.is_empty() {
             String::new()
         } else {
@@ -1590,15 +1608,16 @@ impl<'a> BoruVideoFileCard<'a> {
             | DownloadState::Active {
                 total: Some(total), ..
             }
-            | DownloadState::Paused {
-                total: Some(total), ..
-            }
             | DownloadState::Completed {
                 total_size: Some(total),
                 ..
             }
             | DownloadState::Shared {
                 size: Some(total), ..
+            } if *total > 0 => human_size(*total),
+            #[cfg(any(test, feature = "dev-ui"))]
+            DownloadState::Paused {
+                total: Some(total), ..
             } if *total > 0 => human_size(*total),
             _ => String::new(),
         };
@@ -1661,6 +1680,9 @@ impl<'a> BoruVideoFileCard<'a> {
         // Active uses the green progress accent; paused uses the muted tone.
         let detail_el: Option<iced::Element<'a, AppMessage>> = active_download_detail(attachment)
             .map(|detail| {
+                #[cfg(not(test))]
+                let detail_color = accent_green(theme);
+                #[cfg(any(test, feature = "dev-ui"))]
                 let detail_color = if matches!(state, DownloadState::Paused { .. }) {
                     muted
                 } else {

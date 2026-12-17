@@ -594,24 +594,28 @@ impl ColorTokens {
 impl ColorTokens {
     /// Canonical semantic token: application background (PDF T17).
     /// Backed by `canvas`.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn background(&self) -> Color {
         self.canvas
     }
 
     /// Canonical semantic token: default border colour (PDF T17).
     /// Backed by `border_muted`.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn border(&self) -> Color {
         self.border_muted
     }
 
     /// Canonical semantic token: primary accent colour (PDF T17).
     /// Backed by `primary`.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn accent(&self) -> Color {
         self.primary
     }
 
     /// Canonical semantic token: accent hover state (PDF T17).
     /// Backed by `primary_hover`.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn accent_hover(&self) -> Color {
         self.primary_hover
     }
@@ -2071,6 +2075,7 @@ impl Default for BoruTheme {
 /// returns a (possibly overridden) `BoruTheme`. The alias keeps the PDF's
 /// `ActiveTheme` vocabulary available for later tasks (BORU-UI-06/07 file
 /// watching + live redraw) without introducing a parallel type.
+#[cfg(any(test, feature = "dev-ui"))]
 pub type ActiveTheme = BoruTheme;
 
 // ── Tests ─────────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ pub(super) fn network_connected(relay_connected: bool, has_peer_connections: boo
     relay_connected || has_peer_connections
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(super) fn transport_label(relay_connected: bool, direct: u32, relayed: u32) -> &'static str {
     if direct > 0 && relayed > 0 {
         "Direct + relayed P2P"

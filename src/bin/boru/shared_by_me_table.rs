@@ -236,6 +236,7 @@ pub(crate) fn format_shared_on(shared_on_ms: u64) -> String {
 
 /// Same as [`format_shared_on`] but with an explicit offset — used by tests
 /// to get deterministic labels without depending on the host timezone.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn format_shared_on_with(shared_on_ms: u64, offset_seconds: i32) -> String {
     use chrono::{FixedOffset, TimeZone};
     let offset = match FixedOffset::east_opt(offset_seconds) {

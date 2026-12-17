@@ -47,9 +47,12 @@ use boru_core::screen_share::{
 };
 use boru_core::store::MessageStore;
 use iroh::PublicKey;
+#[cfg(feature = "screen-sharing")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+#[cfg(feature = "screen-sharing")]
+use std::time::Duration;
+use std::time::Instant;
 use tokio::sync::{mpsc::Receiver, Mutex};
 use tracing::warn;
 #[cfg(feature = "screen-sharing")]
@@ -177,7 +180,9 @@ pub(crate) struct CallsState {
     /// Whether local playback is suppressed during the active call.
     pub(crate) call_audio_deafened: bool,
     /// Stable labels for the selected call devices.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) call_microphone_selection: String,
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) call_speaker_selection: String,
     /// Whether the local camera is enabled during the active call.
     pub(crate) call_camera_enabled: bool,
@@ -398,8 +403,10 @@ pub(crate) enum CallsMessage {
     /// explicit labels from the settings picker are stored verbatim).
     SelectCamera(String),
     /// Microphone selection (no-op today; kept for the settings surface).
+    #[cfg(any(test, feature = "dev-ui"))]
     SelectMicrophone(String),
     /// Speaker selection (no-op today; kept for the settings surface).
+    #[cfg(any(test, feature = "dev-ui"))]
     SelectSpeaker(String),
     /// 1 Hz tick while a call screen is open (currently no-op).
     CallUiTick,
@@ -440,7 +447,9 @@ impl CallsState {
             outgoing_call_status: None,
             call_audio_muted: false,
             call_audio_deafened: false,
+            #[cfg(any(test, feature = "dev-ui"))]
             call_microphone_selection: "Default microphone".to_string(),
+            #[cfg(any(test, feature = "dev-ui"))]
             call_speaker_selection: "Default speaker".to_string(),
             call_camera_enabled: false,
             call_camera_selection: "Front camera".to_string(),
@@ -570,9 +579,11 @@ impl CallsState {
                     selection
                 };
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             CallsMessage::SelectMicrophone(selection) => {
                 self.call_microphone_selection = selection;
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             CallsMessage::SelectSpeaker(selection) => {
                 self.call_speaker_selection = selection;
             }
@@ -1305,11 +1316,13 @@ impl IcedChat {
                     .update(CallsMessage::SelectCamera(selection));
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SelectMicrophone(selection) => {
                 self.calls_state
                     .update(CallsMessage::SelectMicrophone(selection));
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SelectSpeaker(selection) => {
                 self.calls_state
                     .update(CallsMessage::SelectSpeaker(selection));

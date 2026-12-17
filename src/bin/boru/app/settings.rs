@@ -210,6 +210,7 @@ impl SettingsState {
                 self.typing_indicators_enabled = enabled;
                 vec![SettingsEvent::PersistSettings, SettingsEvent::InvalidateSettingsScreen]
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             SettingsMessage::ToggleInviteAddressSharing(enabled) => {
                 self.share_direct_addresses = enabled;
                 vec![SettingsEvent::PersistSettings]
@@ -247,6 +248,7 @@ impl SettingsState {
                 self.clear_companion_link();
                 vec![SettingsEvent::InvalidateSettingsScreen]
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             SettingsMessage::CompanionTick => {
                 if self.companion_qr_expires_at_ms.is_some_and(|expiry| expiry <= now_ms().max(0) as u64) {
                     self.clear_companion_link();
@@ -286,10 +288,12 @@ pub(crate) enum SettingsMessage {
     /// Toggle ephemeral typing indicators.
     ToggleTypingIndicators(bool),
     /// Toggle whether invitations may include direct endpoint addresses.
+    #[cfg(any(test, feature = "dev-ui"))]
     ToggleInviteAddressSharing(bool),
     ToggleCompanion(bool),
     StartCompanionLink,
     CancelCompanionLink,
+    #[cfg(any(test, feature = "dev-ui"))]
     CompanionTick,
 }
 
@@ -2261,6 +2265,7 @@ impl IcedChat {
                 self.apply_settings_events(events)
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleInviteAddressSharing(enabled) => {
                 let events = self
                     .settings_state

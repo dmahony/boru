@@ -74,6 +74,7 @@ pub enum FileCategory {
 
 impl FileCategory {
     /// All categories in declaration order.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub const ALL: &'static [FileCategory] = &[
         FileCategory::Folder,
         FileCategory::Document,

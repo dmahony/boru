@@ -52,6 +52,7 @@ pub struct ColorValue {
 
 impl ColorValue {
     /// Convert to the Iced colour used by the theme model.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn to_iced(&self) -> iced::Color {
         iced::Color::from_rgba(self.r, self.g, self.b, self.a)
     }
@@ -868,6 +869,7 @@ pub enum ThemeReloadErrorKind {
     Parse,
     /// The file does not exist (only for the inspector's explicit Reload
     /// From Disk action — the startup/watcher path treats it as defaults).
+    #[cfg(any(test, feature = "dev-ui"))]
     NotFound,
 }
 

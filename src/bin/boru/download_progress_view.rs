@@ -240,8 +240,9 @@ pub(crate) fn resolve_theme(dark_mode: bool) -> iced::Theme {
 pub(crate) fn state_badge_color(state: &DownloadState, theme: &iced::Theme) -> Color {
     match state {
         DownloadState::Ready { .. }
-        | DownloadState::Active { .. }
-        | DownloadState::Paused { .. } => accent_primary(theme),
+        | DownloadState::Active { .. } => accent_primary(theme),
+        #[cfg(any(test, feature = "dev-ui"))]
+        DownloadState::Paused { .. } => accent_primary(theme),
         DownloadState::Completed { .. } => accent_green(theme),
         DownloadState::Shared { .. } => accent_primary(theme),
         DownloadState::Failed { failure } => match failure.stability_label() {
@@ -260,6 +261,7 @@ pub(crate) fn state_badge_label(state: &DownloadState) -> String {
     match state {
         DownloadState::Ready { .. } => "Pending".to_string(),
         DownloadState::Active { .. } => "Downloading".to_string(),
+        #[cfg(any(test, feature = "dev-ui"))]
         DownloadState::Paused { .. } => "Paused".to_string(),
         DownloadState::Completed { .. } => "Complete".to_string(),
         DownloadState::Shared { .. } => "Shared".to_string(),
@@ -537,6 +539,7 @@ pub(crate) fn state_badge(state: &DownloadState, tone: Color) -> iced::widget::C
 /// wrapped in [`crate::focusable_button::FocusableButton`], which joins the
 /// app's focus traversal, activates on Enter/Space and draws a visible
 /// focus ring.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn action_button<'a>(label: &'a str, msg: AppMessage) -> iced::Element<'a, AppMessage> {
     let lbl = crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, label);
     crate::focusable_button::focusable_button(
@@ -909,7 +912,7 @@ fn view_download_progress_inner<'a>(
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))] player: Option<&'a Video>,
     #[cfg(any(not(feature = "video-playback"), target_os = "windows"))] _player: (),
     preparing: bool,
-    runtime_available: bool,
+    _runtime_available: bool,
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))] seek_position: Option<f32>,
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))] expanded: bool,
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))] controls_visible: bool,
@@ -935,7 +938,7 @@ fn view_download_progress_inner<'a>(
                 received_at_ms,
                 timeline_width,
                 placement,
-                runtime_available,
+                _runtime_available,
             )
             .view(attachment);
         }
@@ -975,12 +978,14 @@ fn view_download_progress_inner<'a>(
             total_size: Some(total),
             ..
         } if *total > 0 => human_size(*total),
+        #[cfg(any(test, feature = "dev-ui"))]
         DownloadState::Paused {
             bytes,
             total: Some(total),
         } if *total > 0 => {
             format!("{} / {}", human_size(*bytes), human_size(*total))
         }
+        #[cfg(any(test, feature = "dev-ui"))]
         DownloadState::Paused { bytes, .. } => {
             format!("{} received", human_size(*bytes))
         }
@@ -1173,28 +1178,29 @@ pub(crate) fn human_speed(bytes_per_sec: u64) -> String {
 /// actually provides them.  No estimated-time or other invented values.
 /// Returns `None` for states that are not downloading.
 pub(crate) fn active_download_detail(attachment: &DownloadAttachment) -> Option<String> {
-    match &attachment.state {
-        DownloadState::Active { bytes, total } | DownloadState::Paused { bytes, total } => {
-            let mut parts = Vec::with_capacity(3);
-            match total {
-                Some(total) if *total > 0 => {
-                    parts.push(format!(
-                        "{} of {}",
-                        human_size(*bytes),
-                        human_size(*total)
-                    ));
-                    let pct = ((*bytes as f32 / *total as f32) * 100.0).round() as u8;
-                    parts.push(format!("{pct}%"));
-                }
-                _ => parts.push(format!("{} received", human_size(*bytes))),
-            }
-            if let Some(speed) = attachment.speed_bytes_per_sec {
-                parts.push(human_speed(speed));
-            }
-            Some(parts.join(" • "))
+    let (bytes, total) = match &attachment.state {
+        DownloadState::Active { bytes, total } => (bytes, total),
+        #[cfg(any(test, feature = "dev-ui"))]
+        DownloadState::Paused { bytes, total } => (bytes, total),
+        _ => return None,
+    };
+    let mut parts = Vec::with_capacity(3);
+    match total {
+        Some(total) if *total > 0 => {
+            parts.push(format!(
+                "{} of {}",
+                human_size(*bytes),
+                human_size(*total)
+            ));
+            let pct = ((*bytes as f32 / *total as f32) * 100.0).round() as u8;
+            parts.push(format!("{pct}%"));
         }
-        _ => None,
+        _ => parts.push(format!("{} received", human_size(*bytes))),
     }
+    if let Some(speed) = attachment.speed_bytes_per_sec {
+        parts.push(human_speed(speed));
+    }
+    Some(parts.join(" • "))
 }
 
 /// Build the progress bar section: bar + percentage label.
@@ -1217,6 +1223,7 @@ pub(crate) fn progress_section<'a>(
             let f = (*bytes as f32 / *total as f32).clamp(0.0, 1.0);
             (Some(f), false)
         }
+        #[cfg(any(test, feature = "dev-ui"))]
         DownloadState::Paused {
             bytes,
             total: Some(total),
@@ -1396,6 +1403,7 @@ pub(crate) fn action_buttons<'a>(
                 text_button(crate::i18n::t("common.cancel"), CancelDownloadAt(entry_index)).into(),
             ]
         }
+        #[cfg(any(test, feature = "dev-ui"))]
         (_, DownloadState::Paused { .. }) => {
             vec![
                 primary_button(Some(ICON_PLAY), crate::i18n::t("common.resume"), ResumeDownloadAt(entry_index)).into(),

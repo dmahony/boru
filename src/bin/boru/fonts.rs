@@ -93,14 +93,17 @@ pub const PUBLIC_SANS: &str = "Public Sans";
 
 /// Platform fallback family for display/page-heading roles (FONTS Task 14:
 /// Inter Tight → Arial Narrow → generic sans-serif).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const ARIAL_NARROW: &str = "Arial Narrow";
 
 /// All bundled family names in `FontFamilyKey::ALL` order — a `'static`
 /// slice for pickers (BORU-UI-16).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const FAMILY_NAMES: [&str; 5] = [INTER_TIGHT, PUBLIC_SANS, FIGTREE, JETBRAINS_MONO, RALEWAY];
 
 /// All registered weight labels in `FontWeightKey::ALL` order — a `'static`
 /// slice for pickers (BORU-UI-16).
+#[cfg(any(test, feature = "dev-ui"))]
 pub const WEIGHT_LABELS: [&str; 5] = ["Normal", "Medium", "Semibold", "Bold", "ExtraBold"];
 
 // ── Font constructors ────────────────────────────────────────────────
@@ -185,6 +188,7 @@ pub enum FontFamilyKey {
 
 impl FontFamilyKey {
     /// All bundled families, in a stable order for pickers / previews.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub const ALL: [FontFamilyKey; 5] = [
         Self::InterTight,
         Self::PublicSans,
@@ -261,6 +265,7 @@ pub enum FontWeightKey {
 
 impl FontWeightKey {
     /// All registered weights, in ascending order for pickers.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub const ALL: [FontWeightKey; 5] = [
         Self::Normal,
         Self::Medium,
@@ -365,6 +370,7 @@ mod sizes {
     //! re-exported as `TYPO_*`.
 
     /// Home subtitle (UI-HOME-02) — 16 px (approved mockup range 15–17 px).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub const HOME_SUBTITLE: f32 = 16.0;
     /// Creation-dialog title (FONTS Task 11) — 26 px (approved band 24–28 px).
     pub const DIALOG_TITLE: f32 = 26.0;
@@ -531,6 +537,7 @@ impl TypeRole {
     ///   technical values      → `Family::Monospace` (platform monospace —
     ///     Consolas on Windows)
     ///   brand wordmark        → Raleway (bundled — unchanged)
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn fallback_family(self) -> Family {
         match self {
             Self::DisplayHeading | Self::PageTitle => Family::Name(ARIAL_NARROW),
@@ -543,6 +550,7 @@ impl TypeRole {
 
     /// Fallback weight — the closest weight the fallback family actually
     /// registers (keeps emphasis without synthetic bolding).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn fallback_weight(self) -> Weight {
         match self.weight() {
             Weight::ExtraBold | Weight::Bold => Weight::Bold,
@@ -553,6 +561,7 @@ impl TypeRole {
     }
 
     /// Return the fallback `Font` for this role.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn fallback_font(self) -> Font {
         Font {
             family: self.fallback_family(),
@@ -563,6 +572,7 @@ impl TypeRole {
     }
 
     /// The bundled-family key for this role's default family.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn family_key(self) -> FontFamilyKey {
         match self.family_name() {
             INTER_TIGHT => FontFamilyKey::InterTight,
@@ -614,6 +624,7 @@ impl TypeRole {
     }
 
     /// All roles, in display order for previews.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub const ALL: [TypeRole; 15] = [
         Self::DisplayHeading,
         Self::PageTitle,
@@ -724,6 +735,7 @@ pub fn type_role_text_themed<'a>(
 /// Build a theme-aware text widget for a canonical role with an explicit
 /// relative line-height override (kept for sites that tune line-height
 /// independently of the theme token, e.g. status cards).
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn type_role_text_lh_themed<'a>(
     theme: &crate::theme::BoruTheme,
     role: TypeRole,

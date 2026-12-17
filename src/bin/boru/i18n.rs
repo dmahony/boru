@@ -51,12 +51,14 @@ static TRANSLATIONS: OnceLock<Translations> = OnceLock::new();
 /// fallback layer.
 pub struct Translations {
     /// Active locale code, e.g. `"en"`, `"fr"`.
+    #[cfg(any(test, feature = "dev-ui"))]
     locale: String,
     /// Active locale dictionary (may be partial).
     active: HashMap<String, String>,
     /// English dictionary (complete) — fallback layer.
     english: HashMap<String, String>,
     /// All locale codes available from the search dirs (including `en`).
+    #[cfg(any(test, feature = "dev-ui"))]
     available: Vec<String>,
 }
 
@@ -65,6 +67,7 @@ impl Translations {
     /// `<locale>.json` file. Always falls back to embedded English.
     pub fn load(locale: &str, dirs: &[PathBuf]) -> Self {
         let english = parse_locale_json(EMBEDDED_EN);
+        #[cfg(any(test, feature = "dev-ui"))]
         let mut available = vec![DEFAULT_LOCALE.to_string()];
         let mut active = HashMap::new();
 
@@ -87,21 +90,27 @@ impl Translations {
                             active = parse_locale_json(&json);
                         }
                     }
+                    #[cfg(any(test, feature = "dev-ui"))]
                     if code != DEFAULT_LOCALE && !available.contains(&code) {
                         available.push(code);
                     }
                 }
             }
         }
-        available.sort();
-        if !available.contains(&locale.to_string()) {
-            available.push(locale.to_string());
+        #[cfg(any(test, feature = "dev-ui"))]
+        {
+            available.sort();
+            if !available.contains(&locale.to_string()) {
+                available.push(locale.to_string());
+            }
         }
 
         Self {
+            #[cfg(any(test, feature = "dev-ui"))]
             locale: locale.to_string(),
             active,
             english,
+            #[cfg(any(test, feature = "dev-ui"))]
             available,
         }
     }
@@ -109,19 +118,23 @@ impl Translations {
     /// English-only provider (used before `init`, e.g. in tests).
     pub fn english() -> Self {
         Self {
+            #[cfg(any(test, feature = "dev-ui"))]
             locale: DEFAULT_LOCALE.to_string(),
             active: HashMap::new(),
             english: parse_locale_json(EMBEDDED_EN),
+            #[cfg(any(test, feature = "dev-ui"))]
             available: vec![DEFAULT_LOCALE.to_string()],
         }
     }
 
     /// The active locale code.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn locale(&self) -> &str {
         &self.locale
     }
 
     /// Locale codes available from the search dirs (including `en`).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn available_locales(&self) -> &[String] {
         &self.available
     }
@@ -223,17 +236,20 @@ pub fn t_args(key: &str, args: &[(&str, &str)]) -> String {
 }
 
 /// Active locale code.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn locale() -> &'static str {
     provider().locale()
 }
 
 /// Locale codes available from the search dirs (including `en`).
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn available_locales() -> Vec<String> {
     provider().available_locales().to_vec()
 }
 
 /// The default search directories for locale files, mirroring [`init`]'s
 /// resolution (used by tests and tooling).
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn locales_dir() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Ok(dir) = std::env::var(LOCALE_DIR_ENV) {

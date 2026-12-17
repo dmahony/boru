@@ -36,6 +36,7 @@ use crate::fonts::{self, TypeRole};
 /// Length of one node-pulse animation cycle, in seconds. Each phase is one
 /// second of wall clock (driven by the app's existing per-second
 /// `ActivityTick`), so the full cycle is slow and unobtrusive.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const STATUS_CARD_PULSE_PHASES: u32 = 6;
 
 /// Lower bound for the status card's content height, before padding.
@@ -75,27 +76,34 @@ pub(crate) const STATUS_CARD_TEXT_MIN_WIDTH: f32 = 260.0;
 /// mesh must yield before heading/description/pill. The Full-tier minimum
 /// is already 260, so MODE B keeps the same floor and the mesh simply
 /// shrinks (and can reach 0) as width drops toward the MODE C boundary.
+#[cfg(any(test, feature = "dev-ui"))]
 const STATUS_CARD_TEXT_MIN_WIDTH_MEDIUM: f32 = 260.0;
 /// Upper bound for the decorative mesh in the horizontal tiers (spec §5
 /// graph 280–320 px; tuned to use the available right side of the status
 /// card without starving the connection text. The mesh must
 /// NEVER consume width the heading needs: it only gets the leftover after
 /// the text minimum is satisfied.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const STATUS_CARD_MESH_MAX_WIDTH: f32 = 510.0;
 
 /// Horizontal padding of the card (px), spec §5 band 24–28 px. CONN-05:
 /// reduced from 32 (CONN-04 had already trimmed the vertical padding to
 /// 24) so the content row gets more of the card's width. Shared with the
 /// mesh-width math below so the two can never drift apart.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const STATUS_CARD_PADDING_X: f32 = design_tokens::SPACE_24;
 
 /// Horizontal gap between the status indicator and the text column (px).
 /// Full tier ≈ 24 px (spec §5); the Medium tier is slightly tighter.
+#[cfg(any(test, feature = "dev-ui"))]
 const STATUS_ICON_TEXT_GAP_FULL: f32 = 24.0;
+#[cfg(any(test, feature = "dev-ui"))]
 const STATUS_ICON_TEXT_GAP_MEDIUM: f32 = 20.0;
 /// Horizontal gap between the text column and the network graph (px),
 /// spec §5 band 24–32 px (CONN-05: down from 40 Full / 32 Medium).
+#[cfg(any(test, feature = "dev-ui"))]
 const STATUS_TEXT_GRAPH_GAP_FULL: f32 = 24.0;
+#[cfg(any(test, feature = "dev-ui"))]
 const STATUS_TEXT_GRAPH_GAP_MEDIUM: f32 = 24.0;
 
 /// Amber accent for connecting / degraded states on the dark panel.
@@ -125,11 +133,14 @@ pub(crate) struct StatusCardDependency {
     pub(crate) show_details: bool,
     /// Shared home-card update cadence. Location lights are steady, not
     /// synthetic network-traffic animations.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) pulse_frame: u32,
     /// Retained for compatibility with the home status snapshot.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) animate_mesh: bool,
     /// True for non-Ready states. The map uses fixed neutral artwork and
     /// never adopts semantic status colors.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) dimmed_mesh: bool,
     /// Home menu background opacity setting (0..=1); the card background
     /// participates like every other home card.
@@ -146,8 +157,11 @@ pub(crate) struct StatusCardDependency {
     /// (`home.card_sizing`). Defaults reproduce the module constants.
     pub(crate) sizing: crate::layout::HomeCardSizing,
     pub(crate) network_map_points: Vec<crate::app::NetworkMapPointSnapshot>,
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) network_nodes_online: usize,
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) network_countries: usize,
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) network_networks: usize,
     pub(crate) health_label: String,
     pub(crate) direct_peers: usize,
@@ -159,6 +173,7 @@ pub(crate) struct StatusCardDependency {
 }
 
 /// Render the full connection status card.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn view_status_card(dep: &StatusCardDependency) -> iced::Element<'static, AppMessage> {
     view_status_card_with_location(dep, None)
 }
@@ -469,6 +484,7 @@ fn status_primary_text(dark_mode: bool) -> Color {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn status_secondary_text(dark_mode: bool) -> Color {
     if dark_mode {
         design_tokens::STATUS_SECONDARY_TEXT
@@ -635,6 +651,7 @@ fn status_divider(
 /// and can never be compressed into a vertical column. When the card is
 /// genuinely narrow the stacked layout (CONN-09) takes over instead of
 /// squeezing this pill.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
     container(
         Row::new()
@@ -702,12 +719,14 @@ fn network_stats_footer(dep: &StatusCardDependency) -> iced::Element<'static, Ap
         .into()
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn network_stat_text(count: usize, singular: &str, plural: &str) -> String {
     let key = network_stat_key(count, singular, plural);
     let count = count.to_string();
     crate::i18n::t_args(key, &[("count", &count)])
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn network_stat_key<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
     if count == 1 {
         singular
@@ -920,6 +939,7 @@ fn project_point(latitude: f64, longitude: f64, width: f64, height: f64) -> Opti
 }
 
 /// Debug harness entry point retained for offscreen status-card captures.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn network_mesh_for_debug(
     _pulse: u32,
     _animate: bool,

@@ -82,6 +82,7 @@ impl NotificationsState {
     /// routes the matching `AppMessage` variant here.
     pub(crate) fn update(&mut self, msg: NotificationsMessage) {
         match msg {
+            #[cfg(any(test, feature = "dev-ui"))]
             NotificationsMessage::WindowFocusChanged(focused) => {
                 if focused {
                     self.window_focus_tracker.on_focused();
@@ -89,6 +90,7 @@ impl NotificationsState {
                     self.window_focus_tracker.on_unfocused();
                 }
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             NotificationsMessage::DismissToast => {
                 self.toast_message = None;
                 self.toast_counter = 0;
@@ -165,8 +167,10 @@ impl NotificationsState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotificationsMessage {
     /// The native window gained/lost focus (notification suppression).
+    #[cfg(any(test, feature = "dev-ui"))]
     WindowFocusChanged(bool),
     /// Dismiss the in-app toast overlay.
+    #[cfg(any(test, feature = "dev-ui"))]
     DismissToast,
     /// Once-per-second tick that refreshes time-dependent lazy cards.
     ActivityTick,
@@ -190,11 +194,13 @@ pub(crate) enum ActivityKind {
     Online,
     Offline,
     FileShared,
+    #[cfg(any(test, feature = "dev-ui"))]
     Message,
     Generic,
 }
 
 impl RecentActivityEvent {
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn new(description: impl Into<String>) -> Self {
         Self {
             description: description.into(),

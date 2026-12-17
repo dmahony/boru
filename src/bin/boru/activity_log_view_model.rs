@@ -61,6 +61,7 @@ impl ActivityDirection {
     }
 
     /// Short accessible label rendered as real text.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Inbound => "To me",
@@ -69,6 +70,7 @@ impl ActivityDirection {
         }
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Inbound => "inbound",
@@ -95,6 +97,7 @@ impl ActivityOutcome {
     /// Short accessible label for the outcome; always rendered as real text so
     /// screen readers and colour-blind users get the same information as the
     /// status colour.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Success => "Completed",

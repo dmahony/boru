@@ -4,7 +4,9 @@
 //! converts authoritative Boru domain records into stable, UI-facing values.
 
 use boru_core::catalogue_model::RemoteSharedFile;
+#[cfg(any(test, feature = "dev-ui"))]
 use boru_core::diagnostics::TransferLifecycleEvent;
+#[cfg(any(test, feature = "dev-ui"))]
 use boru_core::storage::{Download, FileObject, SharedFileRow};
 
 /// The five dashboard tabs, in their design-system order.
@@ -39,6 +41,7 @@ impl DashboardTab {
 
 /// Overall freshness/connectivity state for the projection.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) enum ScreenStatus {
     Loading,
     Ready,
@@ -79,6 +82,7 @@ impl Progress {
         }
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn fraction(&self) -> Option<f32> {
         match self {
             Self::Determinate { bytes, total } if *total > 0 => {
@@ -98,8 +102,11 @@ pub(crate) struct RecipientSummary {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AccessState {
+    #[cfg(any(test, feature = "dev-ui"))]
     Allowed,
+    #[cfg(any(test, feature = "dev-ui"))]
     Denied,
+    #[cfg(any(test, feature = "dev-ui"))]
     Unknown,
 }
 
@@ -307,6 +314,7 @@ pub(crate) fn sort_outbound_rows(rows: &mut [PeerDownload]) {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) enum DownloadStatus {
     Queued,
     ResolvingPeer,
@@ -322,6 +330,7 @@ pub(crate) enum DownloadStatus {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) struct DownloadRow {
     pub(crate) id: StableId,
     pub(crate) content_id: StableId,
@@ -335,6 +344,7 @@ pub(crate) struct DownloadRow {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) enum ActivityKind {
     Shared,
     Started,
@@ -346,6 +356,7 @@ pub(crate) enum ActivityKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) struct ActivityEvent {
     pub(crate) id: StableId,
     pub(crate) occurred_at_ms: u64,
@@ -353,7 +364,9 @@ pub(crate) struct ActivityEvent {
     pub(crate) label: String,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl ActivityEvent {
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn new(id: impl Into<String>, occurred_at_ms: u64, kind: ActivityKind) -> Self {
         Self {
             id: StableId::new(id),
@@ -365,6 +378,7 @@ impl ActivityEvent {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) struct SharingMetrics {
     pub(crate) shared_file_count: usize,
     pub(crate) transferred_bytes: u64,
@@ -372,6 +386,7 @@ pub(crate) struct SharingMetrics {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) struct DashboardState {
     pub(crate) status: ScreenStatus,
     pub(crate) active_tab: DashboardTab,
@@ -383,7 +398,9 @@ pub(crate) struct DashboardState {
     pub(crate) metrics: SharingMetrics,
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 impl DashboardState {
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn empty(status: ScreenStatus) -> Self {
         Self {
             status,
@@ -398,6 +415,7 @@ impl DashboardState {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn project_local_shared_file(
     row: &SharedFileRow,
     object: Option<&FileObject>,
@@ -416,6 +434,7 @@ pub(crate) fn project_local_shared_file(
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn project_remote_shared_file(owner_id: &str, file: &RemoteSharedFile) -> SharedItem {
     SharedItem {
         id: StableId::new(format!("remote:{owner_id}:{}", file.shared_file_id)),
@@ -429,6 +448,7 @@ pub(crate) fn project_remote_shared_file(owner_id: &str, file: &RemoteSharedFile
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn project_download(
     download: &Download,
     display_name: Option<&str>,
@@ -457,6 +477,7 @@ pub(crate) fn project_download(
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn project_transfer_event(event: &TransferLifecycleEvent) -> ActivityEvent {
     ActivityEvent {
         id: StableId::new(format!("transfer-event:{}", event.event_id)),
@@ -466,6 +487,7 @@ pub(crate) fn project_transfer_event(event: &TransferLifecycleEvent) -> Activity
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn sort_activity(events: &mut [ActivityEvent]) {
     events.sort_by(|a, b| {
         b.occurred_at_ms
@@ -474,6 +496,7 @@ pub(crate) fn sort_activity(events: &mut [ActivityEvent]) {
     });
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn sort_shared_items(items: &mut [SharedItem]) {
     items.sort_by(|a, b| {
         b.updated_at_ms
@@ -482,6 +505,7 @@ pub(crate) fn sort_shared_items(items: &mut [SharedItem]) {
     });
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn sort_downloads(downloads: &mut [DownloadRow]) {
     downloads.sort_by(|a, b| {
         b.updated_at_ms
@@ -490,6 +514,7 @@ pub(crate) fn sort_downloads(downloads: &mut [DownloadRow]) {
     });
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn metrics(
     shared_by_me: &[SharedItem],
     peers_downloading_from_me: &[PeerDownload],
@@ -527,6 +552,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn format_progress(progress: &Progress) -> String {
     match progress {
         Progress::Determinate { bytes, total } => {
@@ -537,6 +563,7 @@ pub(crate) fn format_progress(progress: &Progress) -> String {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn download_status(value: &str) -> DownloadStatus {
     match value {
         "queued" => DownloadStatus::Queued,
@@ -553,6 +580,7 @@ fn download_status(value: &str) -> DownloadStatus {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn activity_kind(value: &str) -> ActivityKind {
     match value {
         "download_queued" | "access_requested" => ActivityKind::Started,
@@ -565,6 +593,7 @@ fn activity_kind(value: &str) -> ActivityKind {
     }
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 fn activity_label(kind: ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Shared => "Shared",

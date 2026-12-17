@@ -202,11 +202,13 @@ fn presence_priority(presence: PeerPresence) -> u8 {
 /// BORU-UI-03: mirrored by `HomeTheme::peers_body_min` (128 px) in the typed
 /// theme — `theme.rs`'s `default_matches_audit_source_values` test pins the
 /// two sources equal so they cannot drift.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const PEERS_BODY_MIN: f32 = 128.0;
 
 /// Maximum Online Peers body height (px): exactly five 60 px rows plus
 /// four SPACE_2 gaps. The 6th online peer scrolls (same overflow
 /// contract as the pre-UI-HOME-07 card).
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const PEERS_BODY_MAX: f32 =
     5.0 * crate::card_shell::PEER_ROW_HEIGHT + 4.0 * crate::design_tokens::SPACE_2;
 
@@ -242,12 +244,14 @@ pub(crate) fn recent_activity_empty_message() -> String {
 }
 
 /// Empty-state copy for the Tunnels rail card (UI-HOME-08 spec copy).
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn tunnels_empty_message() -> String {
     crate::i18n::t("home.tunnels_empty")
 }
 
 /// Empty-state copy for the Recent events section of the Mesh Health card
 /// (UI-HOME-16: retain the connection summary above, explain the empty feed).
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn mesh_events_empty_message() -> String {
     crate::i18n::t("home.mesh_events_empty")
 }
@@ -444,6 +448,7 @@ impl IcedChat {
 
     /// Build the Online Peers card subtree. Runs inside `iced::widget::lazy`,
     /// so it is only re-invoked when `OnlinePeersCardData` actually changes.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn view_online_peers_card(
         dep: &OnlinePeersCardData,
         btheme: crate::theme::BoruTheme,
@@ -600,6 +605,7 @@ impl IcedChat {
     /// [`PEERS_BODY_MIN`] so a one-peer card stays intentional. BORU-UI-07
     /// reads geometry from the LIVE merged theme so a boru-ui.toml reload
     /// adjusts the card height without a rebuild.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn online_peers_body_height(rows: usize, btheme: crate::theme::BoruTheme) -> f32 {
         if rows == 0 {
             return btheme.home.peers_body_min;
@@ -612,6 +618,7 @@ impl IcedChat {
     }
 
     /// Build the Recent Activity card subtree (memoized via lazy).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn view_recent_activity_card(
         dep: &RecentActivityCardData,
         btheme: crate::theme::BoruTheme,
@@ -884,6 +891,7 @@ impl IcedChat {
                         ActivityKind::Online => ICON_ONLINE,
                         ActivityKind::Offline => ICON_OFFLINE,
                         ActivityKind::FileShared => ICON_FILES,
+                        #[cfg(any(test, feature = "dev-ui"))]
                         ActivityKind::Message => ICON_CHAT,
                         ActivityKind::Generic => ICON_ACTIVITY,
                     };
@@ -1268,6 +1276,7 @@ impl IcedChat {
     }
 
     /// Header-action label for the Tunnels card.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn tunnels_header_action_label(rows: usize) -> String {
         if rows == 0 {
             crate::i18n::t("tunnels.create_action")
@@ -1434,6 +1443,7 @@ impl IcedChat {
     /// Build the photographic Home hero shown in the approved PDF reference.
     /// The image is decorative; all identity and connection values remain
     /// sourced from the live Home dependency.
+    #[cfg(any(test, feature = "dev-ui"))]
     fn view_photo_home_hero(
         dep: &ChatListDependency,
         window_height: f32,
@@ -1707,16 +1717,22 @@ impl IcedChat {
                 headline: headline.clone(),
                 show_retry,
                 show_details,
+                #[cfg(any(test, feature = "dev-ui"))]
                 pulse_frame: 0,
+                #[cfg(any(test, feature = "dev-ui"))]
                 animate_mesh: !dep.reduced_motion
                     && matches!(variant, HomeConnectionVariant::Ready),
+                #[cfg(any(test, feature = "dev-ui"))]
                 dimmed_mesh: !matches!(variant, HomeConnectionVariant::Ready),
                 home_menu_opacity,
                 card_radius: btheme.radii.card,
                 sizing: layout.card_sizing,
                 network_map_points: dep.network_map_points.clone(),
+                #[cfg(any(test, feature = "dev-ui"))]
                 network_nodes_online: dep.network_nodes_online,
+                #[cfg(any(test, feature = "dev-ui"))]
                 network_countries: dep.network_countries,
+                #[cfg(any(test, feature = "dev-ui"))]
                 network_networks: dep.network_networks,
                 health_label: crate::i18n::t("status.healthy"),
                 direct_peers: dep.direct_peers as usize,
@@ -2122,8 +2138,10 @@ impl IcedChat {
     ///
     /// Handles the chat-list join-ticket input. The root `update()`
     /// dispatches these variants here via combined match arms.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn update_home(&mut self, message: AppMessage) -> iced::Task<AppMessage> {
         match message {
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::JoinTicketInputChanged(text) => {
                 self.join_ticket_input = text;
                 if !self.chat_list_error.is_empty() {
@@ -2195,6 +2213,7 @@ pub(crate) struct MeshEvent {
 
 /// Tone used to pick the small status icon + colour for a mesh event row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) enum MeshEventTone {
     Success,
     Warning,
@@ -2218,6 +2237,7 @@ pub(crate) fn is_transient_mesh_event(message: &str) -> bool {
 /// card's recent-events list. Pure content-based classification of real log
 /// lines — it never invents an event, and unknown future messages fall back
 /// to a neutral tone instead of being misrepresented.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn mesh_event_tone(message: &str) -> MeshEventTone {
     let lower = message.to_ascii_lowercase();
     if lower.contains("offline") {
@@ -2234,6 +2254,7 @@ pub(crate) fn mesh_event_tone(message: &str) -> MeshEventTone {
 }
 
 /// Map a mesh event tone to its (icon, colour) pair for the home card.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn mesh_event_visual(tone: MeshEventTone) -> (&'static [u8], fn(&iced::Theme) -> Color) {
     match tone {
         MeshEventTone::Success => (ICON_ONLINE, accent_green),

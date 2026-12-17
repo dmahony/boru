@@ -109,15 +109,6 @@ impl McpClient {
     pub fn ping(&self) -> Result<Value, String> {
         self.call("boru_ping", json!({}))
     }
-    pub fn add_peer_address(&self, node_id: &str, addr: SocketAddr) -> Result<Value, String> {
-        if !addr.ip().is_loopback() {
-            return Err("peer address must be loopback".into());
-        }
-        self.call(
-            "boru_add_peer_address",
-            json!({"node_id":node_id,"addr":addr.to_string()}),
-        )
-    }
     /// Queue the normal signed friend-request application action.
     pub fn send_friend_request(&self, peer_id: &str, key: &str) -> Result<Value, String> {
         self.action(
@@ -139,94 +130,22 @@ impl McpClient {
             key,
         )
     }
-    pub fn open_conversation(&self, peer_id: &str) -> Result<Value, String> {
-        self.call(
-            "boru_gui_open_conversation",
-            json!({"conversation_id":peer_id}),
-        )
-    }
-    pub fn set_composer(&self, text: &str) -> Result<Value, String> {
-        self.call("boru_gui_set_composer", json!({"text":text}))
-    }
-    pub fn submit_composer(&self, key: &str) -> Result<Value, String> {
-        self.action(json!({"command":"submit_composer"}), key)
-    }
-    pub fn browse_catalogue(&self, peer_id: &str) -> Result<Value, String> {
-        self.call("boru_browse_peer_catalogue", json!({"peer_id":peer_id}))
-    }
-    pub fn download_file(&self, peer_id: &str, content_hash: &str) -> Result<Value, String> {
-        self.call(
-            "boru_download_file",
-            json!({"peer_id":peer_id,"content_hash":content_hash}),
-        )
-    }
-    pub fn grant_file_access(&self, content_hash: &str, grantee_id: &str) -> Result<Value, String> {
-        self.call(
-            "boru_grant_file_read_access",
-            json!({"content_hash":content_hash,"grantee_id":grantee_id}),
-        )
-    }
-    /// Read-only listing of files this node shares.
-    pub fn local_shared_files(&self) -> Result<Value, String> {
-        self.call("boru_get_local_shared_files", json!({}))
-    }
-    pub fn share_file(&self, path: &Path, key: &str) -> Result<Value, String> {
-        self.action(
-            json!({"command":"test_share_file","path":path.to_string_lossy()}),
-            key,
-        )
-    }
+
     pub fn action(&self, command: Value, idempotency_key: &str) -> Result<Value, String> {
         self.call(
             "boru_send_gui_action",
             json!({"command":command,"idempotency_key":idempotency_key}),
         )
     }
-    pub fn action_status(&self, action_id: &str) -> Result<Value, String> {
-        self.call("boru_gui_get_action_status", json!({"action_id":action_id}))
-    }
     pub fn pending_friend_requests(&self) -> Result<Value, String> {
         self.call("boru_get_pending_friend_requests", json!({}))
     }
-    pub fn node_status(&self) -> Result<Value, String> {
-        self.call("boru_get_node_status", json!({}))
-    }
-    pub fn room_status(&self, topic_hex: &str) -> Result<Value, String> {
-        self.call("boru_get_room_status", json!({"room_id":topic_hex}))
-    }
-    pub fn received_messages(
-        &self,
-        sender_hex: &str,
-        topic_hex: &str,
-        limit: u64,
-    ) -> Result<Value, String> {
-        self.call(
-            "boru_get_message_store",
-            json!({"sender_hex":sender_hex,"topic_hex":topic_hex,"limit":limit}),
-        )
-    }
+
     /// Sender-side lifecycle evidence; `AckReceived` is distinct from store polling.
     pub fn delivery_telemetry(&self, topic_hex: &str, limit: u64) -> Result<Value, String> {
         self.call(
             "boru_get_delivery_telemetry",
             json!({"topic_hex":topic_hex,"limit":limit}),
-        )
-    }
-    pub fn wait_for_delivery(
-        &self,
-        peer_hex: &str,
-        topic_hex: &str,
-        timeout_ms: u64,
-    ) -> Result<Value, String> {
-        self.call(
-            "boru_wait_for_message_delivery",
-            json!({"peer_hex":peer_hex,"topic_hex":topic_hex,"timeout_ms":timeout_ms.min(120_000)}),
-        )
-    }
-    pub fn download_status(&self, download_id: i64) -> Result<Value, String> {
-        self.call(
-            "boru_get_download_status",
-            json!({"download_id": download_id}),
         )
     }
 }
@@ -447,6 +366,8 @@ mod tests {
         let script = "printf 'READY\\n'; sleep 30";
         let mut a = AppProcess::spawn(AppKind::Iced, "sh", ["-c", script]).unwrap();
         let mut b = AppProcess::spawn(AppKind::Tauri, "sh", ["-c", script]).unwrap();
+        assert_eq!(a.kind(), AppKind::Iced);
+        assert_eq!(b.kind(), AppKind::Tauri);
         assert_ne!(a.data_dir(), b.data_dir());
         assert_ne!(a.pid(), b.pid());
         a.wait_ready("READY", Duration::from_secs(2)).unwrap();
@@ -455,6 +376,10 @@ mod tests {
             .output(Duration::ZERO)
             .iter()
             .any(|s| s == "stdout: READY"));
+        let profile = a.data_dir().to_path_buf();
+        a.reopen("sh", ["-c", script]).unwrap();
+        assert_eq!(a.data_dir(), profile.as_path());
+        a.wait_ready("READY", Duration::from_secs(2)).unwrap();
         assert!(a.shutdown(Duration::from_secs(1)).is_ok());
         assert!(b.shutdown(Duration::from_secs(1)).is_ok());
     }
