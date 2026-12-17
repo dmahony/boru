@@ -122,15 +122,22 @@ Absence of a control is never reported as a pass.
 
 - Feature-enabled Tauri desktop executable built successfully with
   `rb build --locked --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test --bin boru-desktop`.
-- Launched that executable under `xvfb-run` with isolated `HOME`/XDG directories
-  and a fresh 256-bit `BORU_TEST_DIAGNOSTICS_TOKEN`; it remained alive for the
-  bounded 15-second observation window (terminated by `timeout`, exit 124) with
-  no startup errors. This proves process startup only, **not** IPC invocation.
-- No external WebKit/Tauri IPC automation mechanism is installed in the DEBSRV
-  environment (`tauri-driver` absent); therefore this launch did not exercise
-  readiness/snapshot over real-process IPC. The authenticated IPC behavior is
-  currently demonstrated only by `tauri::test::mock_builder` tests below. This
-  limitation remains open; do not count it as app-process Tauri acceptance.
+- Installed `tauri-driver` 2.2.0 on DEBSRV and exercised the feature-enabled
+  Tauri application as a real WebDriver-launched process using an isolated
+  `HOME`/XDG profile and a fresh 256-bit `BORU_TEST_DIAGNOSTICS_TOKEN`. The
+  normal `create_identity` command created an identity only in that temporary
+  profile. Real local Tauri IPC rejected missing and wrong tokens (`unauthorized`),
+  accepted the correct token (`ok`), returned the production snapshot plus an
+  event cursor (`revision: 0`), and replayed from that cursor (`events`, empty
+  page, `hasMore: false`). This verifies the real-process readiness/snapshot/
+  cursor slice. The app and driver were terminated and the profile path is
+  disposable; no data or token was copied into the repository.
+- A previous attempt returned `runtime unavailable` because a fresh Tauri profile
+  does not start a runtime until identity creation. The verified run explicitly
+  used the production `create_identity` operation first, then bounded IPC calls.
+- The existing `tauri::test::mock_builder` tests remain the feature-off absence
+  and direct pagination-unit checks; no `diagnostics-test` command is registered
+  when the feature is omitted.
 - Refreshed the Iced two-process direct-message/file/reopen test over DEBSRV.
   The first exact run failed at the existing live-neighbor readiness assertion
   (`neighbor_count: 0`); immediate exact retry passed **1/1** in 13.15s. Keep the
