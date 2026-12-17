@@ -325,3 +325,87 @@ async fn pump_ingest_persist_failure_publishes_no_events() {
         "neither MessageInserted nor ConversationChanged may publish on persistence failure"
     );
 }
+
+#[cfg(feature = "diagnostics-test")]
+#[tokio::test]
+async fn authenticated_diagnostics_ipc_reads_snapshot_and_paginates_events() {
+    use std::ffi::OsString;
+
+    struct RestoreToken(Option<OsString>);
+    impl Drop for RestoreToken {
+        fn drop(&mut self) {
+            if let Some(value) = self.0.take() {
+                std::env::set_var("BORU_TEST_DIAGNOSTICS_TOKEN", value);
+            } else {
+                std::env::remove_var("BORU_TEST_DIAGNOSTICS_TOKEN");
+            }
+        }
+    }
+
+    let previous = std::env::var_os("BORU_TEST_DIAGNOSTICS_TOKEN");
+    let _restore = RestoreToken(previous);
+    let token = "test-only-opaque-token";
+    std::env::set_var("BORU_TEST_DIAGNOSTICS_TOKEN", token);
+
+    let harness = common::Harness::new().await;
+    let unauthorized = harness.invoke(
+        "test_diagnostics_ping",
+        serde_json::json!({"token": "wrong-token"}),
+    );
+    assert!(unauthorized.is_err(), "wrong token must fail: {unauthorized:?}");
+    let ready = harness.invoke(
+        "test_diagnostics_ping",
+        serde_json::json!({"token": token}),
+    );
+    assert!(ready.is_ok(), "valid token should reach the runtime: {ready:?}");
+
+    let snapshot = harness
+        .invoke(
+            "test_diagnostics_snapshot",
+            serde_json::json!({"token": token}),
+        )
+        .expect("authenticated snapshot IPC");
+    let cursor = snapshot["cursor"].clone();
+    assert!(cursor["epoch"].is_string());
+    assert!(cursor["revision"].is_number());
+
+    {
+        let runtime = harness.runtime();
+        let runtime = runtime.as_ref().expect("runtime available");
+        for _ in 0..3 {
+            let _ = runtime.publish_ui_event(boru_core::ui_events::UiEvent::FriendsListChanged);
+        }
+    }
+    let first_page = harness
+        .invoke(
+            "test_diagnostics_replay_ui_events",
+            serde_json::json!({"token": token, "cursor": cursor, "limit": 2}),
+        )
+        .expect("authenticated replay IPC");
+    assert_eq!(first_page["kind"], "events");
+    assert_eq!(first_page["events"].as_array().unwrap().len(), 2);
+    assert_eq!(first_page["hasMore"], true);
+    assert!(first_page["nextCursor"]["revision"].as_u64().unwrap() > 0);
+
+    let second_page = harness
+        .invoke(
+            "test_diagnostics_replay_ui_events",
+            serde_json::json!({
+                "token": token,
+                "cursor": first_page["nextCursor"].clone(),
+                "limit": 2
+            }),
+        )
+        .expect("second authenticated replay IPC");
+    assert_eq!(second_page["events"].as_array().unwrap().len(), 1);
+    assert_eq!(second_page["hasMore"], false);
+}
+
+#[cfg(not(feature = "diagnostics-test"))]
+#[tokio::test]
+async fn diagnostics_ipc_commands_are_absent_without_opt_in_feature() {
+    let harness = common::Harness::new().await;
+    assert!(harness
+        .invoke("test_diagnostics_ping", serde_json::json!({"token": "unused"}))
+        .is_err());
+}

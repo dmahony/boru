@@ -54,7 +54,11 @@ jobs:
     - name: Verify mixed-version baseline chat compatibility
       run: cargo test --locked --test test_required_matrix --features net,test-utils mixed_version_old_client_still_chats
     - name: Verify authenticated Tauri diagnostics test seam
-      run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test diagnostics_test::tests
+      run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test diagnostics_test::tests
+    - name: Verify authenticated Tauri snapshot and replay IPC
+      run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test authenticated_diagnostics_ipc_reads_snapshot_and_paginates_events
+    - name: Verify diagnostics IPC is absent without opt-in feature
+      run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml diagnostics_ipc_commands_are_absent_without_opt_in_feature
     - name: Verify isolated app-process harness and typed GUI test controls
       run: cargo test --locked --features gui --test test_app_process_harness
     - name: Build the Iced binary for the live acceptance test

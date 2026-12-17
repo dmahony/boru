@@ -128,6 +128,12 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         ui_preferences::save_ui_preferences,
         get_app_snapshot,
         replay_ui_events,
+        #[cfg(feature = "diagnostics-test")]
+        diagnostics_test::test_diagnostics_ping,
+        #[cfg(feature = "diagnostics-test")]
+        diagnostics_test::test_diagnostics_snapshot,
+        #[cfg(feature = "diagnostics-test")]
+        diagnostics_test::test_diagnostics_replay_ui_events,
         tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
         list_rooms,
         send_message,
@@ -586,7 +592,9 @@ pub fn run() {
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping,
             #[cfg(feature = "diagnostics-test")]
-            diagnostics_test::test_diagnostics_snapshot
+            diagnostics_test::test_diagnostics_snapshot,
+            #[cfg(feature = "diagnostics-test")]
+            diagnostics_test::test_diagnostics_replay_ui_events
         ])
         .setup(|app| {
             // Tauri's application config directory is stable across launches;

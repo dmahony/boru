@@ -118,6 +118,24 @@ observing the live Iced snapshot (`boru_get_iced_state`) instead.
 
 Absence of a control is never reported as a pass.
 
+## Current continuation checkpoint (DEBSRV, 2026-12-17)
+
+- Feature-enabled Tauri desktop executable built successfully with
+  `rb build --locked --manifest-path desktop/src-tauri/Cargo.toml --features diagnostics-test --bin boru-desktop`.
+- Launched that executable under `xvfb-run` with isolated `HOME`/XDG directories
+  and a fresh 256-bit `BORU_TEST_DIAGNOSTICS_TOKEN`; it remained alive for the
+  bounded 15-second observation window (terminated by `timeout`, exit 124) with
+  no startup errors. This proves process startup only, **not** IPC invocation.
+- No external WebKit/Tauri IPC automation mechanism is installed in the DEBSRV
+  environment (`tauri-driver` absent); therefore this launch did not exercise
+  readiness/snapshot over real-process IPC. The authenticated IPC behavior is
+  currently demonstrated only by `tauri::test::mock_builder` tests below. This
+  limitation remains open; do not count it as app-process Tauri acceptance.
+- Refreshed the Iced two-process direct-message/file/reopen test over DEBSRV.
+  The first exact run failed at the existing live-neighbor readiness assertion
+  (`neighbor_count: 0`); immediate exact retry passed **1/1** in 13.15s. Keep the
+  failed attempt visible as a flaky observation, not as a passing result.
+
 ## Focused test record (DEBSRV, this worktree, observed)
 
 | Command | Result |
@@ -127,7 +145,10 @@ Absence of a control is never reported as a pass.
 | `rb test --features gui --lib -- diagnostics::tests::test_friend_request_test_actions_validate_real_and_unsafe_ids diagnostics::tests::test_gui_test_command_json_roundtrip` | **2 passed, 0 failed** (real request-id format accepted; path/space/control ids rejected; JSON round-trip including the new test actions). |
 | `rb test --features gui --test test_two_peer_acceptance --no-run` (current source; DEBSRV `work-3`, target `work-target-3`; source test hash `8a2eb0e68feb55db0bd0095cd603babefaad7e72d7d5926dc833411989557495`) | **PASS** — test binary compiled, including the opt-in mixed-version fixture. Remote source file SHA-256 matched the local file before the run. |
 | Same-version live run from the matching remote checkout with `BORU_BIN` and `BORU_EVIDENCE` exported inside the DEBSRV shell | **1 passed, 0 failed (12.53 s)** — normal two-process message/file/reopen acceptance; this is not a mixed-version result. |
-| `rb test --features gui --test test_app_process_harness -- --nocapture` (current worktree) | **6 passed, 0 failed**. |
+| Refresh run on DEBSRV (2026-12-16): `two_iced_processes_exchange_message_and_file_with_reopen -- --ignored --exact` with `BORU_BIN`, `BORU_EVIDENCE`, and `CARGO_TARGET_DIR` set in the remote shell | **1 passed, 0 failed (12.74 s)** — fresh two-process DM/file/reopen verification. A preceding broad `--ignored` invocation also selected the mixed-version test (which correctly stopped at its missing `BORU_OLD_BIN` precondition) and had one transient no-neighbor assertion; this exact focused retry passed. Mixed-version remains NOT RUN. |
+| `rb test --quiet --features gui --test test_app_process_harness -- --nocapture` (DEBSRV refresh) | **6 passed, 0 failed (6.01 s)**. |
+| `rb test --features gui --test test_two_peer_acceptance --no-run` (DEBSRV refresh) | **PASS** — both executable acceptance tests compile. |
+| `git diff --check` | clean (DEBSRV task worktree). |
 | `git diff --check` | clean |
 
 
