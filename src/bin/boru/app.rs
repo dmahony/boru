@@ -9407,6 +9407,28 @@ fn chat_footer_status(
 
 
 
+/// Resolve the authorized, active friend for a direct-conversation topic.
+/// Archived/blocked/removed relationships cannot bootstrap a room.
+fn direct_conversation_peer(
+    friends: &FriendsStore,
+    topic: TopicId,
+    local_public: PublicKey,
+) -> Option<PublicKey> {
+    friends.iter().find_map(|(friend_id, record)| {
+        let conversation = record.direct_conversation.as_ref()?;
+        if conversation.topic != topic
+            || conversation.state != DirectConversationState::Active
+            || !record.relationship.can_message()
+        {
+            return None;
+        }
+        friend_id
+            .parse_public_key()
+            .ok()
+            .filter(|peer| *peer != local_public)
+    })
+}
+
 /// Create a deterministic topic id from two peer public keys.
 ///
 /// Both peers derive the same topic by sorting their public keys
@@ -10379,6 +10401,16 @@ impl IcedChat {
                 let (mut bootstrap_peers, initial_addrs) =
                     collect_bootstrap_peers([&initial_addrs, &saved_addrs]);
                 let initial_addrs_for_save = initial_addrs.clone();
+                // A persisted direct friend may not yet be present in discovery,
+                // and direct conversations do not have RoomStore peer addresses.
+                // Include only the authorized friend whose active conversation
+                // owns this topic; never infer a peer from arbitrary room state.
+                let direct_peer = direct_conversation_peer(&self.friends, topic, self.local_public);
+                if let Some(peer) = direct_peer {
+                    if !bootstrap_peers.contains(&peer) {
+                        bootstrap_peers.push(peer);
+                    }
+                }
                 let direct_conversation = self.friends.iter().any(|(_, record)| {
                     // Include mDNS / DHT-discovered LAN peers as bootstrap addresses
                     // so the room subscription can connect to them directly instead
@@ -18567,7 +18599,38 @@ fn format_file_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use boru_core::friends::FriendRecord;
     use boru_core::call::manager::{CallEndReason, CallError};
+
+    #[test]
+    fn direct_conversation_peer_bootstraps_persisted_friend_without_discovery_or_room_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = SecretKey::generate().public();
+        let peer = SecretKey::generate().public();
+        let unrelated = SecretKey::generate().public();
+        let topic = direct_topic(&local, &peer);
+        let mut friends = FriendsStore::empty_at(dir.path());
+        let peer_id = FriendId::from_public_key(peer);
+        let mut record = FriendRecord::default();
+        record.relationship = FriendRelationship::Friends;
+        record.set_direct_conversation(topic, DirectConversationState::Active);
+        friends.upsert(peer_id.clone(), record);
+
+        // The helper is independent of discovery and persisted RoomStore peers.
+        assert_eq!(direct_conversation_peer(&friends, topic, local), Some(peer));
+        assert_eq!(
+            direct_conversation_peer(&friends, direct_topic(&local, &unrelated), local),
+            None
+        );
+        friends.set_relationship(peer_id.clone(), FriendRelationship::Blocked);
+        assert_eq!(direct_conversation_peer(&friends, topic, local), None);
+        friends.set_relationship(peer_id.clone(), FriendRelationship::Friends);
+        friends
+            .get_mut(&peer_id)
+            .unwrap()
+            .set_direct_conversation(topic, DirectConversationState::Archived);
+        assert_eq!(direct_conversation_peer(&friends, topic, local), None);
+    }
 
     #[test]
     fn local_profile_store_hydrates_editable_text_from_sqlite() {
