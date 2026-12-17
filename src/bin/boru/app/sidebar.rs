@@ -258,6 +258,7 @@ impl IcedChat {
     /// Layout: pinned brand row + identity row + divider at top;
     /// scrollable collapsible sections in the middle;
     /// pinned utility row at the bottom.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn view_sidebar(&self) -> iced::Element<'_, AppMessage> {
         use iced::widget::{container, rule, text, Column, Row, Space};
         use iced::{Alignment, Length};
@@ -836,6 +837,7 @@ impl IcedChat {
 
     /// Render a standard empty-state block with optional ghost action button.
     /// The caller supplies context-specific padding (sidebar or main panel).
+    #[cfg(any(test, feature = "dev-ui"))]
     fn empty_state_block<'a>(
         theme: &iced::Theme,
         message: &'a str,
@@ -1151,6 +1153,7 @@ impl IcedChat {
         section.into()
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn view_sidebar_ticket_join(&self) -> iced::Element<'_, AppMessage> {
         use iced::widget::{button, container, row, text_input, Column};
         use iced::{Alignment, Length};
@@ -2242,6 +2245,7 @@ pub(crate) fn sidebar_name_text<'a>(
         .size(crate::theme::BoruTheme::default().sidebar.name_size)
 }
 
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn view_local_profile_block(
     local_label: String,
     presence: PeerPresence,

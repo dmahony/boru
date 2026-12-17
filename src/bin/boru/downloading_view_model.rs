@@ -50,6 +50,7 @@ pub(crate) enum IncomingState {
 }
 
 impl IncomingState {
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Transferring => "Transferring",
@@ -106,6 +107,7 @@ impl IncomingProgress {
         }
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn fraction(&self) -> Option<f32> {
         match self {
             Self::Determinate { bytes, total } if *total > 0 => {

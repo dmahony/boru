@@ -50,6 +50,7 @@ impl EmojiCategory {
     ];
 
     /// Stable display-name key for localization (consumed via `i18n::t`).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn label_key(self) -> &'static str {
         match self {
             EmojiCategory::SmileysAndPeople => "emoji.category.smileys_people",

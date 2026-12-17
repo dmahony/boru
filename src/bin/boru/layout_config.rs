@@ -52,6 +52,7 @@ pub enum LayoutConfigError {
     /// "no overrides" (Ok); the inspector's explicit "Reload Layout From
     /// Disk" action reports it as an error so a missing file is not
     /// silently mistaken for a successful reload.
+    #[cfg(any(test, feature = "dev-ui"))]
     NotFound {
         path: PathBuf,
     },
@@ -79,6 +80,7 @@ pub enum LayoutConfigError {
 impl std::fmt::Display for LayoutConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(any(test, feature = "dev-ui"))]
             LayoutConfigError::NotFound { path } => {
                 write!(f, "cannot find dev layout override file {}", path.display())
             }
@@ -109,6 +111,7 @@ impl std::fmt::Display for LayoutConfigError {
 impl std::error::Error for LayoutConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            #[cfg(any(test, feature = "dev-ui"))]
             LayoutConfigError::NotFound { .. } => None,
             LayoutConfigError::Io { source, .. } => Some(source),
             LayoutConfigError::Parse { source, .. } => Some(source),
@@ -124,6 +127,7 @@ pub enum LayoutReloadErrorKind {
     /// The file does not exist (only surfaced by the inspector's explicit
     /// reload action — the watcher treats a missing file as "no
     /// overrides").
+    #[cfg(any(test, feature = "dev-ui"))]
     NotFound,
     /// The file exists but could not be read (permissions, I/O, …).
     Io,
@@ -170,6 +174,7 @@ impl LayoutReloadError {
     /// the watcher → app boundary.
     pub fn from_layout_error(err: &LayoutConfigError) -> Self {
         match err {
+            #[cfg(any(test, feature = "dev-ui"))]
             LayoutConfigError::NotFound { path } => LayoutReloadError {
                 path: path.clone(),
                 kind: LayoutReloadErrorKind::NotFound,

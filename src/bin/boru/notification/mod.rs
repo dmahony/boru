@@ -7,5 +7,6 @@
 pub mod backend;
 pub mod event;
 pub mod focus;
+#[cfg(any(test, feature = "dev-ui"))]
 pub mod render;
 pub mod service;

@@ -33,7 +33,9 @@
 //! and holds no sample data — the caller owns the children/body/footer.
 
 use iced::widget::{button, container, Column, Row, Space};
-use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
+use iced::{Alignment, Background, Border, Element, Length, Theme};
+#[cfg(any(test, feature = "dev-ui"))]
+use iced::Color;
 
 use crate::design_tokens;
 
@@ -63,6 +65,7 @@ pub const DEFAULT_LIST_MAX_HEIGHT: f32 = 180.0;
 /// Maps to the design-token status palette so every card that reports a
 /// state (Healthy / Degraded / Offline / …) uses the same colours.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(any(test, feature = "dev-ui"))]
 pub enum StatusBadgeKind {
     /// Neutral / informational — muted surface.
     Neutral,
@@ -112,6 +115,7 @@ pub struct CardShell<'a, Message> {
     /// "online/total" (e.g. "3/12") instead of a bare number.
     count_total: Option<usize>,
     /// Optional semantic status pill (label + kind).
+    #[cfg(any(test, feature = "dev-ui"))]
     status_badge: Option<(String, StatusBadgeKind)>,
     /// Optional trailing header action (label + message).
     header_action: Option<(String, Message)>,
@@ -163,6 +167,7 @@ impl<'a, Message: Clone + 'a> CardShell<'a, Message> {
             subtitle: None,
             count: None,
             count_total: None,
+            #[cfg(any(test, feature = "dev-ui"))]
             status_badge: None,
             header_action: None,
             empty_message: None,
@@ -210,6 +215,7 @@ impl<'a, Message: Clone + 'a> CardShell<'a, Message> {
     }
 
     /// Show a semantic status pill in the header (e.g. Healthy / Degraded).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn status_badge(mut self, label: impl Into<String>, kind: StatusBadgeKind) -> Self {
         self.status_badge = Some((label.into(), kind));
         self
@@ -239,6 +245,7 @@ impl<'a, Message: Clone + 'a> CardShell<'a, Message> {
     /// small muted icon + muted supporting text so the rail never looks
     /// blank. The caller owns the element (e.g. an [`crate::app::icon_svg`]
     /// glyph tinted with `text_muted`), so the shell stays data-agnostic.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn empty_icon(mut self, element: Element<'a, Message>) -> Self {
         self.empty_icon = Some(element);
         self
@@ -251,6 +258,7 @@ impl<'a, Message: Clone + 'a> CardShell<'a, Message> {
     }
 
     /// Override the vertical spacing between list rows.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn row_spacing(mut self, spacing: f32) -> Self {
         self.row_spacing = spacing;
         self
@@ -359,6 +367,7 @@ impl<'a, Message: Clone + 'a> CardShell<'a, Message> {
             badges_and_action = badges_and_action.push(count_badge::<Message>(label));
         }
 
+        #[cfg(any(test, feature = "dev-ui"))]
         if let Some((label, kind)) = self.status_badge {
             badges_and_action =
                 badges_and_action.push(status_badge_element::<Message>(&label, kind, theme));
@@ -537,6 +546,7 @@ fn count_badge<'a, Message: 'a>(label: String) -> Element<'a, Message> {
 /// Semantic status pill for the header — soft status tint background with
 /// the strong status colour as text, so Healthy / Degraded / Offline use
 /// the same palette as status dots elsewhere in the app.
+#[cfg(any(test, feature = "dev-ui"))]
 fn status_badge_element<'a, Message: 'a>(
     label: &str,
     kind: StatusBadgeKind,

@@ -56,6 +56,7 @@ pub(crate) fn query_matches(query: &str, haystacks: &[&str]) -> bool {
 /// the short prefix (what `PublicKey::fmt_short` renders) already matches via
 /// substring, so this helper exists mainly for callers that only hold a full
 /// id string and want to be explicit about the short form being searchable.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn short_peer_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
@@ -258,6 +259,7 @@ impl DownloadedSort {
         }
     }
 
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn apply(self, items: &mut [CompletedDownloadItem]) {
         match self.key {
             DownloadedSortKey::CompletedTime => {

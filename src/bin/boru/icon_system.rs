@@ -31,9 +31,11 @@
 //! normal toolbar appearance should not look visually alarming.
 
 use iced::widget::svg;
+#[cfg(any(test, feature = "dev-ui"))]
 use iced::widget::tooltip;
 use iced::Color;
 
+#[cfg(any(test, feature = "dev-ui"))]
 use crate::app::AppMessage;
 use crate::design_tokens;
 
@@ -42,47 +44,65 @@ use crate::design_tokens;
 const SVG_ARROW_LEFT: &[u8] = include_bytes!("../../../assets/icons/lucide/arrow-left.svg");
 const SVG_CHECK: &[u8] = include_bytes!("../../../assets/icons/lucide/check.svg");
 const SVG_PLAY: &[u8] = include_bytes!("../../../assets/icons/lucide/play.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_PAUSE: &[u8] = include_bytes!("../../../assets/icons/lucide/pause.svg");
 // Stop / terminate capture glyph (filled square, lucide-style) — used by
 // the sender's destructive "Stop Sharing" action (BORU-SSUI-07).
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_STOP: &[u8] = include_bytes!("../../../assets/icons/lucide/square-fill.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_VOLUME_1: &[u8] = include_bytes!("../../../assets/icons/lucide/volume-1.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_VOLUME_2: &[u8] = include_bytes!("../../../assets/icons/lucide/volume-2.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_VOLUME_X: &[u8] = include_bytes!("../../../assets/icons/lucide/volume-x.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_ELLIPSIS: &[u8] = include_bytes!("../../../assets/icons/lucide/ellipsis.svg");
 const SVG_ELLIPSIS_VERTICAL: &[u8] =
     include_bytes!("../../../assets/icons/lucide/ellipsis-vertical.svg");
 const SVG_ALERT_TRIANGLE: &[u8] = include_bytes!("../../../assets/icons/lucide/alert-triangle.svg");
 const SVG_SMILE: &[u8] = include_bytes!("../../../assets/icons/lucide/smile.svg");
 const SVG_SHARE_2: &[u8] = include_bytes!("../../../assets/icons/lucide/share-2.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_TERMINAL: &[u8] = include_bytes!("../../../assets/icons/lucide/terminal.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_IMAGE: &[u8] = include_bytes!("../../../assets/icons/lucide/image.svg");
 const SVG_USERS: &[u8] = include_bytes!("../../../assets/icons/lucide/users.svg");
 const SVG_UPLOAD: &[u8] = include_bytes!("../../../assets/icons/lucide/upload.svg");
 const SVG_DOWNLOAD: &[u8] = include_bytes!("../../../assets/icons/lucide/download.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_CHEVRON_DOWN: &[u8] = include_bytes!("../../../assets/icons/lucide/chevron-down.svg");
 const SVG_CHEVRON_RIGHT: &[u8] = include_bytes!("../../../assets/icons/lucide/chevron-right.svg");
 const SVG_HOME: &[u8] = include_bytes!("../../../assets/icons/lucide/home.svg");
 const SVG_FOLDER: &[u8] = include_bytes!("../../../assets/icons/lucide/folder.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_FILM: &[u8] = include_bytes!("../../../assets/icons/lucide/film.svg");
 const SVG_PHONE: &[u8] = include_bytes!("../../../assets/icons/lucide/phone.svg");
 const SVG_VIDEO_CAMERA: &[u8] = include_bytes!("../../../assets/icons/lucide/video-camera.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_MONITOR: &[u8] = include_bytes!("../../../assets/icons/lucide/monitor.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_APP_WINDOW: &[u8] = include_bytes!("../../../assets/icons/lucide/app-window.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_RECTANGLE_HORIZONTAL: &[u8] =
     include_bytes!("../../../assets/icons/lucide/rectangle-horizontal.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_PANELS_TOP_LEFT: &[u8] = include_bytes!("../../../assets/icons/lucide/panels-top-left.svg");
 // Input/control icon (lucide `mouse-pointer-2`) — used by the sender
 // remote-control status area (BORU-SSUI-05).
+#[cfg(any(test, feature = "dev-ui"))]
 const SVG_MOUSE_POINTER: &[u8] = include_bytes!("../../../assets/icons/lucide/mouse-pointer-2.svg");
 // Re-export the app-level constants for the Lucide icons that were already
 // embedded there.  We keep them in app.rs so app-level code that already
 // references ICON_CHAT etc. doesn't break, but the Icon enum uses them
 // through its mapping.
 use crate::app::{
-    ICON_ACTIVITY, ICON_CHAT, ICON_CLOSE, ICON_COPY, ICON_FILES, ICON_FRIEND, ICON_LOCK, ICON_MESH,
-    ICON_MORE, ICON_NOTIFICATION, ICON_OFFLINE, ICON_ONLINE, ICON_PAPERCLIP, ICON_PLUS, ICON_RETRY,
-    ICON_SEARCH, ICON_SETTINGS, ICON_SWEEP, ICON_UNREAD, ICON_USER_PLUS,
+    ICON_ACTIVITY, ICON_CHAT, ICON_CLOSE, ICON_COPY, ICON_FILES, ICON_FRIEND, ICON_MESH, ICON_MORE,
+    ICON_NOTIFICATION, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS, ICON_SWEEP,
+};
+#[cfg(any(test, feature = "dev-ui"))]
+use crate::app::{
+    ICON_LOCK, ICON_OFFLINE, ICON_ONLINE, ICON_PAPERCLIP, ICON_RETRY, ICON_UNREAD, ICON_USER_PLUS,
 };
 
 // ── Icon enum ────────────────────────────────────────────────────────
@@ -97,6 +117,7 @@ pub enum Icon {
     Back,
     Close,
     /// Expand/collapse disclosure chevrons.
+    #[cfg(any(test, feature = "dev-ui"))]
     ChevronDown,
     ChevronRight,
     /// Go to the chat-list / home screen.
@@ -104,7 +125,9 @@ pub enum Icon {
 
     // Communication
     Chat,
+    #[cfg(any(test, feature = "dev-ui"))]
     ChatFilled,
+    #[cfg(any(test, feature = "dev-ui"))]
     Message,
     Plus,
     Search,
@@ -114,6 +137,7 @@ pub enum Icon {
 
     // Social
     Friend,
+    #[cfg(any(test, feature = "dev-ui"))]
     UserPlus,
     Notification,
     /// A group of people — used for group-chat actions (Figure 3).
@@ -122,36 +146,49 @@ pub enum Icon {
     // File / media
     Files,
     Folder,
+    #[cfg(any(test, feature = "dev-ui"))]
     Paperclip,
+    #[cfg(any(test, feature = "dev-ui"))]
     Image,
     /// A video file (film/clapperboard glyph) — used for video cards.
+    #[cfg(any(test, feature = "dev-ui"))]
     Video,
     /// Start a video call with a direct friend.
     VideoCamera,
     /// Share a screen with a direct peer (monitor/screen glyph, distinct
     /// from the video-camera used for video calls).
+    #[cfg(any(test, feature = "dev-ui"))]
     Monitor,
     /// A single application window (lucide `app-window`) — used by the
     /// screen-share source picker for `CaptureSourceKind::Window`.
+    #[cfg(any(test, feature = "dev-ui"))]
     Window,
     /// The whole virtual desktop (lucide `rectangle-horizontal`) — used by
     /// the screen-share source picker for `CaptureSourceKind::Desktop`.
+    #[cfg(any(test, feature = "dev-ui"))]
     Desktop,
     /// A panel / special surface (lucide `panels-top-left`) — reserved for
     /// future `CaptureSourceKind` panel surfaces; no such kind is emitted
     /// today, so nothing maps to it yet (documented gap, BORU-SSUI-03).
+    #[cfg(any(test, feature = "dev-ui"))]
     Panel,
     /// A mouse-pointer / input glyph (lucide `mouse-pointer-2`) — used by
     /// the sender remote-control status area (BORU-SSUI-05) to signal
     /// remote input control, separate from the source picker icons.
+    #[cfg(any(test, feature = "dev-ui"))]
     MousePointer,
     Play,
+    #[cfg(any(test, feature = "dev-ui"))]
     Pause,
     /// Stop / terminate an active capture session (filled square) — used by
     /// the sender's destructive "Stop Sharing" action (BORU-SSUI-07).
+    #[cfg(any(test, feature = "dev-ui"))]
     Stop,
+    #[cfg(any(test, feature = "dev-ui"))]
     Volume1,
+    #[cfg(any(test, feature = "dev-ui"))]
     Volume2,
+    #[cfg(any(test, feature = "dev-ui"))]
     VolumeX,
     /// Upload / share-out arrow (Figure 3 share-files action).
     Upload,
@@ -160,10 +197,13 @@ pub enum Icon {
     Download,
 
     // Status / presence
+    #[cfg(any(test, feature = "dev-ui"))]
     Online,
+    #[cfg(any(test, feature = "dev-ui"))]
     Offline,
 
     // Actions
+    #[cfg(any(test, feature = "dev-ui"))]
     Retry,
     More,
     MoreVertical,
@@ -175,10 +215,12 @@ pub enum Icon {
     /// Share a room invitation or shared files.
     Share,
     /// Security / end-to-end encryption cue.
+    #[cfg(any(test, feature = "dev-ui"))]
     Lock,
 
     // Meta
     Activity,
+    #[cfg(any(test, feature = "dev-ui"))]
     Terminal,
     Smile,
     AlertTriangle,
@@ -193,13 +235,16 @@ impl Icon {
             // Navigation
             Icon::Back => SVG_ARROW_LEFT,
             Icon::Close => ICON_CLOSE,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::ChevronDown => SVG_CHEVRON_DOWN,
             Icon::ChevronRight => SVG_CHEVRON_RIGHT,
             Icon::Home => SVG_HOME,
 
             // Communication
             Icon::Chat => ICON_CHAT,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::ChatFilled => ICON_UNREAD,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Message => ICON_CHAT,
             Icon::Plus => ICON_PLUS,
             Icon::Search => ICON_SEARCH,
@@ -208,6 +253,7 @@ impl Icon {
 
             // Social
             Icon::Friend => ICON_FRIEND,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::UserPlus => ICON_USER_PLUS,
             Icon::Notification => ICON_NOTIFICATION,
             Icon::Users => SVG_USERS,
@@ -215,29 +261,45 @@ impl Icon {
             // File / media
             Icon::Files => ICON_FILES,
             Icon::Folder => SVG_FOLDER,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Paperclip => ICON_PAPERCLIP,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Image => SVG_IMAGE,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Video => SVG_FILM,
             Icon::VideoCamera => SVG_VIDEO_CAMERA,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Monitor => SVG_MONITOR,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Window => SVG_APP_WINDOW,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Desktop => SVG_RECTANGLE_HORIZONTAL,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Panel => SVG_PANELS_TOP_LEFT,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::MousePointer => SVG_MOUSE_POINTER,
             Icon::Play => SVG_PLAY,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Pause => SVG_PAUSE,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Stop => SVG_STOP,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Volume1 => SVG_VOLUME_1,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Volume2 => SVG_VOLUME_2,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::VolumeX => SVG_VOLUME_X,
             Icon::Upload => SVG_UPLOAD,
             Icon::Download => SVG_DOWNLOAD,
 
             // Status / presence
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Online => ICON_ONLINE,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Offline => ICON_OFFLINE,
 
             // Actions
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Retry => ICON_RETRY,
             Icon::More => ICON_MORE,
             Icon::MoreVertical => SVG_ELLIPSIS_VERTICAL,
@@ -246,10 +308,12 @@ impl Icon {
             Icon::Mesh => ICON_MESH,
             Icon::Copy => ICON_COPY,
             Icon::Share => SVG_SHARE_2,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Lock => ICON_LOCK,
 
             // Meta
             Icon::Activity => ICON_ACTIVITY,
+            #[cfg(any(test, feature = "dev-ui"))]
             Icon::Terminal => SVG_TERMINAL,
             Icon::Smile => SVG_SMILE,
             Icon::AlertTriangle => SVG_ALERT_TRIANGLE,
@@ -291,6 +355,7 @@ impl IconSize {
     /// BORU-SSUI-08: `screen_share.*` TOML tokens store icon sizes as plain
     /// px values (human-editable); the widget layer maps them back to the
     /// nearest bundled sprite size so custom values degrade gracefully.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn from_px(px: f32) -> Self {
         let sizes = [
             (IconSize::Xs, IconSize::Xs.px()),
@@ -422,6 +487,7 @@ impl IconWidget {
 /// Use this paired with `Icon::build().destructive(true)` on the icon.
 /// At rest the button shows the icon in its muted colour; on hover both
 /// the background and the text switch to the destructive palette.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn button_icon_destructive(
     theme: &iced::Theme,
     status: iced::widget::button::Status,
@@ -462,6 +528,7 @@ pub fn button_icon_destructive(
 /// ```ignore
 /// icon_with_tooltip(Icon::Back, "Go back", IconSize::Md).build()
 /// ```
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn icon_with_tooltip<'a>(
     icon: Icon,
     label: &'a str,
@@ -476,6 +543,7 @@ pub fn icon_with_tooltip<'a>(
 }
 
 /// Wrap an already-built icon widget in a tooltip.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn tooltip_for<'a>(
     svg: svg::Svg<'a, iced::Theme>,
     label: &'a str,
@@ -491,11 +559,13 @@ pub fn tooltip_for<'a>(
 
 /// Build a three-dot "more" icon at the given size, suitable for use
 /// inside a friend row or profile header.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn more_icon<'a>(size: IconSize) -> svg::Svg<'a, iced::Theme> {
     Icon::More.build().size(size).build()
 }
 
 /// Build a vertical three-dot "kebab" icon at the given size.
+#[cfg(any(test, feature = "dev-ui"))]
 pub fn more_vertical_icon<'a>(size: IconSize) -> svg::Svg<'a, iced::Theme> {
     Icon::MoreVertical.build().size(size).build()
 }

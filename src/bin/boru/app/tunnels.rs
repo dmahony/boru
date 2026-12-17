@@ -76,6 +76,7 @@ pub(crate) struct SharedTunnelState {
     /// Human-readable service name chosen when sharing.
     pub(crate) service_name: String,
     /// Whether the sharer explicitly identified the service as HTTP.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) is_http: bool,
 }
 
@@ -166,6 +167,7 @@ pub(crate) enum TunnelsMessage {
     /// Expiry duration selected in the share dialog.
     ShareLocalServiceExpiryChanged(boru_core::tunnel::service::TunnelDuration),
     /// Whether the shared service is explicitly identified as HTTP toggled.
+    #[cfg(any(test, feature = "dev-ui"))]
     ShareLocalServiceHttpToggled(bool),
     /// Cancel the share dialog.
     CancelShareLocalService,
@@ -235,6 +237,7 @@ impl TunnelsState {
             TunnelsMessage::ShareLocalServiceExpiryChanged(value) => {
                 self.share_service_expiry = value;
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             TunnelsMessage::ShareLocalServiceHttpToggled(value) => {
                 self.share_service_is_http = value;
             }
@@ -722,6 +725,7 @@ impl IcedChat {
                     iced::widget::operation::focus(SHARE_SERVICE_NAME_INPUT),
                 ])
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::OpenShareVncTunnel => {
                 self.friend_profile_menu_open = false;
                 self.tunnels_state.share_local_service_open = true;
@@ -752,6 +756,7 @@ impl IcedChat {
                     .update(TunnelsMessage::ShareLocalServiceExpiryChanged(value));
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ShareLocalServiceHttpToggled(value) => {
                 self.tunnels_state
                     .update(TunnelsMessage::ShareLocalServiceHttpToggled(value));
@@ -877,6 +882,7 @@ impl IcedChat {
                             tunnel_id,
                             SharedTunnelState {
                                 service_name: service_name.clone(),
+                                #[cfg(any(test, feature = "dev-ui"))]
                                 is_http: self.tunnels_state.share_service_is_http,
                             },
                         );
@@ -1477,6 +1483,7 @@ pub(crate) fn tunnel_connection_info_label(
 /// Human-readable tunnel status for the GUI, mapping backend states to
 /// user-friendly labels: "Available", "Connecting", "Connected", "Failed",
 /// "Disconnected", "Expired", "Revoked".
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn tunnel_status_label(def: &boru_core::tunnel::service::TunnelDefinition) -> &'static str {
     let now = now_ms().max(0) as u64;
     // Expired tunnels (past their expiry) show as Expired regardless of
@@ -1488,6 +1495,7 @@ pub(crate) fn tunnel_status_label(def: &boru_core::tunnel::service::TunnelDefini
 }
 
 /// Return a themed color for a tunnel status badge.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn tunnel_status_color(
     theme: &iced::Theme,
     def: &boru_core::tunnel::service::TunnelDefinition,

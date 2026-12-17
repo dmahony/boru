@@ -32,6 +32,9 @@
 
 #[path = "support/app_process.rs"]
 mod app_process;
+#[path = "support/app_process_two_peer.rs"]
+mod app_process_two_peer;
+use app_process_two_peer::TwoPeerMcpClientExt;
 
 use app_process::{AppKind, AppProcess, McpClient};
 use serde_json::{json, Value};

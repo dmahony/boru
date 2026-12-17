@@ -575,7 +575,9 @@ impl IcedChat {
                 |value| format!("Last seen {value}"),
             );
         let dep = PeerProfileDependency {
+            #[cfg(any(test, feature = "dev-ui"))]
             dark_mode: self.dark_mode,
+            #[cfg(any(test, feature = "dev-ui"))]
             theme_revision: self.theme_revision,
             peer,
             bio: profile_data.map(|p| p.bio.clone()).unwrap_or_default(),
@@ -2861,6 +2863,7 @@ impl IcedChat {
             }
 
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleAdvertiseRoom(topic) => {
                 // BORU-DIR-06: the advertise toggle is now an owner/admin
                 // directory-visibility switch. Compute the target visibility
@@ -3015,6 +3018,7 @@ impl IcedChat {
                 self.discover_page.open_menu_room_id = room_id;
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DiscoverSpotlightChanged(room_id) => {
                 self.discover_page.spotlight_room_id = room_id;
                 iced::Task::none()
@@ -3029,6 +3033,7 @@ impl IcedChat {
             }
 
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomJoin(ad) => {
                 // Parse the ticket from the advertisement and open the room.
                 // BORU-DIR-18 (PDF Task 6.3): this legacy path must obey the
@@ -3135,6 +3140,7 @@ impl IcedChat {
                 self.sync_directory_local_states();
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DeleteDirectoryRoom(topic) => {
                 let local_author = self.local_public;
                 let removed = self
@@ -3160,6 +3166,7 @@ impl IcedChat {
                 }
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomUpdate(..) => {
                 // Room advertisements from the directory topic are drained
                 // directly from directory_room_rx on ConnMonitorTick.
@@ -3584,6 +3591,7 @@ impl IcedChat {
                 iced::Task::none()
             }
             // ── Catalogue errors (state layer) ──
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::CatalogueFetchFailed(message) => {
                 self.files_state.catalogue_loading = false;
                 self.files_state.catalogue_error = Some(message);

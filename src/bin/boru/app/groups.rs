@@ -245,6 +245,8 @@ impl IcedChat {
                             description,
                             friend_keys,
                         )) => {
+                            #[cfg(not(test))]
+                            let _ = &description;
                             // These are applied in the next update cycle
                             AppMessage::GroupCreated {
                                 sender: Box::new(sender),
@@ -253,6 +255,7 @@ impl IcedChat {
                                 entry: Box::new(entry),
                                 group_id,
                                 name: display_name,
+                                #[cfg(any(test, feature = "dev-ui"))]
                                 description,
                                 members: friend_keys,
                                 generation: creation_generation,
@@ -266,6 +269,7 @@ impl IcedChat {
                 )
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ShowInviteMemberDialog => {
                 self.show_invite_member_dialog = true;
                 self.invite_member_selected.clear();
@@ -613,6 +617,7 @@ impl IcedChat {
                 entry,
                 group_id,
                 name: display_name,
+                #[cfg(any(test, feature = "dev-ui"))]
                 description: _,
                 members: friend_keys,
                 generation,

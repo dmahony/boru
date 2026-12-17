@@ -56,6 +56,7 @@ pub(crate) enum MessageKind {
 /// Both entries must be plain system notices (no download attachment — those
 /// render as attachment cards, not chips). Grouping only tightens vertical
 /// spacing; it never reorders or filters entries.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn continues_system_group(previous_is_chip: bool, current_is_chip: bool) -> bool {
     previous_is_chip && current_is_chip
 }
@@ -158,6 +159,7 @@ pub(crate) fn delivery_facts_detail(
 }
 
 /// Legacy state projection retained for callers that have not migrated.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn delivery_label(state: &boru_core::chat_history::DeliveryState) -> &'static str {
     use boru_core::chat_history::DeliveryState;
     match state {
@@ -367,7 +369,6 @@ pub(crate) fn truncate_activity_description(text: &str, max_chars: usize) -> Str
 }
 
 /// Format an optional last-seen timestamp, returning an empty label when absent.
-#[expect(dead_code)]
 pub(crate) fn format_last_seen(last_seen_ms: Option<u64>) -> String {
     let Some(unix_ms) = last_seen_ms else {
         return String::new();
@@ -390,6 +391,7 @@ pub(crate) fn count_label(count: usize, singular: &str, plural: &str) -> String 
 /// Mirrors [`relative_time_at`]'s thresholds for consistency between wall-clock
 /// timestamps and monotonic-age event rows (mesh health events record an
 /// `Instant`, so the age is captured at snapshot time rather than a unix ms).
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn relative_age_secs(age_secs: u64, just_now_seconds: u64) -> String {
     if age_secs < just_now_seconds {
         "just now".to_string()

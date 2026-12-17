@@ -134,7 +134,6 @@ use crate::terminal_view::TerminalTab;
 use boru_core::api::{GossipSender, GossipTopic};
 use boru_core::authorization::{AuthorizationEvent, AuthorizationState, Permission};
 use boru_core::backfill::{BackfillHandle, BACKFILL_TRIGGER_THRESHOLD};
-use boru_core::call::history::{event_text as call_history_text, CallHistoryOutcome};
 use boru_core::call::manager::{CallEvent, CallHandle};
 #[cfg(feature = "video-calls")]
 use boru_core::call::video::layout::contain_fit_rect;
@@ -169,9 +168,9 @@ use boru_core::download_limits::DownloadLimitsConfig;
 use boru_core::download_manager::DownloadManager;
 use boru_core::file_indexer::FileIndexer;
 use boru_core::file_offer::FileOfferRegistry;
-use boru_core::friend_request::{
-    FriendRequest, FriendRequestError, FriendRequestStatus, FriendRequestStore,
-};
+use boru_core::friend_request::{FriendRequestError, FriendRequestStatus, FriendRequestStore};
+#[cfg(any(test, feature = "dev-ui"))]
+use boru_core::friend_request::FriendRequest;
 use boru_core::friends::{DirectConversationState, FriendId, FriendRelationship, FriendsStore};
 use boru_core::gif_provider::{
     GifContentRating, GifMediaFormat, GifProviderError, GifSearchPage, GifSearchRequest,
@@ -220,8 +219,7 @@ use boru_core::transfer_state_projection::{
 use boru_core::tunnel::service::TunnelStatus;
 use boru_core::user_profile::{SharedFile, UserProfile, UserProfileStore};
 use boru_core::video_playback::{
-    validate_attachment_filename, verify_local_attachment, verify_local_attachment_unmanaged,
-    PlaybackCoordinator, VideoInstanceKey,
+    validate_attachment_filename,
 };
 use boru_core::video_poster;
 #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
@@ -243,9 +241,10 @@ use crate::connection_details::{
 };
 use crate::perf_tracker::PerfTracker;
 use crate::ui_components::{
-    chat_status_footer, ghost_icon_button, secondary_button, section_fade,
-    sidebar_empty_state, Avatar, SidebarSectionHeader,
+    chat_status_footer, ghost_icon_button, secondary_button, sidebar_empty_state, Avatar,
 };
+#[cfg(any(test, feature = "dev-ui"))]
+use crate::ui_components::{section_fade, SidebarSectionHeader};
 use crate::{fmt_relay_mode, Message, NetEvent, SignedMessage, Ticket};
 use boru_core::chat_core::{
     verify_advertisement, verify_room_withdrawal, RoomAdvertisement, RoomInvitation, TypingEmitter,
@@ -367,6 +366,7 @@ const CHAT_LOG: &str = "chat_log";
 /// Stable widget ID used to focus the chat composer from the `/` shortcut.
 const COMPOSER_INPUT: &str = "chat_composer";
 /// Stable widget ID used to focus the room-name field in the create-room dialog.
+#[cfg(any(test, feature = "dev-ui"))]
 const CREATE_ROOM_NAME_INPUT: &str = "create-room-name-input";
 /// Stable widget ID used to focus the group-name field in the create-group dialog.
 const CREATE_GROUP_NAME_INPUT: &str = "create-group-name-input";
@@ -392,11 +392,13 @@ pub(crate) const BRAND_LOGO_WEIGHT: u16 = 800;
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LogoSize {
     /// Compact header — ~16 px.
+    #[cfg(any(test, feature = "dev-ui"))]
     Small,
     /// Authentication / onboarding screens — ~28 px.
     #[expect(dead_code)]
     Medium,
     /// Splash screen — ~44 px.
+    #[cfg(any(test, feature = "dev-ui"))]
     Large,
 }
 
@@ -404,8 +406,10 @@ impl LogoSize {
     /// Return the font size in logical pixels.
     fn pt(&self) -> f32 {
         match self {
+            #[cfg(any(test, feature = "dev-ui"))]
             LogoSize::Small => 16.0,
             LogoSize::Medium => 28.0,
+            #[cfg(any(test, feature = "dev-ui"))]
             LogoSize::Large => 44.0,
         }
     }
@@ -424,6 +428,7 @@ impl LogoSize {
 /// let logo = BoruLogo::new(LogoSize::Small)
 ///     .color(accent_primary(&theme));
 /// ```
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn boru_logo<'a>(size: LogoSize) -> BoruLogo<'a> {
     BoruLogo {
         size,
@@ -443,12 +448,14 @@ pub(crate) struct BoruLogo<'a> {
 impl<'a> BoruLogo<'a> {
     /// Set the text colour.  If not called, inherits the ambient text
     /// colour from the theme.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn color(mut self, color: iced::Color) -> Self {
         self.color = Some(color);
         self
     }
 
     /// Convert the logo into an `iced::Element`, consuming the builder.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn into_element(self) -> iced::Element<'a, AppMessage> {
         self.into()
     }
@@ -605,7 +612,7 @@ pub(crate) const SPACE_2: f32 = 2.0;
 pub(crate) use crate::design_tokens::{AVATAR_CHAT_HEADER, AVATAR_MSG};
 pub(crate) use crate::design_tokens::{
     RADIUS_SM, SPACE_12, SPACE_16, SPACE_18,
-    SPACE_20, SPACE_24, SPACE_28, SPACE_4, SPACE_8,
+    SPACE_20, SPACE_24, SPACE_4, SPACE_8,
 };
 pub(crate) use crate::icon_system::{Icon, IconSize};
 pub(crate) const SPACE_6: f32 = 6.0;
@@ -847,6 +854,7 @@ fn bg_hover(theme: &iced::Theme) -> Color {
 }
 
 /// Restrained tinted surface for selected navigation rows.
+#[cfg(any(test, feature = "dev-ui"))]
 fn bg_selected(theme: &iced::Theme) -> Color {
     crate::design_tokens::selected_surface(theme)
 }
@@ -879,6 +887,7 @@ pub(crate) fn accent_primary(theme: &iced::Theme) -> Color {
 /// Keep this derived from [`accent_primary`] so user-selected accents also
 /// reach icon tiles and similar Home highlights without affecting semantic
 /// success/error/warning surfaces.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn accent_soft(theme: &iced::Theme) -> Color {
     let accent = accent_primary(theme);
     Color::from_rgba(accent.r, accent.g, accent.b, 0.12)
@@ -920,7 +929,9 @@ pub(crate) const ICON_FOLDER: &[u8] = include_bytes!("../../../assets/icons/luci
 pub(crate) const ICON_MESH: &[u8] = include_bytes!("../../../assets/icons/lucide/share-2.svg");
 pub(crate) const ICON_PAPERCLIP: &[u8] = include_bytes!("../../../assets/icons/lucide/paperclip.svg");
 pub(crate) const ICON_SEND: &[u8] = include_bytes!("../../../assets/icons/lucide/send.svg");
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const ICON_EMOJI: &str = "😊";
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const ICON_UNREAD: &[u8] =
     include_bytes!("../../../assets/icons/lucide/message-circle-fill.svg");
 pub(crate) const ICON_SWEEP: &[u8] = include_bytes!("../../../assets/icons/lucide/trash-2.svg");
@@ -1284,6 +1295,7 @@ pub(crate) const BUTTON_TRANSPARENT: fn(
 
 /// Card-style button — surface background, subtle border, hover lift.
 /// Matches `container_card` visually but adds interactive hover/press feedback.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) const BUTTON_CARD: fn(
     &iced::Theme,
     iced::widget::button::Status,
@@ -1436,11 +1448,17 @@ enum ChatKind {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum InlinePlaybackErrorKind {
+    #[cfg(any(test, feature = "video-playback"))]
     UnsupportedCodec,
+    #[cfg(any(test, feature = "video-playback"))]
     CorruptFile,
+    #[cfg(any(test, feature = "video-playback"))]
     MissingFile,
+    #[cfg(any(test, feature = "video-playback"))]
     PermissionDenied,
+    #[cfg(any(test, feature = "video-playback"))]
     Initialization,
+    #[cfg(any(test, feature = "video-playback"))]
     Unknown,
 }
 
@@ -1452,6 +1470,7 @@ pub(crate) struct InlinePlaybackError {
 }
 
 impl InlinePlaybackError {
+    #[cfg(any(test, feature = "video-playback"))]
     pub(crate) fn from_backend(error: impl Into<String>) -> Self {
         let raw_detail = error.into();
         let lower = raw_detail.to_ascii_lowercase();
@@ -1503,31 +1522,55 @@ impl InlinePlaybackError {
     }
 
     pub(crate) fn title(&self) -> &'static str {
+        #[cfg(not(any(test, feature = "video-playback")))]
+        {
+            let _ = &self.kind;
+            return "";
+        }
+        #[cfg(any(test, feature = "video-playback"))]
         match self.kind {
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::UnsupportedCodec => "Video format not supported",
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::CorruptFile => "Video file appears damaged",
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::MissingFile => "Video file is missing",
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::PermissionDenied => "Video cannot be opened",
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::Initialization => "Video player could not start",
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::Unknown => "Video playback failed",
         }
     }
 
     pub(crate) fn message(&self) -> &'static str {
+        #[cfg(not(any(test, feature = "video-playback")))]
+        {
+            let _ = &self.kind;
+            return "";
+        }
+        #[cfg(any(test, feature = "video-playback"))]
         match self.kind {
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::UnsupportedCodec => {
                 "This packaged player cannot decode this video's format."
             }
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::CorruptFile => "The attachment is not a valid playable video.",
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::MissingFile => {
                 "The saved attachment is no longer on this device."
             }
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::PermissionDenied => {
                 "The saved attachment could not be accessed."
             }
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::Initialization => {
                 "Try again without downloading the attachment again."
             }
+            #[cfg(any(test, feature = "video-playback"))]
             InlinePlaybackErrorKind::Unknown => {
                 "The attachment is still available for saving or opening externally."
             }
@@ -1535,10 +1578,16 @@ impl InlinePlaybackError {
     }
 
     pub(crate) fn retry_available(&self) -> bool {
-        matches!(
-            self.kind,
-            InlinePlaybackErrorKind::Initialization | InlinePlaybackErrorKind::Unknown
-        )
+        #[cfg(not(any(test, feature = "video-playback")))]
+        {
+            let _ = &self.kind;
+            false
+        }
+        #[cfg(any(test, feature = "video-playback"))]
+        match self.kind {
+            InlinePlaybackErrorKind::Initialization => true,
+            _ => false,
+        }
     }
 }
 
@@ -2124,7 +2173,6 @@ pub struct ConversationLive {
     /// Number of entries already saved to ChatHistoryStore.
     pub history_saved_count: usize,
     /// Cached layout for the chat log.
-    #[expect(dead_code)]
     pub layout_cache: std::cell::RefCell<LayoutCache>,
     /// Y scroll offset.
     pub scroll_offset: f32,
@@ -2134,7 +2182,6 @@ pub struct ConversationLive {
     /// Resized to match `entries` length on every mutation; a mismatch between
     /// `widget_gen[i]` and `self.entries[i].widget_gen` means the cached widget
     /// tree for entry `i` is stale.
-    #[expect(dead_code)]
     pub entry_widget_gen: Vec<u64>,
 
     // ── Downloads ──
@@ -3401,7 +3448,6 @@ pub struct PeerProfileData {
     /// Display name announced by the peer.
     pub display_name: String,
     /// Bio text.
-    #[expect(dead_code)]
     pub bio: String,
     /// When this profile data was last received (SystemTime). Used for eviction.
     pub last_updated: SystemTime,
@@ -3449,9 +3495,11 @@ pub(crate) struct ChatDependency {
 /// Dependency for the Peer Profile screen.
 #[derive(Debug, Clone)]
 pub(crate) struct PeerProfileDependency {
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) dark_mode: bool,
     /// BORU-UI-07: bumps whenever the live theme is replaced so iced::lazy
     /// cannot retain a subtree built with the previous theme.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) theme_revision: u64,
     pub(crate) peer: PublicKey,
     pub(crate) display_name: String,
@@ -3529,7 +3577,7 @@ impl From<&CatalogueDownloadState> for CatalogueDownloadSnapshot {
                 speed: *speed,
             },
             CatalogueDownloadState::Completed { .. } => CatalogueDownloadSnapshot::Completed,
-            CatalogueDownloadState::Failed(_) => CatalogueDownloadSnapshot::Failed,
+            CatalogueDownloadState::Failed => CatalogueDownloadSnapshot::Failed,
             CatalogueDownloadState::Cancelled => CatalogueDownloadSnapshot::Cancelled,
         }
     }
@@ -3810,6 +3858,7 @@ pub enum Shortcut {
 #[derive(Debug, Clone)]
 pub enum OfflineDeliveryStatus {
     Queued,
+    #[cfg(any(test, feature = "dev-ui"))]
     Delivered,
 }
 
@@ -3993,8 +4042,10 @@ pub(crate) enum AppMessage {
     },
 
     /// Open the file picker to select a file containing a friend's public key.
+    #[cfg(any(test, feature = "dev-ui"))]
     ImportFriendFromFile,
     /// A file was selected for importing a friend's public key.
+    #[cfg(any(test, feature = "dev-ui"))]
     ImportFriendFromFilePicked(String),
     // ── Group creation ──
     /// Show the group creation dialog.
@@ -4019,6 +4070,7 @@ pub(crate) enum AppMessage {
         entry: Box<ConversationEntry>,
         group_id: GroupId,
         name: String,
+        #[cfg(any(test, feature = "dev-ui"))]
         description: String,
         members: Vec<PublicKey>,
         /// Room generation at group-creation initiation; the handler asserts
@@ -4047,8 +4099,11 @@ pub(crate) enum AppMessage {
     /// Close an active tunnel by its identifier.
     CloseTunnel(boru_core::tunnel::TunnelId),
     // ── ChatList ──
+    #[cfg(any(test, feature = "dev-ui"))]
     JoinTicketInputChanged(String),
+    #[cfg(any(test, feature = "dev-ui"))]
     NewChatCreated,
+    #[cfg(any(test, feature = "dev-ui"))]
     RoomSelected(TopicId),
     /// Open a group chat from the groups sidebar list.
     OpenGroupChat(TopicId),
@@ -4197,6 +4252,7 @@ pub(crate) enum AppMessage {
     /// Forward one event from the call actor subscription.
     CallEventReceived(CallEvent),
     /// Update notification suppression state from the native window focus event.
+    #[cfg(any(test, feature = "dev-ui"))]
     WindowFocusChanged(bool),
     AcceptIncomingCall(CallId),
     RejectIncomingCall(CallId),
@@ -4205,7 +4261,9 @@ pub(crate) enum AppMessage {
     /// Toggle local call playback without changing microphone capture.
     ToggleCallDeafen,
     ToggleCallCamera,
+    #[cfg(any(test, feature = "dev-ui"))]
     SelectMicrophone(String),
+    #[cfg(any(test, feature = "dev-ui"))]
     SelectSpeaker(String),
     SelectCamera(String),
     CallUiTick,
@@ -4249,8 +4307,10 @@ pub(crate) enum AppMessage {
     /// Live query text for the in-conversation search panel.
     ChatSearchQueryChanged(String),
     /// Clear conversation history from screen and database.
+    #[cfg(any(test, feature = "dev-ui"))]
     ClearConversation,
     /// Toggle the right-side details panel.
+    #[cfg(any(test, feature = "dev-ui"))]
     ToggleDetailsPanel,
     /// A reduced FS-05 projection update for an outbound transfer.
     TransferProjectionUpdate(ProjectionUpdate),
@@ -4349,12 +4409,15 @@ pub(crate) enum AppMessage {
     /// User dismissed the dashboard connectivity notice (offline / stale).
     DashboardConnectivityDismissed,
     /// Reload the active-downloads projection for the Downloading tab.
+    #[cfg(any(test, feature = "dev-ui"))]
     DashboardDownloadingRefresh,
     /// A peer catalogue fetch failed. Carries the error message.
+    #[cfg(any(test, feature = "dev-ui"))]
     CatalogueFetchFailed(String),
     /// User dismissed a catalogue-fetch error on the Shared with Me tab.
     CatalogueErrorDismissed,
     /// Toggle a sidebar section's collapsed state by index (0=chats, 1=friends, 2=discover, 3=requests, 4=public_rooms).
+    #[cfg(any(test, feature = "dev-ui"))]
     ToggleSidebarSectionCollapsed(usize),
     CloseFriendRequests,
     FriendRequestSearchChanged(String),
@@ -4362,7 +4425,9 @@ pub(crate) enum AppMessage {
     FriendRequestAccept(String),
     FriendRequestDecline(String),
     FriendRequestCancel(String),
+    #[cfg(any(test, feature = "dev-ui"))]
     FriendRequestSentResult(Result<FriendRequest, String>),
+    #[cfg(any(test, feature = "dev-ui"))]
     FriendRequestActionResult(Result<FriendRequest, String>),
     NetEvent(ConversationNetEvent),
     /// Continue draining a hidden conversation's pending-event queue without
@@ -4378,6 +4443,7 @@ pub(crate) enum AppMessage {
     /// User tapped a failed outgoing message to retry it.
     RetryOutgoingMessage(u64),
     MessageSent(String, u64, MessageHash),
+    #[cfg(any(test, feature = "dev-ui"))]
     FileSent(String),
     DownloadDone(DownloadCompletion),
     /// File downloaded from a peer's shared profile — carries the saved path
@@ -4422,6 +4488,7 @@ pub(crate) enum AppMessage {
     },
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
     InlineVideoTick,
+    #[cfg(any(test, feature = "dev-ui"))]
     InlineVideoShowControls,
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
     /// Keyboard focus entered or left the inline video controls
@@ -4449,6 +4516,7 @@ pub(crate) enum AppMessage {
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
     InlineVideoRuntimeError(String),
     /// A video stream URL is ready for external playback (no video-playback feature).
+    #[cfg(any(test, feature = "dev-ui"))]
     StreamUrl(String),
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
     InlineVideoEvent(InlineVideoEvent),
@@ -4469,8 +4537,10 @@ pub(crate) enum AppMessage {
     /// download concurrently without a single global "pending file" slot.
     ExecuteDownloadAt(usize),
     /// Pause an active download at the given entry index.
+    #[cfg(any(test, feature = "dev-ui"))]
     PauseDownloadAt(usize),
     /// Resume a paused download at the given entry index.
+    #[cfg(any(test, feature = "dev-ui"))]
     ResumeDownloadAt(usize),
     /// Cancel or remove a download at the given entry index.
     CancelDownloadAt(usize),
@@ -4499,6 +4569,7 @@ pub(crate) enum AppMessage {
     /// Set the overwrite-conflict policy on a download card (FS-26).
     SetOverwritePolicy(usize, boru_core::safe_destination::OverwritePolicy),
     /// A download initiated from a peer profile was created successfully.
+    #[cfg(any(test, feature = "dev-ui"))]
     DownloadInitiated {
         /// Content hash of the file.
         content_hash: String,
@@ -4508,6 +4579,7 @@ pub(crate) enum AppMessage {
         download_id: i64,
     },
     /// A download initiated from a peer profile failed.
+    #[cfg(any(test, feature = "dev-ui"))]
     DownloadInitiationFailed {
         /// Content hash of the file.
         content_hash: String,
@@ -4527,6 +4599,7 @@ pub(crate) enum AppMessage {
     /// Open the "Share local service" dialog for the friend whose profile is open.
     OpenShareLocalService,
     /// Open the experimental localhost-only VNC tunnel flow.
+    #[cfg(any(test, feature = "dev-ui"))]
     OpenShareVncTunnel,
     /// Service name changed in the share dialog.
     ShareLocalServiceNameChanged(String),
@@ -4565,6 +4638,7 @@ pub(crate) enum AppMessage {
     /// Whether the shared service is explicitly identified as HTTP toggled.
     /// Controls whether the receiving side shows `http://` before the
     /// loopback address — never inferred from the port or service name.
+    #[cfg(any(test, feature = "dev-ui"))]
     ShareLocalServiceHttpToggled(bool),
     /// Connect a received tunnel offer: bind a loopback listener that routes
     /// through the tunnel to the sharer's service.
@@ -4612,6 +4686,7 @@ pub(crate) enum AppMessage {
     CloseConnectionDetails,
     // ── Invite Member ──
     /// Show the invite member dialog for the current group.
+    #[cfg(any(test, feature = "dev-ui"))]
     ShowInviteMemberDialog,
     /// Hide the invite member dialog.
     HideInviteMemberDialog,
@@ -4630,6 +4705,7 @@ pub(crate) enum AppMessage {
         value: String,
     },
     /// Dismiss the toast notification.
+    #[cfg(any(test, feature = "dev-ui"))]
     DismissToast,
     /// Show the "Remove Friend" confirmation dialog.
     ShowRemoveFriendConfirm,
@@ -4653,6 +4729,7 @@ pub(crate) enum AppMessage {
         name: String,
         /// Display label that may include compression info like "photo.webp (45% smaller)".
         /// Passed directly into the chat entry's body text.
+        #[cfg(any(test, feature = "dev-ui"))]
         display_name: String,
         image_bytes: Vec<u8>,
         message_hash: MessageHash,
@@ -4696,9 +4773,11 @@ pub(crate) enum AppMessage {
         label: String,
     },
     /// Remove a friend from the friends list (UI request).
+    #[cfg(any(test, feature = "dev-ui"))]
     RemoveFriend(PublicKey),
     FriendListResult(Vec<(String, String)>),
     /// Delete a room from history (home screen delete or /leave).
+    #[cfg(any(test, feature = "dev-ui"))]
     DeleteRoom(TopicId),
     /// Periodic tick for the splash screen spinner animation.
     SplashTick,
@@ -4792,8 +4871,10 @@ pub(crate) enum AppMessage {
     SharedFileRemoved(String),
 
     /// Save the profile (display name + bio) to disk.
+    #[cfg(any(test, feature = "dev-ui"))]
     SaveProfile,
     /// Profile was saved to disk; broadcast ProfileUpdate.
+    #[cfg(any(test, feature = "dev-ui"))]
     ProfileSaved,
     /// Copy text to the system clipboard.
     CopyToClipboard(String),
@@ -4806,7 +4887,7 @@ pub(crate) enum AppMessage {
     /// Copy text from context menu.
     ContextCopyText(usize),
     /// Copy image data from context menu.
-    ContextCopyImage(usize),
+    ContextCopyImage,
     /// Pin a message from its context menu.
     PinMessage(usize),
     /// Remove a pin from a message from its context menu.
@@ -4908,6 +4989,7 @@ pub(crate) enum AppMessage {
     /// Toggle ephemeral typing indicators.
     ToggleTypingIndicators(bool),
     /// Toggle whether room invitations include direct endpoint addresses.
+    #[cfg(any(test, feature = "dev-ui"))]
     ToggleInviteAddressSharing(bool),
     /// Enable/disable the optional linked-device companion service.
     ToggleCompanion(bool),
@@ -4979,11 +5061,13 @@ pub(crate) enum AppMessage {
     /// Clear-history request completed successfully for a room.
     ClearHistoryFinished {
         topic: TopicId,
+        #[cfg(any(test, feature = "dev-ui"))]
         room_history: RoomHistoryStore,
         report: RoomHistoryClearReport,
     },
     /// Clear-history request failed.
     ClearHistoryFailed {
+        #[cfg(any(test, feature = "dev-ui"))]
         topic: TopicId,
         error: String,
     },
@@ -5029,7 +5113,9 @@ pub(crate) enum AppMessage {
     SendFriendRequest(PublicKey),
     /// The friend request was sent successfully.
     FriendRequestSent {
+        #[cfg(any(test, feature = "dev-ui"))]
         peer: PublicKey,
+        #[cfg(any(test, feature = "dev-ui"))]
         request_id: String,
     },
     /// The friend request failed to send.
@@ -5038,12 +5124,14 @@ pub(crate) enum AppMessage {
         error: String,
     },
     /// The friend request was accepted by the recipient (incoming or outgoing).
+    #[cfg(any(test, feature = "dev-ui"))]
     FriendRequestReceived {
         peer: PublicKey,
         request_id: String,
         status: FriendRequestStatus,
     },
     /// Retry a failed friend request.
+    #[cfg(any(test, feature = "dev-ui"))]
     FriendRequestRetry(PublicKey),
     /// Accept an incoming friend request.
     IncomingFriendRequestAccept {
@@ -5057,6 +5145,7 @@ pub(crate) enum AppMessage {
     },
     /// An incoming friend request was processed (accepted or declined).
     IncomingFriendRequestProcessed {
+        #[cfg(any(test, feature = "dev-ui"))]
         request_id: String,
         peer: PublicKey,
         status: FriendRequestStatus,
@@ -5068,8 +5157,10 @@ pub(crate) enum AppMessage {
     /// Select a conversation for display (UI-only switch).
     SelectConversation(TopicId),
     /// Close / archive a conversation (remove from local list, keep friend).
+    #[cfg(any(test, feature = "dev-ui"))]
     CloseConversation(TopicId),
     /// Send a text message to the specified conversation.
+    #[cfg(any(test, feature = "dev-ui"))]
     SendMessage {
         conversation_topic: TopicId,
         content: String,
@@ -5107,8 +5198,10 @@ pub(crate) enum AppMessage {
     /// Toggle the invite menu popover in the current room view.
     ToggleInviteMenu,
     /// The peer key input in the invite whisper field changed.
+    #[cfg(any(test, feature = "dev-ui"))]
     InviteWhisperInputChanged(String),
     /// Send a room invite via whisper to the entered peer key.
+    #[cfg(any(test, feature = "dev-ui"))]
     InviteSendWhisper,
     /// Open the full-screen image lightbox for the given entry index.
     OpenImageLightbox(usize),
@@ -5123,6 +5216,7 @@ pub(crate) enum AppMessage {
         offer_id: boru_core::chat_core::protocol::FileOfferId,
     },
     /// Background blob ingest completed for an already announced offer.
+    #[cfg(any(test, feature = "dev-ui"))]
     FileOfferCached {
         offer_id: boru_core::chat_core::protocol::FileOfferId,
         ticket: String,
@@ -5154,8 +5248,10 @@ pub(crate) enum AppMessage {
     /// expected state. The handler only expires still-active actions.
     GuiActionTimeout(GuiActionId),
     /// A wait condition has been satisfied.
+    #[cfg(any(test, feature = "dev-ui"))]
     GuiTestWaitSatisfied(String),
     /// A wait condition timed out.
+    #[cfg(any(test, feature = "dev-ui"))]
     GuiTestWaitTimedOut {
         idempotency_key: String,
         condition: String,
@@ -5197,6 +5293,7 @@ pub(crate) enum AppMessage {
 
     // ── Room advertisement ──
     /// Toggle whether a room appears in the public directory.
+    #[cfg(any(test, feature = "dev-ui"))]
     ToggleAdvertiseRoom(TopicId),
     /// Subscribe to the directory gossip topic.
     SubscribeDirectoryTopic,
@@ -5229,6 +5326,7 @@ pub(crate) enum AppMessage {
     /// Page-local presentation only; these messages never join a room.
     DiscoverViewModeChanged(DiscoverViewMode),
     DiscoverRoomMenuChanged(Option<[u8; 32]>),
+    #[cfg(any(test, feature = "dev-ui"))]
     DiscoverSpotlightChanged(Option<[u8; 32]>),
     /// BORU-DIR-15: reset the Discover search query and all filters.
     DiscoverClearFilters,
@@ -5237,6 +5335,7 @@ pub(crate) enum AppMessage {
     /// Close the Groups screen and return to the previous screen.
     CloseGroups,
     /// Join a room from the directory.
+    #[cfg(any(test, feature = "dev-ui"))]
     DirectoryRoomJoin(RoomAdvertisement),
     /// BORU-DIR-16 (PDF Task 6.1): the user pressed Join on a Discover
     /// room card. Carries the advertised room's stable topic id bytes
@@ -5263,8 +5362,10 @@ pub(crate) enum AppMessage {
     /// set. Never broadcast.
     DirectoryRoomUnhideAll,
     /// Delete a locally-created room advertisement from the directory.
+    #[cfg(any(test, feature = "dev-ui"))]
     DeleteDirectoryRoom(TopicId),
     /// A room advertisement was received from the directory gossip topic.
+    #[cfg(any(test, feature = "dev-ui"))]
     DirectoryRoomUpdate(RoomAdvertisement, PublicKey),
     /// A **verified** room withdrawal was received from the directory
     /// gossip topic (BORU-DIR-09, PDF Task 3.3): remove the matching
@@ -5272,6 +5373,7 @@ pub(crate) enum AppMessage {
     /// already verified by the directory receiver loop before this message
     /// was sent; TTL expiry remains the safety net if a withdrawal is
     /// missed.
+    #[cfg(any(test, feature = "dev-ui"))]
     DirectoryRoomWithdrawal(TopicId, PublicKey),
 
     // ── Terminal tab ──
@@ -5713,6 +5815,7 @@ fn section_card<'a>(
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
+#[cfg(any(test, feature = "dev-ui"))]
 struct SidebarIdentityCacheKey {
     local_label: String,
     presence: PeerPresence,
@@ -5728,6 +5831,7 @@ struct SidebarIdentityCacheKey {
 /// PROFILE_HEADER_AVATAR_SIZE: use AVATAR_PROFILE (72 px) — the largest
 /// sidebar avatar, distinguishes the local-user identity block from
 /// list-row avatars (AVATAR_CHAT_LIST = 56 px).
+#[cfg(any(test, feature = "dev-ui"))]
 const PROFILE_HEADER_AVATAR_SIZE: f32 = crate::design_tokens::AVATAR_PROFILE;
 
 
@@ -6942,15 +7046,20 @@ impl IcedChat {
                 }
             },
             move |r: Result<(String, Vec<u8>, Option<String>), String>| match r {
-                Ok((name, data, id)) => AppMessage::ImageDownloaded {
-                    sender: sender_pk,
-                    name: name.clone(),
-                    display_name: name,
-                    image_bytes: data,
-                    message_hash: hash,
-                    image_identifier: id,
-                    generation,
-                },
+                Ok((name, data, id)) => {
+                    #[cfg(not(test))]
+                    let _ = &name;
+                    AppMessage::ImageDownloaded {
+                        sender: sender_pk,
+                        name: name.clone(),
+                        #[cfg(any(test, feature = "dev-ui"))]
+                        display_name: name,
+                        image_bytes: data,
+                        message_hash: hash,
+                        image_identifier: id,
+                        generation,
+                    }
+                }
                 Err(e) => AppMessage::ErrorMsg(e),
             },
         )
@@ -7127,8 +7236,9 @@ impl IcedChat {
                                 // known size when projecting transfer state.
                                 let existing_total = match &download.state {
                                     DownloadState::Ready { total }
-                                    | DownloadState::Active { total, .. }
-                                    | DownloadState::Paused { total, .. } => *total,
+                                    | DownloadState::Active { total, .. } => *total,
+                                    #[cfg(any(test, feature = "dev-ui"))]
+                                    DownloadState::Paused { total, .. } => *total,
                                     _ => None,
                                 };
                                 let total = Self::preserve_started_total(total, existing_total);
@@ -7278,7 +7388,7 @@ impl IcedChat {
                     }
                 } else if let Some(content_hash) = self.catalogue_name_to_hash(&name) {
                     self.files_state.catalogue_downloads
-                        .insert(content_hash, CatalogueDownloadState::Failed(error));
+                        .insert(content_hash, CatalogueDownloadState::Failed);
                 }
                 clear_active_transfer = true;
             }
@@ -8136,8 +8246,11 @@ impl IcedChat {
             AppMessage::SetRoomDirectoryVisibility { .. } => "SetRoomDirectoryVisibility",
             AppMessage::JoinFromTicket => "JoinFromTicket",
             AppMessage::RoomJoinFailed { .. } => "RoomJoinFailed",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::JoinTicketInputChanged(_) => "JoinTicketInputChanged",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::NewChatCreated => "NewChatCreated",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::RoomSelected(_) => "RoomSelected",
             AppMessage::OpenGroupChat(_) => "OpenGroupChat",
             AppMessage::StartVoiceCall(_) => "StartVoiceCall",
@@ -8209,6 +8322,7 @@ impl IcedChat {
             #[cfg(feature = "screen-sharing")]
             AppMessage::ScreenShareSetPreset(_) => "ScreenShareSetPreset",
             AppMessage::CallEventReceived(_) => "CallEventReceived",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::WindowFocusChanged(_) => "WindowFocusChanged",
             AppMessage::AcceptIncomingCall(_) => "AcceptIncomingCall",
             AppMessage::RejectIncomingCall(_) => "RejectIncomingCall",
@@ -8216,7 +8330,9 @@ impl IcedChat {
             AppMessage::ToggleCallMute => "ToggleCallMute",
             AppMessage::ToggleCallDeafen => "ToggleCallDeafen",
             AppMessage::ToggleCallCamera => "ToggleCallCamera",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SelectMicrophone(_) => "SelectMicrophone",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SelectSpeaker(_) => "SelectSpeaker",
             AppMessage::SelectCamera(_) => "SelectCamera",
             AppMessage::CallUiTick => "CallUiTick",
@@ -8235,6 +8351,7 @@ impl IcedChat {
             AppMessage::ToggleChatOptions => "ToggleChatOptions",
             AppMessage::ToggleChatSearch => "ToggleChatSearch",
             AppMessage::ChatSearchQueryChanged(_) => "ChatSearchQueryChanged",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ClearConversation => "ClearConversation",
             AppMessage::OpenSettings => "OpenSettings",
             AppMessage::SharedByMeMenuToggle(_) => "SharedByMeMenuToggle",
@@ -8278,7 +8395,9 @@ impl IcedChat {
             AppMessage::ActivityLogClearCancelled => "ActivityLogClearCancelled",
             AppMessage::ActivityLogClearConfirmed => "ActivityLogClearConfirmed",
             AppMessage::DashboardConnectivityDismissed => "DashboardConnectivityDismissed",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DashboardDownloadingRefresh => "DashboardDownloadingRefresh",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::CatalogueFetchFailed(_) => "CatalogueFetchFailed",
             AppMessage::CatalogueErrorDismissed => "CatalogueErrorDismissed",
             AppMessage::NetEvent(_) => "NetEvent",
@@ -8289,6 +8408,7 @@ impl IcedChat {
             AppMessage::OutboxRetryResult(_) => "OutboxRetryResult",
             AppMessage::RetryOutgoingMessage(_) => "RetryOutgoingMessage",
             AppMessage::MessageSent(..) => "MessageSent",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FileSent(_) => "FileSent",
             AppMessage::DownloadDone(..) => "DownloadDone",
             AppMessage::DownloadDonePeerFile(..) => "DownloadDonePeerFile",
@@ -8327,6 +8447,7 @@ impl IcedChat {
             AppMessage::CloseInlineVideo => "CloseInlineVideo",
             #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
             AppMessage::InlineVideoRuntimeError(_) => "InlineVideoRuntimeError",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::StreamUrl(_) => "StreamUrl",
             #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
             AppMessage::InlineVideoEvent(_) => "InlineVideoEvent",
@@ -8343,7 +8464,9 @@ impl IcedChat {
             AppMessage::ExecuteFolderSend(_) => "ExecuteFolderSend",
             AppMessage::ExecuteDownload => "ExecuteDownload",
             AppMessage::ExecuteDownloadAt(_) => "ExecuteDownloadAt",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::PauseDownloadAt(_) => "PauseDownloadAt",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ResumeDownloadAt(_) => "ResumeDownloadAt",
             AppMessage::CancelDownloadAt(_) => "CancelDownloadAt",
             AppMessage::ReshareFile(_) => "ReshareFile",
@@ -8357,7 +8480,9 @@ impl IcedChat {
             AppMessage::RedeemShortCode => "RedeemShortCode",
             AppMessage::ShortCodeRedeemed(_) => "ShortCodeRedeemed",
             AppMessage::SetOverwritePolicy(..) => "SetOverwritePolicy",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DownloadInitiated { .. } => "DownloadInitiated",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DownloadInitiationFailed { .. } => "DownloadInitiationFailed",
             AppMessage::OpenPeerProfile(..) => "OpenPeerProfile",
             AppMessage::ClosePeerProfile => "ClosePeerProfile",
@@ -8365,6 +8490,7 @@ impl IcedChat {
             AppMessage::CloseFriendProfile => "CloseFriendProfile",
             AppMessage::ToggleFriendProfileMenu => "ToggleFriendProfileMenu",
             AppMessage::OpenShareLocalService => "OpenShareLocalService",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::OpenShareVncTunnel => "OpenShareVncTunnel",
             AppMessage::ShareLocalServiceNameChanged(_) => "ShareLocalServiceNameChanged",
             AppMessage::ShareLocalServicePortChanged(_) => "ShareLocalServicePortChanged",
@@ -8375,6 +8501,7 @@ impl IcedChat {
             AppMessage::SelectShareLocalServiceSuggestion(_) => "SelectShareLocalServiceSuggestion",
             AppMessage::TunnelShared { .. } => "TunnelShared",
             AppMessage::TunnelShareFailed { .. } => "TunnelShareFailed",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ShareLocalServiceHttpToggled(_) => "ShareLocalServiceHttpToggled",
             AppMessage::ConnectReceivedTunnel(_) => "ConnectReceivedTunnel",
             AppMessage::ReceivedTunnelConnected { .. } => "ReceivedTunnelConnected",
@@ -8390,6 +8517,7 @@ impl IcedChat {
             AppMessage::CopyPeerId(_) => "CopyPeerId",
             AppMessage::OpenConnectionDetails => "OpenConnectionDetails",
             AppMessage::CloseConnectionDetails => "CloseConnectionDetails",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ShowInviteMemberDialog => "ShowInviteMemberDialog",
             AppMessage::HideInviteMemberDialog => "HideInviteMemberDialog",
             AppMessage::InviteMemberToggled(_) => "InviteMemberToggled",
@@ -8397,6 +8525,7 @@ impl IcedChat {
             AppMessage::AcceptGroupInvite(_) => "AcceptGroupInvite",
             AppMessage::CopyConnectionDetails => "CopyConnectionDetails",
             AppMessage::CopyConnectionDetailsValue { .. } => "CopyConnectionDetailsValue",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DismissToast => "DismissToast",
             AppMessage::ShowRemoveFriendConfirm => "ShowRemoveFriendConfirm",
             AppMessage::CancelRemoveFriend => "CancelRemoveFriend",
@@ -8414,6 +8543,7 @@ impl IcedChat {
             AppMessage::ImageUploadFailed(_) => "ImageUploadFailed",
             AppMessage::FileUploadFailed(_) => "FileUploadFailed",
             AppMessage::FileOfferAnnounced { .. } => "FileOfferAnnounced",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FileOfferCached { .. } => "FileOfferCached",
             AppMessage::FileOfferCacheFailed { .. } => "FileOfferCacheFailed",
             AppMessage::FileDownloaded { .. } => "FileDownloaded",
@@ -8423,9 +8553,11 @@ impl IcedChat {
             AppMessage::GifMediaFetched { .. } => "GifMediaFetched",
             AppMessage::GifMp4Saved { .. } => "GifMp4Saved",
             AppMessage::FriendAdded { .. } => "FriendAdded",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::RemoveFriend(_) => "RemoveFriend",
             AppMessage::FriendRemoved { .. } => "FriendRemoved",
             AppMessage::FriendListResult(_) => "FriendListResult",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DeleteRoom(_) => "DeleteRoom",
             AppMessage::SplashTick => "SplashTick",
             AppMessage::ActivityTick => "ActivityTick",
@@ -8471,7 +8603,7 @@ impl IcedChat {
             AppMessage::RightClickText(_) => "RightClickText",
             AppMessage::RightClickImage(_) => "RightClickImage",
             AppMessage::ContextCopyText(_) => "ContextCopyText",
-            AppMessage::ContextCopyImage(_) => "ContextCopyImage",
+            AppMessage::ContextCopyImage => "ContextCopyImage",
             AppMessage::PinMessage(_) => "PinMessage",
             AppMessage::UnpinMessage(_) => "UnpinMessage",
             AppMessage::RevealPinnedMessage(_) => "RevealPinnedMessage",
@@ -8510,6 +8642,7 @@ impl IcedChat {
             }
             AppMessage::TogglePresenceIndicator(_) => "TogglePresenceIndicator",
             AppMessage::ToggleTypingIndicators(_) => "ToggleTypingIndicators",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleInviteAddressSharing(_) => "ToggleInviteAddressSharing",
             AppMessage::ToggleCompanion(_) => "ToggleCompanion",
             AppMessage::CompanionLinkDevice => "CompanionLinkDevice",
@@ -8544,7 +8677,9 @@ impl IcedChat {
             AppMessage::SendFriendRequest(_) => "SendFriendRequest",
             AppMessage::FriendRequestSent { .. } => "FriendRequestSent",
             AppMessage::FriendRequestFailed { .. } => "FriendRequestFailed",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestReceived { .. } => "FriendRequestReceived",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestRetry(_) => "FriendRequestRetry",
             AppMessage::NewDiscoveredPeers(_) => "NewDiscoveredPeers",
             AppMessage::ReconnectPeerReady(_) => "ReconnectPeerReady",
@@ -8558,13 +8693,16 @@ impl IcedChat {
             AppMessage::IncomingFriendRequestProcessed { .. } => "IncomingFriendRequestProcessed",
             AppMessage::OpenFriendRequests => "OpenFriendRequests",
             AppMessage::CloseFriendRequests => "CloseFriendRequests",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleSidebarSectionCollapsed(_) => "ToggleSidebarSectionCollapsed",
             AppMessage::FriendRequestSearchChanged(_) => "FriendRequestSearchChanged",
             AppMessage::FriendRequestSend(_) => "FriendRequestSend",
             AppMessage::FriendRequestAccept(_) => "FriendRequestAccept",
             AppMessage::FriendRequestDecline(_) => "FriendRequestDecline",
             AppMessage::FriendRequestCancel(_) => "FriendRequestCancel",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestSentResult(_) => "FriendRequestSentResult",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FriendRequestActionResult(_) => "FriendRequestActionResult",
             AppMessage::Shortcut(s) => match s {
                 Shortcut::Escape => "Shortcut(Escape)",
@@ -8612,24 +8750,35 @@ impl IcedChat {
             AppMessage::CloseTunnel(_) => "CloseTunnel",
             AppMessage::OpenConversation(_) => "OpenConversation",
             AppMessage::SelectConversation(_) => "SelectConversation",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::CloseConversation(_) => "CloseConversation",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SendMessage { .. } => "SendMessage",
             AppMessage::ToggleInviteMenu => "ToggleInviteMenu",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::InviteWhisperInputChanged(_) => "InviteWhisperInputChanged",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::InviteSendWhisper => "InviteSendWhisper",
             AppMessage::ProfileImageRemoved => "ProfileImageRemoved",
             AppMessage::ProfileImagePersisted { .. } => "ProfileImagePersisted",
             AppMessage::SystemMsg(_) => "SystemMsg",
             AppMessage::OfflineDMStatus { .. } => "OfflineDMStatus",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SaveProfile => "SaveProfile",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ProfileSaved => "ProfileSaved",
             AppMessage::GuiTestActionReceived(_) => "GuiTestActionReceived",
             AppMessage::GuiActionTimeout(_) => "GuiActionTimeout",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::GuiTestWaitSatisfied(_) => "GuiTestWaitSatisfied",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::GuiTestWaitTimedOut { .. } => "GuiTestWaitTimedOut",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ImportFriendFromFile => "ImportFriendFromFile",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ImportFriendFromFilePicked(_) => "ImportFriendFromFilePicked",
             AppMessage::SubscribeStoredConversations => "SubscribeStoredConversations",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleAdvertiseRoom(..) => "ToggleAdvertiseRoom",
             AppMessage::SubscribeDirectoryTopic => "SubscribeDirectoryTopic",
             AppMessage::DirectorySubscribed(..) => "DirectorySubscribed",
@@ -8644,21 +8793,28 @@ impl IcedChat {
             AppMessage::DiscoverSortChanged(_) => "DiscoverSortChanged",
             AppMessage::DiscoverViewModeChanged(_) => "DiscoverViewModeChanged",
             AppMessage::DiscoverRoomMenuChanged(_) => "DiscoverRoomMenuChanged",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DiscoverSpotlightChanged(_) => "DiscoverSpotlightChanged",
             AppMessage::DiscoverClearFilters => "DiscoverClearFilters",
             AppMessage::OpenGroups => "OpenGroups",
             AppMessage::CloseGroups => "CloseGroups",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomJoin(..) => "DirectoryRoomJoin",
             AppMessage::DirectoryRoomJoinById(_) => "DirectoryRoomJoinById",
             AppMessage::DirectoryRoomHideById(_) => "DirectoryRoomHideById",
             AppMessage::DirectoryRoomUnhideById(_) => "DirectoryRoomUnhideById",
             AppMessage::DirectoryRoomUnhideAll => "DirectoryRoomUnhideAll",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DeleteDirectoryRoom(_) => "DeleteDirectoryRoom",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomUpdate(..) => "DirectoryRoomUpdate",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomWithdrawal(..) => "DirectoryRoomWithdrawal",
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleDetailsPanel => "ToggleDetailsPanel",
             AppMessage::ToggleMemberList => "ToggleMemberList",
             #[cfg(any(not(feature = "video-playback"), target_os = "windows"))]
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::InlineVideoShowControls => "InlineVideoShowControls",
             #[cfg(feature = "terminal")]
             AppMessage::TerminalEvent(_) => "TerminalEvent",
@@ -8790,6 +8946,7 @@ impl IcedChat {
     }
 
     /// Map a filename extension to a MIME content type for HTTP streaming.
+    #[cfg(any(test, feature = "dev-ui"))]
     fn content_type_for_filename(name: &str) -> String {
         let ext = std::path::Path::new(name)
             .extension()
@@ -8813,6 +8970,7 @@ impl IcedChat {
     /// serves the growing store file, and the URL is handed to the OS default
     /// player (VLC/browser). Returns a task that starts both; `None` when the
     /// video cannot be streamed (unknown size / missing identity).
+    #[cfg(any(test, feature = "dev-ui"))]
     fn stream_for_external_play(
         &self,
         entry_index: usize,
@@ -8941,6 +9099,7 @@ impl IcedChat {
     /// User-facing hint shown when an external-player stream is ready. The URL
     /// is intentionally included so the user can paste it into any player even
     /// if the default open fails.
+    #[cfg(any(test, feature = "dev-ui"))]
     fn external_stream_hint(url: &str) -> String {
         format!(
             "Stream ready: {url}\nOpening in your default video player — or paste this URL into VLC or a browser."
@@ -10146,7 +10305,8 @@ impl IcedChat {
             | AppMessage::DeclineTunnelRequest(_)
             | AppMessage::CloseTunnel(_) => self.update_tunnels(message),
 
-            AppMessage::ImportFriendFromFile | AppMessage::ImportFriendFromFilePicked(_) => {
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::ImportFriendFromFilePicked(_) | AppMessage::ImportFriendFromFile => {
                 self.update_contacts(message)
             }
 
@@ -11601,6 +11761,7 @@ impl IcedChat {
                 )
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::NewChatCreated => {
                 // Navigate to the newly created room — handled via OpenRoom
                 iced::Task::done(AppMessage::CreateNewRoom)
@@ -11610,14 +11771,17 @@ impl IcedChat {
             AppMessage::SendFriendRequest(_)
             | AppMessage::FriendRequestSent { .. }
             | AppMessage::FriendRequestFailed { .. }
-            | AppMessage::FriendRequestReceived { .. }
-            | AppMessage::FriendRequestRetry(_)
             | AppMessage::IncomingFriendRequestAccept { .. }
             | AppMessage::IncomingFriendRequestDecline { .. }
             | AppMessage::IncomingFriendRequestProcessed { .. } => self.update_contacts(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::FriendRequestReceived { .. } | AppMessage::FriendRequestRetry(_) => {
+                self.update_contacts(message)
+            }
 
             AppMessage::OpenFriendChat(_) => self.update_contacts(message),
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::RoomSelected(topic) => iced::Task::done(AppMessage::OpenRoom(topic)),
             AppMessage::OpenGroupChat(topic) => iced::Task::done(AppMessage::OpenRoom(topic)),
 
@@ -11626,6 +11790,7 @@ impl IcedChat {
             AppMessage::GroupCreated { .. } => self.update_groups(message),
 
             // ── ChatList ─────────────────────────────────────────────
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::JoinTicketInputChanged(_) => self.update_home(message),
 
             // ── Chat ─────────────────────────────────────────────────
@@ -11641,10 +11806,12 @@ impl IcedChat {
             | AppMessage::ToggleCallDeafen
             | AppMessage::ToggleCallCamera
             | AppMessage::SelectCamera(_)
-            | AppMessage::SelectMicrophone(_)
-            | AppMessage::SelectSpeaker(_)
             | AppMessage::CallUiTick
             | AppMessage::CallCommandFinished(_) => self.update_calls(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::SelectMicrophone(_) | AppMessage::SelectSpeaker(_) => {
+                self.update_calls(message)
+            }
             #[cfg(feature = "screen-sharing")]
             AppMessage::StartScreenShare(_)
             | AppMessage::StopScreenShare
@@ -11679,6 +11846,7 @@ impl IcedChat {
             | AppMessage::ScreenSharePanMove { .. }
             | AppMessage::ScreenSharePanEnd
             | AppMessage::ToggleScreenShareCursor => self.update_screen_share(message),
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::WindowFocusChanged(focused) => {
                 self.notifications_state
                     .update(NotificationsMessage::WindowFocusChanged(focused));
@@ -11701,15 +11869,16 @@ impl IcedChat {
             | AppMessage::ToggleChatOptions
             | AppMessage::ToggleChatSearch
             | AppMessage::ChatSearchQueryChanged(_)
-            | AppMessage::ClearConversation
-            | AppMessage::ToggleDetailsPanel
             | AppMessage::ToggleMemberList
             | AppMessage::ToggleInviteMenu
-            | AppMessage::InviteWhisperInputChanged(_)
-            | AppMessage::InviteSendWhisper
             | AppMessage::PinMessage(_)
             | AppMessage::UnpinMessage(_)
             | AppMessage::RevealPinnedMessage(_) => self.update_chat(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::ClearConversation
+            | AppMessage::ToggleDetailsPanel
+            | AppMessage::InviteWhisperInputChanged(_)
+            | AppMessage::InviteSendWhisper => self.update_chat(message),
             // ── Help overlay domain (BORU-APP-002) ──────────────
             // The shell routes ToggleHelp to the domain's update() and applies
             // the returned event. The overlay is presentation-only; the only
@@ -12014,9 +12183,10 @@ impl IcedChat {
             | AppMessage::FriendRequestAccept(_)
             | AppMessage::FriendRequestDecline(_)
             | AppMessage::FriendRequestCancel(_)
-            | AppMessage::FriendRequestSentResult(_)
-            | AppMessage::FriendRequestActionResult(_)
             | AppMessage::FriendEvent(_) => self.update_contacts(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::FriendRequestSentResult(_)
+            | AppMessage::FriendRequestActionResult(_) => self.update_contacts(message),
 
             AppMessage::OpenFileSharing => {
                 // Navigation only — the shared shell, networking services, and
@@ -12053,6 +12223,7 @@ impl IcedChat {
                 }
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ToggleSidebarSectionCollapsed(index) => {
                 if index < self.sidebar_section_collapsed.len()
                     && self.sidebar_section_count(index) > 0
@@ -12087,27 +12258,32 @@ impl IcedChat {
             | AppMessage::ExecuteImageSend(_)
             | AppMessage::ExecuteDownload
             | AppMessage::ExecuteDownloadAt(_)
-            | AppMessage::PauseDownloadAt(_)
-            | AppMessage::ResumeDownloadAt(_)
             | AppMessage::CancelDownloadAt(_)
-            | AppMessage::DownloadInitiated { .. }
-            | AppMessage::DownloadInitiationFailed { .. }
-            | AppMessage::FileSent(_)
             | AppMessage::DownloadDone(..)
             | AppMessage::DownloadDonePeerFile(..)
             | AppMessage::PosterGenerated { .. }
             | AppMessage::VideoMetadataProbed { .. }
             | AppMessage::DownloadFailed(_)
             | AppMessage::DownloadProgress(_) => self.update_files(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::PauseDownloadAt(_)
+            | AppMessage::ResumeDownloadAt(_)
+            | AppMessage::DownloadInitiated { .. }
+            | AppMessage::DownloadInitiationFailed { .. }
+            | AppMessage::FileSent(_) => self.update_files(message),
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SaveProfile => {
                 // Profile persistence is disabled.
                 iced::Task::none()
             }
             // ── Inline video playback (state layer) ───────────
-            AppMessage::PlayInlineVideo(_)
-            | AppMessage::StreamInlineVideo(_)
-            | AppMessage::StreamUrl(_)
-            | AppMessage::InlineVideoShowControls => self.update_chat(message),
+            AppMessage::PlayInlineVideo(_) | AppMessage::StreamInlineVideo(_) => {
+                self.update_chat(message)
+            }
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::StreamUrl(_) | AppMessage::InlineVideoShowControls => {
+                self.update_chat(message)
+            }
 
             #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
             AppMessage::StreamingServerReady { .. }
@@ -12147,10 +12323,11 @@ impl IcedChat {
             | AppMessage::ImageUploadFailed(_)
             | AppMessage::FileUploadFailed(_)
             | AppMessage::FileOfferAnnounced { .. }
-            | AppMessage::FileOfferCached { .. }
             | AppMessage::FileOfferCacheFailed { .. }
             | AppMessage::FileDownloaded { .. }
             | AppMessage::ThumbnailFetched { .. } => self.update_files(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::FileOfferCached { .. } => self.update_files(message),
             AppMessage::ErrorMsg(msg) => {
                 self.push_system(msg);
                 self.drain_pending_transfers()
@@ -12172,7 +12349,6 @@ impl IcedChat {
             | AppMessage::PeerCatalogueReceived { .. }
             | AppMessage::PeerCatalogueFailed(_)
             | AppMessage::CatalogueScrolled(..)
-            | AppMessage::ToggleAdvertiseRoom(_)
             | AppMessage::SubscribeDirectoryTopic
             | AppMessage::DirectorySubscribed(_)
             | AppMessage::OpenDirectory
@@ -12186,13 +12362,15 @@ impl IcedChat {
             | AppMessage::DiscoverSortChanged(_)
             | AppMessage::DiscoverViewModeChanged(_)
             | AppMessage::DiscoverRoomMenuChanged(_)
-            | AppMessage::DiscoverSpotlightChanged(_)
             | AppMessage::DiscoverClearFilters
-            | AppMessage::DirectoryRoomJoin(_)
             | AppMessage::DirectoryRoomJoinById(_)
             | AppMessage::DirectoryRoomHideById(_)
             | AppMessage::DirectoryRoomUnhideById(_)
-            | AppMessage::DirectoryRoomUnhideAll
+            | AppMessage::DirectoryRoomUnhideAll => self.update_discover(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::ToggleAdvertiseRoom(_)
+            | AppMessage::DiscoverSpotlightChanged(_)
+            | AppMessage::DirectoryRoomJoin(_)
             | AppMessage::DeleteDirectoryRoom(_)
             | AppMessage::DirectoryRoomUpdate(..) => self.update_discover(message),
             // BORU-DIR-09 (PDF Task 3.3): a verified withdrawal removes the
@@ -12200,17 +12378,16 @@ impl IcedChat {
             // withdrawal arrives through the directory channel and is
             // drained on ConnMonitorTick; this arm covers programmatic /
             // test delivery of the same semantic event (rooms domain).
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomWithdrawal(..) => self.update_rooms(message),
             AppMessage::OpenFriendProfile(_) => self.update_contacts(message),
             AppMessage::CloseFriendProfile => self.update_contacts(message),
             AppMessage::ToggleFriendProfileMenu => self.update_contacts(message),
             // ── Tunnels share-local-service (state layer) ──────────
             AppMessage::OpenShareLocalService
-            | AppMessage::OpenShareVncTunnel
             | AppMessage::ShareLocalServiceNameChanged(_)
             | AppMessage::ShareLocalServicePortChanged(_)
             | AppMessage::ShareLocalServiceExpiryChanged(_)
-            | AppMessage::ShareLocalServiceHttpToggled(_)
             | AppMessage::CancelShareLocalService
             | AppMessage::ShareLocalServiceScanDone(_)
             | AppMessage::SelectShareLocalServiceSuggestion(_)
@@ -12226,6 +12403,10 @@ impl IcedChat {
             | AppMessage::StopSharingTunnel(_)
             | AppMessage::OpenReceivedTunnel(_)
             | AppMessage::CopyReceivedTunnelAddress(_) => self.update_tunnels(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::OpenShareVncTunnel | AppMessage::ShareLocalServiceHttpToggled(_) => {
+                self.update_tunnels(message)
+            }
             AppMessage::FriendRenameInputChanged(_) => self.update_contacts(message),
             AppMessage::FriendRenameConfirm => self.update_contacts(message),
             AppMessage::CopyPeerId(_) => self.update_contacts(message),
@@ -12255,11 +12436,12 @@ impl IcedChat {
             AppMessage::OpenGroups | AppMessage::CloseGroups => self.update_groups(message),
             AppMessage::CloseConnectionDetails => self.close_connection_details_dialog(),
             // ── Invite Member / Accept Group Invite (state layer) ──
-            AppMessage::ShowInviteMemberDialog
-            | AppMessage::HideInviteMemberDialog
+            AppMessage::HideInviteMemberDialog
             | AppMessage::InviteMemberToggled(_)
             | AppMessage::ConfirmInviteMember
             | AppMessage::AcceptGroupInvite(_) => self.update_groups(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::ShowInviteMemberDialog => self.update_groups(message),
             AppMessage::CopyConnectionDetails => {
                 if self.connection_details_dialog.is_some() {
                     if let Some(summary) =
@@ -12276,6 +12458,7 @@ impl IcedChat {
                 self.connection_details_announcement = Some(format!("Copied {label} to clipboard"));
                 return iced::clipboard::write(value);
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DismissToast => {
                 self.notifications_state
                     .update(NotificationsMessage::DismissToast);
@@ -13206,11 +13389,13 @@ impl IcedChat {
                 iced::Task::none()
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::GuiTestWaitSatisfied(_key) => {
                 // Placeholder: wait conditions are tracked externally.
                 iced::Task::none()
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::GuiTestWaitTimedOut {
                 idempotency_key,
                 condition,
@@ -13226,10 +13411,12 @@ impl IcedChat {
 
             AppMessage::FriendAdded { .. } => self.update_contacts(message),
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::RemoveFriend(_) => self.update_contacts(message),
 
             AppMessage::FriendRemoved { .. } => self.update_contacts(message),
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DeleteRoom(_) => self.update_chat(message),
 
             AppMessage::FriendListResult(_) => self.update_contacts(message),
@@ -14126,9 +14313,14 @@ impl IcedChat {
             | AppMessage::ActivityLogClearRequested
             | AppMessage::ActivityLogClearCancelled
             | AppMessage::ActivityLogClearConfirmed
-            | AppMessage::DashboardConnectivityDismissed
-            | AppMessage::DashboardDownloadingRefresh => self.update_files(message),
-            AppMessage::CatalogueFetchFailed(_) | AppMessage::CatalogueErrorDismissed => {
+            | AppMessage::DashboardConnectivityDismissed => self.update_files(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::DashboardDownloadingRefresh => self.update_files(message),
+            AppMessage::CatalogueErrorDismissed => {
+                self.update_discover(message)
+            }
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::CatalogueFetchFailed(_) => {
                 self.update_discover(message)
             }
             AppMessage::WindowResized { width, height } => {
@@ -14299,7 +14491,7 @@ impl IcedChat {
             | AppMessage::RightClickText(_)
             | AppMessage::RightClickImage(_)
             | AppMessage::ContextCopyText(_)
-            | AppMessage::ContextCopyImage(_)
+            | AppMessage::ContextCopyImage
             | AppMessage::CloseContextMenu
             | AppMessage::ToggleVideoCardMenu(_)
             | AppMessage::ToggleEmojiPicker
@@ -14339,7 +14531,6 @@ impl IcedChat {
             | AppMessage::SetConversationNotificationPolicy(_, _)
             | AppMessage::TogglePresenceIndicator(_)
             | AppMessage::ToggleTypingIndicators(_)
-            | AppMessage::ToggleInviteAddressSharing(_)
             | AppMessage::ToggleCompanion(_)
             | AppMessage::CompanionLinkDevice
             | AppMessage::CompanionRegenerateQr
@@ -14357,6 +14548,8 @@ impl IcedChat {
             | AppMessage::ProfileImageUploaded(_)
             | AppMessage::RemoveProfileImage
             | AppMessage::ProfileImageRemoved => self.update_settings(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::ToggleInviteAddressSharing(_) => self.update_settings(message),
             // ── History / conversation management (state layer) ──
             AppMessage::ClearHistoryRequested
             | AppMessage::ConfirmClearHistory
@@ -14366,12 +14559,15 @@ impl IcedChat {
             | AppMessage::ConfirmDeleteRoom(_)
             | AppMessage::MailboxReplayed { .. }
             | AppMessage::OpenConversation(_)
-            | AppMessage::SelectConversation(_)
-            | AppMessage::CloseConversation(_) => self.update_chat(message),
+            | AppMessage::SelectConversation(_) => self.update_chat(message),
+            #[cfg(any(test, feature = "dev-ui"))]
+            AppMessage::CloseConversation(_) => self.update_chat(message),
 
             // ── SendMessage (state layer) ─────────────────────
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::SendMessage { .. } => self.update_chat(message),
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ProfileSaved => {
                 // Profile was saved — nothing more to do. The broadcast
                 // already happened as part of SaveProfile handling.
@@ -16293,6 +16489,7 @@ impl IcedChat {
 
     /// Current item count for a sidebar section index
     /// (0 chats, 1 groups, 2 friends, 3 discover, 4 requests, 5 public rooms).
+    #[cfg(any(test, feature = "dev-ui"))]
     fn sidebar_section_count(&self, index: usize) -> usize {
         match index {
             0 => self.cached_chat_count,

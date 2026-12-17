@@ -345,6 +345,7 @@ pub(crate) enum DownloadState {
     },
     /// User-initiated pause — transfer suspended, can be resumed.
     /// Retains bytes/total so the progress bar can show a dimmed snapshot.
+    #[cfg(any(test, feature = "dev-ui"))]
     Paused {
         bytes: u64,
         total: Option<u64>,
@@ -478,8 +479,9 @@ pub(crate) fn download_done_can_complete(state: &DownloadState) -> bool {
             saved_path: None, ..
         }
         | DownloadState::Active { .. }
-        | DownloadState::Paused { .. }
         | DownloadState::Ready { .. } => true,
+        #[cfg(any(test, feature = "dev-ui"))]
+        DownloadState::Paused { .. } => true,
     }
 }
 
@@ -522,6 +524,7 @@ pub(crate) fn started_target_index(
 /// Whether playback must first use the ordinary verified attachment download.
 /// Direct offers have no BlobTicket and therefore cannot use a blob streaming
 /// preparation path.
+#[cfg(any(test, feature = "dev-ui"))]
 pub(crate) fn requires_download_before_playback(
     availability: &AttachmentAvailability,
     state: &DownloadState,
@@ -551,7 +554,7 @@ pub(crate) enum CatalogueDownloadState {
         path: PathBuf,
     },
     /// Download failed with an error message.
-    Failed(String),
+    Failed,
     /// Download was cancelled.
     #[expect(dead_code)]
     Cancelled,
@@ -712,6 +715,7 @@ impl DownloadAttachment {
     }
 
     /// Create a folder (HashSeq collection) attachment.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn new_folder(
         kind: TransferKind,
         name: impl Into<String>,
@@ -745,6 +749,7 @@ impl DownloadAttachment {
         match self.state {
             DownloadState::Ready { .. } => "Download",
             DownloadState::Active { .. } => "Downloading",
+            #[cfg(any(test, feature = "dev-ui"))]
             DownloadState::Paused { .. } => "Paused",
             DownloadState::Completed { .. } => "Open",
             DownloadState::Shared { .. } => "Open",
@@ -807,6 +812,7 @@ impl DownloadAttachment {
                 }
                 lines.join(" ")
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             DownloadState::Paused { bytes, total } => {
                 let size_info = total
                     .filter(|t| *t > 0)
@@ -843,10 +849,12 @@ impl DownloadAttachment {
                 bytes,
                 total: Some(total),
             } if total > 0 => Some((bytes as f32 / total as f32).clamp(0.0, 1.0)),
+            #[cfg(any(test, feature = "dev-ui"))]
             DownloadState::Paused {
                 bytes,
                 total: Some(total),
             } if total > 0 => Some((bytes as f32 / total as f32).clamp(0.0, 1.0)),
+            #[cfg(any(test, feature = "dev-ui"))]
             DownloadState::Paused { .. } => None,
             _ => None,
         }
@@ -856,8 +864,9 @@ impl DownloadAttachment {
     fn status_tone(&self) -> Color {
         match self.state {
             DownloadState::Ready { .. }
-            | DownloadState::Active { .. }
-            | DownloadState::Paused { .. } => accent_primary(&iced::Theme::Dark),
+            | DownloadState::Active { .. } => accent_primary(&iced::Theme::Dark),
+            #[cfg(any(test, feature = "dev-ui"))]
+            DownloadState::Paused { .. } => accent_primary(&iced::Theme::Dark),
             DownloadState::Completed { .. } => Color::from_rgb(0.2, 0.7, 0.2),
             DownloadState::Shared { .. } => accent_primary(&iced::Theme::Dark),
             DownloadState::Failed { ref failure } => match failure.stability_label() {
@@ -914,7 +923,12 @@ impl DownloadAttachment {
                 h += 16.0; // folder entry-count row
             }
             match &self.state {
-                DownloadState::Active { .. } | DownloadState::Paused { .. } => {
+                DownloadState::Active { .. } => {
+                    h += crate::download_progress_view::PROGRESS_SLOT_HEIGHT
+                        + crate::download_progress_view::DETAIL_SLOT_HEIGHT;
+                }
+                #[cfg(any(test, feature = "dev-ui"))]
+                DownloadState::Paused { .. } => {
                     h += crate::download_progress_view::PROGRESS_SLOT_HEIGHT
                         + crate::download_progress_view::DETAIL_SLOT_HEIGHT;
                 }
@@ -3355,6 +3369,7 @@ impl IcedChat {
     /// peer labels are resolved from the authenticated peer id, never from a
     /// display string. Unknown totals render an indeterminate bar plus byte
     /// count; no percentage is fabricated.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn view_peers_downloading_from_me(&self, theme: &iced::Theme) -> iced::Element<'_, AppMessage> {
         use crate::card_shell::CardShell;
         use crate::dashboard_view_model::{outbound_row, sort_outbound_rows, PeerDownload};
@@ -3390,6 +3405,7 @@ impl IcedChat {
     /// One compact outbound transfer row. Consumes the row so the returned
     /// element owns its labels (the caller's row vector does not outlive the
     /// view).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) fn peer_download_row<'a>(
         &'a self,
         row: crate::dashboard_view_model::PeerDownload,
@@ -7165,9 +7181,12 @@ impl IcedChat {
                     move |r: Result<(PublicKey, String, String, Vec<u8>, MessageHash), String>| {
                         match r {
                             Ok((sender_pk, name, display_name, bytes, hash)) => {
+                                #[cfg(not(test))]
+                                let _ = &display_name;
                                 AppMessage::ImageDownloaded {
                                     sender: sender_pk,
                                     name,
+                                    #[cfg(any(test, feature = "dev-ui"))]
                                     display_name,
                                     image_bytes: bytes,
                                     message_hash: hash,
@@ -7391,11 +7410,13 @@ impl IcedChat {
                 )
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::PauseDownloadAt(entry_index) => {
                 let _ = entry_index;
                 self.push_system("Pause is unavailable while downloading; use Cancel to stop the transfer.");
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::ResumeDownloadAt(entry_index) => {
                 let _ = entry_index;
                 self.push_system("Resume is unavailable because this transfer does not support pausing.");
@@ -7428,6 +7449,7 @@ impl IcedChat {
                 iced::Task::none()
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DownloadInitiated {
                 content_hash,
                 peer,
@@ -7443,6 +7465,7 @@ impl IcedChat {
                 self.push_system(format!("Download queued for *{label}* (id={download_id})"));
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DownloadInitiationFailed {
                 content_hash,
                 peer,
@@ -7456,6 +7479,7 @@ impl IcedChat {
 
 
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FileSent(name) => {
                 self.push_system(format!("Sharing: {name}"));
                 iced::Task::none()
@@ -7848,7 +7872,7 @@ impl IcedChat {
                     let cat_name = error[..name_end].to_string();
                     if let Some(content_hash) = self.catalogue_name_to_hash(&cat_name) {
                         self.files_state.catalogue_downloads
-                            .insert(content_hash, CatalogueDownloadState::Failed(error.clone()));
+                            .insert(content_hash, CatalogueDownloadState::Failed);
                     }
                 }
                 let mut updated = false;
@@ -8214,6 +8238,7 @@ impl IcedChat {
                 self.files_state.update(FilesMessage::DashboardConnectivityDismissed);
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DashboardDownloadingRefresh => {
                 // The Downloading tab is backed by live subscriptions — a
                 // refresh triggers a re-read of the current projection state.
@@ -8515,6 +8540,7 @@ impl IcedChat {
             AppMessage::ImageDownloaded {
                 sender,
                 name,
+                #[cfg(any(test, feature = "dev-ui"))]
                 display_name: _,
                 image_bytes,
                 message_hash,
@@ -8878,6 +8904,7 @@ impl IcedChat {
                 // preparation. This event must not touch download state.
                 iced::Task::none()
             }
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::FileOfferCached {
                 offer_id,
                 ticket,
@@ -9607,7 +9634,7 @@ impl IcedChat {
                     ) {
                         self.files_state.catalogue_downloads.insert(
                             content_hash,
-                            CatalogueDownloadState::Failed(e.to_string()),
+                            CatalogueDownloadState::Failed,
                         );
                         self.push_system(format!("Download blocked: {e}"));
                         return iced::Task::none();

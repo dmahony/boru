@@ -158,6 +158,7 @@ impl ReloadTracker {
     }
 
     /// Last generation accepted (for tests / diagnostics).
+    #[cfg(any(test, feature = "dev-ui"))]
     pub fn last_applied(&self) -> u64 {
         self.last_applied_generation
     }

@@ -159,6 +159,7 @@ pub(crate) struct RoomsState {
     /// cannot re-trigger the burst.
     pub(crate) startup_advertise_swept: bool,
     /// Topics already queued for automatic subscription after discovery.
+    #[cfg(any(test, feature = "dev-ui"))]
     pub(crate) auto_subscribed_rooms: HashSet<TopicId>,
     /// Per-room continuous DHT trackers for private rooms with discovery enabled.
     /// Started when creating/joining a DHT-enabled room; shut down when
@@ -192,6 +193,7 @@ impl RoomsState {
             last_advertised_fingerprint: HashMap::new(),
             last_advertised_at: HashMap::new(),
             startup_advertise_swept: false,
+            #[cfg(any(test, feature = "dev-ui"))]
             auto_subscribed_rooms: HashSet::new(),
             room_trackers: HashMap::new(),
         }
@@ -1010,6 +1012,7 @@ impl IcedChat {
                 )
             }
 
+            #[cfg(any(test, feature = "dev-ui"))]
             AppMessage::DirectoryRoomWithdrawal(topic, from) => {
                 self.directory_store.lock().unwrap().withdraw(topic, from);
                 iced::Task::none()
