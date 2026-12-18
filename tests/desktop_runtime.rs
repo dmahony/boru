@@ -97,6 +97,25 @@ fn tauri_profile_uses_one_runtime_startup_and_one_window() {
     assert!(tauri_source.contains("runtime.stop()"));
     let config: serde_json::Value = serde_json::from_str(tauri_config).expect("valid Tauri config");
     assert_eq!(config["app"]["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(config["app"]["windows"][0]["label"], "main");
+    let csp = config["app"]["security"]["csp"].as_str().expect("production CSP");
+    assert!(csp.contains("script-src 'self'"));
+    assert!(csp.contains("object-src 'none'"));
+    assert!(csp.contains("frame-src 'none'"));
+    assert!(!csp.contains("'unsafe-eval'"));
+    assert!(!csp.contains("https:"));
+
+    let capability: serde_json::Value = serde_json::from_str(include_str!(
+        "../desktop/src-tauri/capabilities/main.json"
+    ))
+    .expect("valid per-window capability");
+    assert_eq!(capability["windows"][0], "main");
+    let permissions = capability["permissions"].as_array().unwrap();
+    assert_eq!(permissions.len(), 2);
+    assert!(permissions.iter().any(|p| p == "core:event:allow-listen"));
+    assert!(permissions.iter().any(|p| p == "core:event:allow-unlisten"));
+    assert!(!permissions.iter().any(|p| p == "core:default"));
+    assert!(tauri_source.contains("tauri::generate_handler!"));
 }
 
 #[tokio::test]

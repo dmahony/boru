@@ -39,6 +39,16 @@ describe("RoomView bridge interactions", () => {
     expect(resync).toHaveBeenCalled();
   });
 
+  it("renders hostile message markup as inert text", async () => {
+    const attack = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [{ ...message, body: attack }] } : undefined);
+    render(<RoomView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: /General/ }));
+    expect(await screen.findByText(attack)).toBeTruthy();
+    expect(document.querySelector(".message img, .message script")).toBeNull();
+    expect((window as typeof window & { __xss?: number }).__xss).toBeUndefined();
+  });
+
   it("sends a message through IPC and clears the draft on success", async () => {
     render(<RoomView snapshot={snapshot([room], [])} />);
     fireEvent.click(screen.getByRole("button", { name: /General/ }));
