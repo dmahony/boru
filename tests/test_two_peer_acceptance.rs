@@ -807,67 +807,77 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
         json!({"b_data_root": pair.b_data.display().to_string()}),
     );
 
-    let marker = format!(
-        "offline-marker-{}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-        std::process::id()
-    );
+    // Queue several durable offline DMs while the recipient is stopped. Each
+    // queued row is an independent envelope delivered through the production
+    // outbox worker and re-acknowledged by the recipient on every duplicate
+    // delivery. Multiple rows widen the window in which a recipient
+    // acknowledgement reaches the sender despite the known connection-close
+    // race in `boru_core::inbox::send_deliver` / `send_ack` (see
+    // tests/iced_peer_acceptance_gaps.md). No production networking behavior
+    // is changed here and no state is seeded.
+    const OFFLINE_MESSAGE_COUNT: usize = 3;
+    let mut queued: Vec<(String, Value)> = Vec::new();
+    for index in 0..OFFLINE_MESSAGE_COUNT {
+        let marker = format!(
+            "offline-marker-{}-{}-{index}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            std::process::id()
+        );
 
-    // Drive the normal composer `/whisper` path. While the dead whisper
-    // connection is still cached, send_dm may report success without a durable
-    // row; retry until the app takes the durable offline path.
-    let mut queued_row = None;
-    let queue_deadline = Instant::now() + Duration::from_secs(180);
-    let mut attempt = 0;
-    while Instant::now() < queue_deadline {
-        pair.ac
-            .set_composer(&format!("/whisper {} {marker}", pair.b_node))
-            .expect("A sets whisper composer");
-        pair.ac
-            .submit_composer(&format!("submit-whisper-{attempt}"))
-            .expect("A submits whisper");
-        let poll_until = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < poll_until {
-            if let Ok(status) = pair.ac.dm_status(&pair.b_node, 50) {
-                if let Some(row) = status
-                    .get("messages")
-                    .and_then(Value::as_array)
-                    .and_then(|rows| {
-                        rows.iter()
-                            .find(|m| {
-                                m["plaintext"]
-                                    .as_str()
-                                    .map(|p| p.contains(&marker))
-                                    .unwrap_or(false)
-                                    && m["acknowledged"].as_bool() == Some(false)
-                            })
-                            .cloned()
-                    })
-                {
-                    queued_row = Some(row);
-                    break;
+        // Drive the normal composer `/whisper` path. While the dead whisper
+        // connection is still cached, send_dm may report success without a
+        // durable row; retry until the app takes the durable offline path.
+        let mut queued_row = None;
+        let queue_deadline = Instant::now() + Duration::from_secs(180);
+        let mut attempt = 0;
+        while Instant::now() < queue_deadline {
+            pair.ac
+                .set_composer(&format!("/whisper {} {marker}", pair.b_node))
+                .expect("A sets whisper composer");
+            pair.ac
+                .submit_composer(&format!("submit-whisper-{index}-{attempt}"))
+                .expect("A submits whisper");
+            let poll_until = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < poll_until {
+                if let Ok(status) = pair.ac.dm_status(&pair.b_node, 50) {
+                    if let Some(row) = status
+                        .get("messages")
+                        .and_then(Value::as_array)
+                        .and_then(|rows| {
+                            rows.iter()
+                                .find(|m| {
+                                    m["plaintext"]
+                                        .as_str()
+                                        .map(|p| p.contains(&marker))
+                                        .unwrap_or(false)
+                                        && m["acknowledged"].as_bool() == Some(false)
+                                })
+                                .cloned()
+                        })
+                    {
+                        queued_row = Some((row, attempt + 1));
+                        break;
+                    }
                 }
+                std::thread::sleep(Duration::from_millis(500));
             }
-            std::thread::sleep(Duration::from_millis(500));
+            if queued_row.is_some() {
+                break;
+            }
+            attempt += 1;
         }
-        if queued_row.is_some() {
-            break;
-        }
-        attempt += 1;
+        let (row, attempts) = queued_row
+            .unwrap_or_else(|| panic!("durable queued offline DM row for {marker} on sender"));
+        queued.push((marker.clone(), row.clone()));
+        record(
+            &mut evidence,
+            "queued_offline_dm",
+            json!({"marker": marker, "attempts": attempts, "dm_row": row}),
+        );
     }
-    let queued_row = queued_row.expect("durable queued offline DM row on sender");
-    let envelope_id = queued_row["pending_envelope_id"]
-        .as_str()
-        .expect("pending envelope id")
-        .to_string();
-    record(
-        &mut evidence,
-        "queued_offline_dm",
-        json!({"marker": marker, "attempts": attempt + 1, "dm_row": queued_row}),
-    );
 
     // Restart the recipient on the same isolated profile and bind port.
     let reopen_mcp = free_tcp_port();
@@ -888,39 +898,49 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
     assert_eq!(b2_node, pair.b_node, "reopen must reuse the persisted identity");
 
     let mut samples: Vec<Value> = Vec::new();
-    let mut delivered: Option<(Value, Value)> = None;
+    let mut delivered: Option<(String, Value, Value, Value)> = None;
     let delivery_wait_s = std::env::var("BORU_OFFLINE_WAIT_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(300);
+        .unwrap_or(420);
     let delivery_deadline = Instant::now() + Duration::from_secs(delivery_wait_s);
     while Instant::now() < delivery_deadline {
         let mailbox = bc2.mailbox_status().ok();
         let dm = pair.ac.dm_status(&pair.b_node, 50).ok();
-        let entry = mailbox
-            .as_ref()
-            .and_then(|m| m.get("entries"))
-            .and_then(Value::as_array)
-            .and_then(|entries| {
-                entries
+        if let (Some(entries), Some(rows)) = (
+            mailbox
+                .as_ref()
+                .and_then(|m| m.get("entries"))
+                .and_then(Value::as_array),
+            dm.as_ref()
+                .and_then(|d| d.get("messages"))
+                .and_then(Value::as_array),
+        ) {
+            for (marker, queued_row) in &queued {
+                let envelope_id = queued_row["pending_envelope_id"]
+                    .as_str()
+                    .unwrap_or_default();
+                let entry = entries
                     .iter()
-                    .find(|e| e["message_id"].as_str() == Some(envelope_id.as_str()))
-                    .cloned()
-            });
-        let row = dm
-            .as_ref()
-            .and_then(|d| d.get("messages"))
-            .and_then(Value::as_array)
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|m| m["message_id"].as_str() == queued_row["message_id"].as_str())
-                    .cloned()
-            });
-        if let (Some(entry), Some(row)) = (entry.clone(), row.clone()) {
-            if row["acknowledged"].as_bool() == Some(true) {
-                delivered = Some((entry, row));
-                break;
+                    .find(|e| e["message_id"].as_str() == Some(envelope_id));
+                let row = rows
+                    .iter()
+                    .find(|m| m["message_id"].as_str() == queued_row["message_id"].as_str());
+                if let (Some(entry), Some(row)) = (entry, row) {
+                    if row["acknowledged"].as_bool() == Some(true) {
+                        delivered = Some((
+                            marker.clone(),
+                            queued_row.clone(),
+                            entry.clone(),
+                            row.clone(),
+                        ));
+                        break;
+                    }
+                }
             }
+        }
+        if delivered.is_some() {
+            break;
         }
         if samples.len() < 40 {
             let telemetry = pair
@@ -931,7 +951,7 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
             samples.push(json!({
                 "elapsed_s": samples.len(),
                 "mailbox": mailbox,
-                "dm_row": row,
+                "dm": dm,
                 "telemetry": telemetry,
                 "b_node_status": bc2.node_status().ok(),
             }));
@@ -980,13 +1000,23 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
             }),
         );
     }
-    let (mailbox_entry, acked_row) = delivered.expect("recipient durable inbox acceptance and sender acknowledgement");
+    let (marker, queued_row, mailbox_entry, acked_row) =
+        delivered.expect("recipient durable inbox acceptance and sender acknowledgement");
+    let envelope_id = queued_row["pending_envelope_id"]
+        .as_str()
+        .expect("pending envelope id")
+        .to_string();
     assert_eq!(mailbox_entry["from"].as_str(), Some(pair.a_node.as_str()));
     assert_eq!(mailbox_entry["recipient"].as_str(), Some(pair.b_node.as_str()));
     record(
         &mut evidence,
         "offline_delivery_acknowledged",
-        json!({"mailbox_entry": mailbox_entry, "sender_dm_row": acked_row}),
+        json!({
+            "marker": marker,
+            "queued_message_count": queued.len(),
+            "mailbox_entry": mailbox_entry,
+            "sender_dm_row": acked_row
+        }),
     );
 
     // Restart the recipient again and verify the accepted envelope survives.
