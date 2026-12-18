@@ -159,9 +159,19 @@ CI lane: `.github/workflows/tests.yaml` `peer-integration` now runs the
 two-process message/file/reopen and secure-tunnel acceptance tests explicitly
 (`--ignored --exact`), and uploads both evidence files. The offline relay
 reproducer and the mixed-version fixture are excluded from the required lane
-(flaky production race / missing provenance-verified old binary). No new CI
-run was observed; the previously observed run `49440622522` failed at
-"Verify signed bidirectional chat and durable deduplication".
+(flaky production race / missing provenance-verified old binary). The branch
+`wt/t_9ddb8ec5` was pushed to `origin` at `6f8a850ca` and the `Beta Rust`
+workflow was dispatched as observed run
+`50195160726` (`https://github.com/dmahony/boru/actions/runs/50195160726`).
+Observed result: **FAIL** — the `Peer integration` job failed at step 4
+(`cargo test --locked --test test_peer_chat_e2e --features net,test-utils`)
+because `RUSTFLAGS=-Dwarnings` turned pre-existing dead-code warnings in
+`boru-core` bin `boru` into 250 compile errors (exit 101); all later steps,
+including the new app-process acceptance steps, were skipped. The
+`Tests (ubuntu-latest, beta, none)` job also failed at `build tests`. The
+previous observed run `49440622522` failed at the same peer-integration step.
+No green CI run exists; VM evidence below is the only observed run evidence
+for the new acceptance tests.
 
 Absence of a control is never reported as a pass.
 
