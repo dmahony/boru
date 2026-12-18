@@ -63,14 +63,18 @@ jobs:
       run: cargo test --locked --features gui --test test_app_process_harness
     - name: Build the Iced binary for the live acceptance test
       run: cargo build --locked --features gui --bin boru
-    - name: Run the real two-process acceptance test on a private Xvfb
-      run: BORU_BIN="$PWD/target/debug/boru" BORU_EVIDENCE="$PWD/tests/artifacts/ci-two-peer-acceptance.json" cargo test --locked --features gui --test test_two_peer_acceptance -- --ignored --nocapture --test-threads=1
+    - name: Run the real two-process message/file/reopen acceptance test on a private Xvfb
+      run: BORU_BIN="$PWD/target/debug/boru" BORU_EVIDENCE="$PWD/tests/artifacts/ci-two-peer-acceptance.json" cargo test --locked --features gui --test test_two_peer_acceptance -- --ignored --exact --nocapture --test-threads=1 two_iced_processes_exchange_message_and_file_with_reopen
+    - name: Run the real two-process secure tunnel acceptance test on a private Xvfb
+      run: BORU_BIN="$PWD/target/debug/boru" BORU_EVIDENCE="$PWD/tests/artifacts/ci-secure-tunnel-acceptance.json" cargo test --locked --features gui --test test_two_peer_acceptance -- --ignored --exact --nocapture --test-threads=1 two_iced_processes_secure_tunnel_bytes_and_state
     - name: Upload the two-process acceptance evidence
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: two-peer-acceptance-evidence
-        path: tests/artifacts/ci-two-peer-acceptance.json
+        path: |
+          tests/artifacts/ci-two-peer-acceptance.json
+          tests/artifacts/ci-secure-tunnel-acceptance.json
         if-no-files-found: warn
     - name: Verify the Iced frontend still builds
       run: cargo check --locked --features gui --bin boru

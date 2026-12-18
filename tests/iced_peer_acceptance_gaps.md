@@ -23,7 +23,27 @@ Harness and controls in this worktree:
   local identity).
 - `src/bin/boru/mcp_server.rs::handle_get_iced_state` — publishes the live
   snapshot's `active_screen`, `active_room`, `conversation_count`,
-  `neighbor_count`, `direct_peer_count` (read-only).
+  `neighbor_count`, `direct_peer_count`, plus the tunnel projections
+  `shared_tunnels`, `received_tunnels`, and `pending_tunnel_request_ids`
+  (read-only; no capability or key material).
+- `src/bin/boru/mcp_server.rs::boru_get_friend_status` — read-only view of the
+  persisted friend records (relationship, mailbox key presence/identity,
+  direct conversation topic, known address count).
+- `src/bin/boru/mcp_server.rs::boru_get_dm_status` — read-only view of the
+  durable direct-message rows for one peer conversation: plaintext, message id,
+  acknowledgement flag, pending mailbox envelope id, and the sender outbox row
+  (`status`, `attempts`, `last_error_code`, `next_attempt_at_ms`) via
+  `src/storage/conversation.rs::outbox_row_for_observer`.
+- `src/bin/boru/mcp_server.rs::boru_get_mailbox_status` — read-only view of the
+  durable recipient `MailboxStore` (accepted envelope ids, sender, recipient,
+  created-at, version). Loads from the isolated data directory without
+  mutating or persisting it.
+- `src/diagnostics/gui.rs::GuiTestCommand` tunnel controls —
+  `TestShareTunnel`, `TestAcceptTunnelRequest`, `TestDisconnectReceivedTunnel`,
+  `TestStopSharingTunnel`, dispatched to the production
+  `ConfirmShareLocalService` / `AcceptTunnelRequest` /
+  `DisconnectReceivedTunnel` / `StopSharingTunnel` handlers; identifiers and
+  the non-zero port are validated before dispatch.
 
 ## Verified: Iced → Iced direct-topic message
 
@@ -109,12 +129,37 @@ observing the live Iced snapshot (`boru_get_iced_state`) instead.
 | Iced→Iced sender-side protocol ACK | NOT VERIFIED | `AckReceived` exists only on the mailbox/outbox path (`src/store/outbox.rs::mark_acked` ← `src/bin/boru/app/chat.rs` `InboxEvent::AckReceived` ← `Storage::process_outgoing_ack`). The direct-topic composer path (`src/application_commands.rs::send_message` → `src/application_service.rs::ConversationApplicationService::send_text`) broadcasts over gossip and records no `AckReceived`. No registered control queues a `/whisper` DM to the durable outbox when the peer is reachable. |
 | Iced→Iced file transfer | VERIFIED | Share/grant/catalogue/download + `boru_get_download_status` complete with matching byte count and content hash + reopen readback. |
 | Iced→Iced sender-visible file ACK | NOT VERIFIED | `src/file_offer_protocol.rs::FileOfferCompletion` is sender→receiver, `FileOfferResponse` is Header/Error; no reverse signed ACK is exposed by any registered observer. |
-| Offline relay / mailbox across app processes | NOT VERIFIED | Missing the only push-button route into the durable outbox: the `/whisper` branch (`src/bin/boru/app/chat.rs`) queues an outbox entry only when `WhisperHandle::send_dm` fails *and* the friend record carries a mailbox key. With the recipient process stopped, `boru_get_outbox_status` reported `queued_count = 0`, so no mailbox envelope/ACK was produced. Also missing: a recipient inbox/ack observer (`InboxEvent::AckReceived` is internal to the Iced update loop) and a reconnect control for the stopped peer. Adding that sender-side production control is outside this card's scope. |
-| Companion app-process pairing/relay | NOT VERIFIED | `tests/companion_protocol_compat.rs` covers the wire protocol only. There is no app-process pairing/registration/request control and no persisted companion-sequence observer, so two running app processes cannot be driven through a companion session. |
-| Secure tunnel across app processes | NOT VERIFIED | `tests/tunnel_reconnect.rs` covers core tunnel APIs. No app-process command exists to create/enrol/accept/open a tunnel or to read back persisted enrolment; `desktop/src-tauri/src/tunnel_ipc.rs` has no external-process IPC client in this harness and the Iced actions expose no rendezvous/readback. |
-| Tauri→Tauri DM and file | NOT VERIFIED | `desktop/src-tauri/src/lib.rs::send_message` broadcasts room gossip; `invoke_handler!` has no recipient-directed DM/ACK or peer file offer/accept/download command; the `media_*` commands stage/read IPC bytes only. No shared desktop process harness exists. |
-| Tauri→Iced and Iced→Tauri | NOT VERIFIED | Each direction requires the missing Tauri process controls/observers above. |
+| Offline relay / mailbox across app processes | FLAKY (2 pass / 3 fail) — NOT VERIFIED | Controls/observers now exist (stop recipient → `/whisper` durable enqueue → restart recipient → `boru_get_mailbox_status` entry → `boru_get_dm_status` ack → reopen readback). Two DEBSRV runs completed every step (10:12 and 10:26 evidence). Three runs failed at the sender-ack step with the recipient entry already durable: the inbox sender (`src/inbox.rs::send_deliver` / `send_ack`) drops its QUIC connection right after writing, while the recipient's `InboxProtocol::accept` runs the `authorization_fn` SQLite friend lookup before `accept_bi`; on loopback the close arrives first (observed `conn::closed ApplicationClosed code 0` ~2 ms after `router.accept`, no `AckReceived`), so the payload/ACK is lost. Outbox retries eventually win the race. This is a production networking defect (out of this card's scope); the test remains a reproducer and is excluded from the required CI gate. |
+| Companion app-process pairing/relay | NOT VERIFIED | `tests/companion_protocol_compat.rs` covers the wire protocol only. Production app wiring is missing: `src/bin/boru/main.rs:1289` constructs `CompanionProtocolHandler::new(CompanionPolicy::new(), COMPANION_DEFAULT_ENABLED=false)` with no `with_link_manager`/`with_store`, and the Iced companion UI (`AppMessage::ToggleCompanion`/`CompanionLinkDevice`/… in `src/bin/boru/app/settings.rs`) only mutates local settings state (`companion_enabled`, `companion_qr`) without registering invitations, claims, or approvals with the handler. No production app-process pairing control or persisted companion-sequence observer exists. |
+| Secure tunnel across app processes | VERIFIED (live bytes + state readback); restart durability NOT VERIFIED | `two_iced_processes_secure_tunnel_bytes_and_state` on DEBSRV (2026-12-18, 6.18 s, `brt063-tunnel-evidence.json`): two real Iced peers, friend accept, A shares a loopback echo target through `ConfirmShareLocalService`, B observes the offer in `received_tunnels` (no capability material), accepts via `TestAcceptTunnelRequest` → listener `127.0.0.1:33785` connected, bytes round-trip through the tunnel (30-byte marker echoed), A snapshot shows `status: Connected`, `active_connections: 1`, cleanup disconnects/stops both sides, reopen readback shows empty in-memory tunnel state. Iced tunnel definitions and received offers are in-memory only, so restart durability is NOT VERIFIED. |
+| Tauri→Tauri DM and file | NOT VERIFIED | `desktop/src-tauri/src/lib.rs::send_message` broadcasts room gossip; `invoke_handler!` has no recipient-directed DM/ACK or peer file offer/accept/download command; the `media_*` commands stage/read IPC bytes only. |
+| Tauri→Iced and Iced→Tauri | NOT VERIFIED | Each direction requires the missing Tauri process DM/file controls above; only the Tauri readiness/snapshot/event-cursor process slice is verified. |
+| Tauri real-process readiness/snapshot/event cursor | VERIFIED (separate processes) | `scripts/tauri_diagnostics_acceptance.py` on DEBSRV (2026-12-18, `brt063-tauri-evidence.json`, application sha256 `9de5b788…`): two isolated `boru-desktop --features diagnostics-test` processes under `tauri-driver` + `WebKitWebDriver` with distinct temporary profiles and fresh 256-bit per-process tokens. Missing/empty/wrong token rejected; `create_identity` produced distinct 64-hex identities; authenticated `test_diagnostics_ping` → `ok`; `test_diagnostics_snapshot` returned cursor `{epoch, revision}`; bounded `test_diagnostics_replay_ui_events` accepted `limit: 64` and rejected `0`/`257`; sessions/profiles/drivers cleaned up. This slice does not cover DM/file workflows. |
 | Mixed-version application executables | FIXTURE ADDED; NOT RUN | `old_and_new_iced_executables_exchange_message_and_file_with_reopen` in `tests/test_two_peer_acceptance.rs` requires explicit `BORU_OLD_BIN`, `BORU_NEW_BIN`, `BORU_OLD_REVISION`, and `BORU_NEW_REVISION`; it asserts distinct declared revisions and SHA-256 hashes before launching old A/new B and reopening B with the new executable. No earlier build with verified source-revision provenance was available on DEBSRV; existing leftover binaries have no trustworthy source-revision mapping. Do not treat the fixture or same-version run as mixed-version evidence. |
+
+## Continuation checkpoint (DEBSRV, 2026-12-18)
+
+Binary: `/media/4TBA/boru-build/work-target-3/debug/boru` sha256
+`dc00320f4cace5671f34cfc076ffd315ef9d00548652824c2d09bf145f51316d`.
+
+| Command | Result |
+|---|---|
+| `rb test --locked --features gui --test test_two_peer_acceptance --no-run` | PASS — all live fixtures compile (including the mixed-version fixture). |
+| `rb test --locked --features gui --test test_app_process_harness` | 6 passed, 0 failed. |
+| `rb test --locked --features gui --lib -- diagnostics::tests::test_gui_test_command_json_roundtrip diagnostics::tests::test_tunnel_test_actions_validate_identifiers_and_port diagnostics::tests::test_friend_request_test_actions_validate_real_and_unsafe_ids` | 3 passed, 0 failed (tunnel command round-trip, zero-port/unsafe-id rejection). |
+| `rb test --locked --features gui --test test_security` | 8 passed, 0 failed (snapshot still carries no secret fields). |
+| DEBSRV `two_iced_processes_secure_tunnel_bytes_and_state --ignored --exact` | **1 passed, 0 failed (6.18 s)** — see tunnel row. Evidence `/media/4TBA/boru-build/brt063-tunnel-evidence.json`. |
+| DEBSRV `two_iced_processes_offline_relay_mailbox_ack_with_reopen --ignored --exact` | **2 pass / 3 fail** — see offline relay row for root cause and evidence paths. |
+| DEBSRV `scripts/tauri_diagnostics_acceptance.py` (two isolated Tauri processes) | **PASS** — evidence `/media/4TBA/boru-build/brt063-tauri-evidence.json`. |
+| `git diff --check` | clean. |
+
+CI lane: `.github/workflows/tests.yaml` `peer-integration` now runs the
+two-process message/file/reopen and secure-tunnel acceptance tests explicitly
+(`--ignored --exact`), and uploads both evidence files. The offline relay
+reproducer and the mixed-version fixture are excluded from the required lane
+(flaky production race / missing provenance-verified old binary). No new CI
+run was observed; the previously observed run `49440622522` failed at
+"Verify signed bidirectional chat and durable deduplication".
 
 Absence of a control is never reported as a pass.
 
