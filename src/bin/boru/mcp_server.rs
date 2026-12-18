@@ -343,6 +343,9 @@ pub struct McpAppState {
     /// Directory where completed downloads are written by
     /// `boru_download_file`.
     pub downloads_dir: Option<std::path::PathBuf>,
+    /// Isolated application data directory (read-only observer scope for
+    /// friend records and the durable mailbox store).
+    pub data_dir: std::path::PathBuf,
     /// Public-room advertisements loaded from and persisted to SQLite.
     pub directory_store: Arc<Mutex<DirectoryStore>>,
     /// Shared gossip sender for the directory topic.
@@ -556,6 +559,9 @@ async fn handle_request(req: &JsonRpcRequest, state: &McpAppState) -> JsonRpcRes
         // ── Richer message-delivery diagnostics (message store / outbox / telemetry) ──
         "boru_get_message_store" => handle_get_message_store(req, state),
         "boru_get_outbox_status" => handle_get_outbox_status(req, state),
+        "boru_get_friend_status" => handle_get_friend_status(state),
+        "boru_get_dm_status" => handle_get_dm_status(req, state),
+        "boru_get_mailbox_status" => handle_get_mailbox_status(state),
         "boru_get_delivery_telemetry" => handle_get_delivery_telemetry(req, state),
         "boru_wait_for_message_delivery" => handle_wait_for_message_delivery(req, state).await,
 
@@ -3275,6 +3281,10 @@ fn handle_get_iced_state(state: &McpAppState) -> Result<Value, String> {
         payload["neighbor_count"] = serde_json::json!(snapshot.neighbor_count);
         payload["direct_peer_count"] = serde_json::json!(snapshot.direct_peer_count);
         payload["dashboard"] = serde_json::json!(snapshot.dashboard);
+        payload["shared_tunnels"] = serde_json::json!(snapshot.shared_tunnels);
+        payload["received_tunnels"] = serde_json::json!(snapshot.received_tunnels);
+        payload["pending_tunnel_request_ids"] =
+            serde_json::json!(snapshot.pending_tunnel_request_ids);
     }
     Ok(payload)
 }
@@ -3558,6 +3568,151 @@ fn handle_get_outbox_status(req: &JsonRpcRequest, state: &McpAppState) -> Result
             "topic_member_count": topic_member_count,
             "active_room_count": active_room_count,
         },
+    }))
+}
+
+/// `boru_get_friend_status` — read-only view of the persisted friend records:
+/// relationship state and whether an authenticated mailbox key is stored.
+fn handle_get_friend_status(state: &McpAppState) -> Result<Value, String> {
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        "Storage not available. Friend status requires persistent storage.".to_string()
+    })?;
+    let friends = boru_core::friends::FriendsStore::load_from_sqlite(storage, &state.data_dir);
+    let mut entries: Vec<Value> = friends
+        .iter()
+        .map(|(id, record)| {
+            serde_json::json!({
+                "friend_id": id.as_str(),
+                "relationship": record.relationship,
+                "mailbox_key_present": record.mailbox_public_key.is_some(),
+                "mailbox_key_identity": record
+                    .mailbox_public_key
+                    .map(|mailbox| mailbox.identity.to_string()),
+                "direct_conversation_topic": record
+                    .direct_conversation
+                    .as_ref()
+                    .map(|conversation| hex::encode(conversation.topic.as_bytes())),
+                "known_addr_count": record.known_addrs.len(),
+            })
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        a.get("friend_id")
+            .and_then(Value::as_str)
+            .cmp(&b.get("friend_id").and_then(Value::as_str))
+    });
+    Ok(serde_json::json!({
+        "node_id": state.node_id,
+        "friend_count": entries.len(),
+        "friends": entries,
+    }))
+}
+
+/// `boru_get_dm_status` — read-only view of the durable direct-message rows
+/// for one peer conversation: plaintext, logical message id, whether a signed
+/// recipient acknowledgement has been committed, and the pending mailbox
+/// envelope id when the message is still awaiting delivery.
+fn handle_get_dm_status(req: &JsonRpcRequest, state: &McpAppState) -> Result<Value, String> {
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        "Storage not available. DM status requires persistent storage.".to_string()
+    })?;
+    let limit = req
+        .params
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50)
+        .clamp(1, 200) as u32;
+    let peer_id = req
+        .params
+        .get("peer_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing required argument: peer_id".to_string())?;
+    validate_bounded(peer_id, MAX_PEER_ID_LEN, "peer_id")?;
+    validate_no_control_chars(peer_id, "peer_id")?;
+    let peer_pk: iroh::PublicKey = peer_id
+        .parse()
+        .map_err(|e| format!("Invalid peer_id '{peer_id}': {e}"))?;
+    let local_pk = state.secret_key.public();
+    let conversation_id = *boru_core::contact::direct_topic(&local_pk, &peer_pk).as_bytes();
+    let rows = storage
+        .list_dm_messages(conversation_id, 0, Some(limit))
+        .map_err(|e| format!("Failed to read DM messages: {e}"))?;
+    let mut messages = Vec::with_capacity(rows.len());
+    for row in rows {
+        let acknowledged = storage.dm_acknowledged(&row.message_id).unwrap_or(false);
+        let pending_envelope_id = storage
+            .get_dm_outbox(&row.message_id)
+            .ok()
+            .flatten()
+            .map(|outbox| outbox.envelope.message_id());
+        let delivery_outbox = storage
+            .outbox_row_for_observer(&row.message_id, row.recipient)
+            .ok()
+            .flatten()
+            .map(|outbox| {
+                serde_json::json!({
+                    "status": outbox.status as u8,
+                    "attempts": outbox.attempts,
+                    "next_attempt_at_ms": outbox.next_attempt_at_ms,
+                    "last_error_code": outbox.last_error_code,
+                    "last_attempt_at_ms": outbox.last_attempt_at_ms,
+                    "locked_until_ms": outbox.locked_until_ms,
+                })
+            });
+        messages.push(serde_json::json!({
+            "message_id": hex::encode(row.message_id),
+            "sender": row.sender.to_string(),
+            "recipient": row.recipient.to_string(),
+            "sequence": row.sequence,
+            "plaintext": String::from_utf8_lossy(&row.plaintext),
+            "created_at_ms": row.created_at_ms,
+            "acknowledged": acknowledged,
+            "pending_envelope_id": pending_envelope_id,
+            "delivery_outbox": delivery_outbox,
+        }));
+    }
+    Ok(serde_json::json!({
+        "node_id": state.node_id,
+        "peer_id": peer_id,
+        "conversation_id": hex::encode(conversation_id),
+        "message_count": messages.len(),
+        "messages": messages,
+    }))
+}
+
+/// `boru_get_mailbox_status` — read-only view of the durable recipient
+/// mailbox store: accepted incoming envelope ids, senders, and timestamps.
+/// Never mutates or persists the store.
+fn handle_get_mailbox_status(state: &McpAppState) -> Result<Value, String> {
+    let loaded = boru_core::mailbox::MailboxStore::load(&state.data_dir)
+        .map_err(|e| format!("Failed to load mailbox store: {e}"))?;
+    let Some(mut store) = loaded else {
+        return Ok(serde_json::json!({
+            "node_id": state.node_id,
+            "entry_count": 0,
+            "entries": [],
+        }));
+    };
+    let pending = store
+        .pending()
+        .map_err(|e| format!("Failed to read mailbox store: {e}"))?;
+    let entries: Vec<Value> = pending
+        .iter()
+        .take(100)
+        .map(|envelope| {
+            serde_json::json!({
+                "message_id": envelope.message_id(),
+                "from": envelope.from().to_string(),
+                "recipient": envelope.recipient().identity.to_string(),
+                "created_at_ms": envelope.created_at(),
+                "version": envelope.version(),
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "node_id": state.node_id,
+        "entry_count": entries.len(),
+        "entries": entries,
     }))
 }
 
@@ -6275,6 +6430,7 @@ mod tests {
                 boru_core::directory::DirectoryStore::new(),
             )),
             directory_sender: Arc::new(std::sync::Mutex::new(None)),
+            data_dir: std::path::PathBuf::new(),
         };
         (state, gossip_rx)
     }
@@ -7097,6 +7253,7 @@ mod tests {
                 boru_core::directory::DirectoryStore::new(),
             )),
             directory_sender: Arc::new(std::sync::Mutex::new(None)),
+            data_dir: std::path::PathBuf::new(),
         };
 
         let result = spawn_mcp_server(config, state).await;
@@ -7164,6 +7321,7 @@ mod tests {
                 boru_core::directory::DirectoryStore::new(),
             )),
             directory_sender: Arc::new(std::sync::Mutex::new(None)),
+            data_dir: std::path::PathBuf::new(),
         };
 
         let result = spawn_mcp_server(config, state).await;
@@ -7683,6 +7841,7 @@ mod tests {
                 boru_core::directory::DirectoryStore::new(),
             )),
             directory_sender: Arc::new(std::sync::Mutex::new(None)),
+            data_dir: std::path::PathBuf::new(),
         };
         (state, gossip_rx, peer_pk, hash_hex, content.len() as u64, downloads_dir)
     }
@@ -8144,6 +8303,9 @@ mod tests {
                     occurred_at_ms: 1000,
                 }],
             }),
+            shared_tunnels: Vec::new(),
+            received_tunnels: Vec::new(),
+            pending_tunnel_request_ids: Vec::new(),
             timestamp: chrono::Utc::now(),
         });
         state.gui_state_rx = Some(tx.subscribe());

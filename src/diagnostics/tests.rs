@@ -1732,6 +1732,9 @@ fn test_snapshot(
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: Utc::now(),
     }
 }
@@ -2506,6 +2509,21 @@ fn test_gui_test_command_json_roundtrip() {
         TestOpenFriendChat {
             peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
         },
+        TestShareTunnel {
+            peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
+            port: 45035,
+            service_name: "test-echo".into(),
+            is_http: true,
+        },
+        TestAcceptTunnelRequest {
+            tunnel_id: "a4c7de0b98dd1080a563f4971037d3671559f1d61d7ab94026d34629025ce74a".into(),
+        },
+        TestDisconnectReceivedTunnel {
+            tunnel_id: "a4c7de0b98dd1080a563f4971037d3671559f1d61d7ab94026d34629025ce74a".into(),
+        },
+        TestStopSharingTunnel {
+            tunnel_id: "a4c7de0b98dd1080a563f4971037d3671559f1d61d7ab94026d34629025ce74a".into(),
+        },
         OpenSettings,
         CloseDialog,
         SetComposerText {
@@ -2584,6 +2602,42 @@ fn test_friend_request_test_actions_validate_real_and_unsafe_ids() {
         peer_id: "../etc/passwd".into(),
     };
     assert!(bad.validate().is_err(), "unsafe peer id must be rejected");
+}
+
+#[test]
+fn test_tunnel_test_actions_validate_identifiers_and_port() {
+    let ok = GuiTestCommand::TestShareTunnel {
+        peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
+        port: 45035,
+        service_name: "test-echo".into(),
+        is_http: false,
+    };
+    assert!(ok.validate().is_ok(), "hex peer id and non-zero port validate");
+
+    let zero_port = GuiTestCommand::TestShareTunnel {
+        peer_id: "897a35db901cb7161da02e34cfb8fbf00f4b49409ad5b12f83b8a17442416fc2".into(),
+        port: 0,
+        service_name: "test-echo".into(),
+        is_http: false,
+    };
+    assert!(zero_port.validate().is_err(), "zero port must be rejected");
+
+    for bad in ["../etc/passwd", "id with space", "id\ncontrol"] {
+        let share = GuiTestCommand::TestShareTunnel {
+            peer_id: bad.into(),
+            port: 45035,
+            service_name: "test-echo".into(),
+            is_http: false,
+        };
+        assert!(share.validate().is_err(), "unsafe peer id {bad:?} must be rejected");
+        for cmd in [
+            GuiTestCommand::TestAcceptTunnelRequest { tunnel_id: bad.into() },
+            GuiTestCommand::TestDisconnectReceivedTunnel { tunnel_id: bad.into() },
+            GuiTestCommand::TestStopSharingTunnel { tunnel_id: bad.into() },
+        ] {
+            assert!(cmd.validate().is_err(), "unsafe tunnel id {bad:?} must be rejected");
+        }
+    }
 }
 
 #[test]
@@ -3414,6 +3468,9 @@ fn test_evaluate_wait_condition_screen_is_matches() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: chrono::Utc::now(),
     };
     let journal = IcedMessageJournal::new();
@@ -3444,6 +3501,9 @@ fn test_evaluate_wait_condition_screen_is_no_match() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: chrono::Utc::now(),
     };
     let journal = IcedMessageJournal::new();
@@ -3472,6 +3532,9 @@ fn test_evaluate_wait_condition_peer_visible_matches() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: chrono::Utc::now(),
     };
     let journal = IcedMessageJournal::new();
@@ -3502,6 +3565,9 @@ fn test_evaluate_wait_condition_gui_revision_at_least() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: chrono::Utc::now(),
     };
     let journal = IcedMessageJournal::with_capacity(10);
@@ -3596,6 +3662,9 @@ fn test_iced_state_snapshot_no_secrets() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: chrono::Utc::now(),
     };
     let json = serde_json::to_string(&snapshot).unwrap();

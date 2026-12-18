@@ -229,6 +229,70 @@ impl McpClient {
             json!({"download_id": download_id}),
         )
     }
+    /// Read-only live Iced snapshot (includes tunnel projections).
+    pub fn iced_state(&self) -> Result<Value, String> {
+        self.call("boru_get_iced_state", json!({}))
+    }
+    /// Read-only persisted friend records (relationship + mailbox key presence).
+    pub fn friend_status(&self) -> Result<Value, String> {
+        self.call("boru_get_friend_status", json!({}))
+    }
+    /// Read-only durable direct-message rows and acknowledgement state for a peer.
+    pub fn dm_status(&self, peer_id: &str, limit: u64) -> Result<Value, String> {
+        self.call(
+            "boru_get_dm_status",
+            json!({"peer_id": peer_id, "limit": limit}),
+        )
+    }
+    /// Read-only durable recipient mailbox store view.
+    pub fn mailbox_status(&self) -> Result<Value, String> {
+        self.call("boru_get_mailbox_status", json!({}))
+    }
+    /// Queue the normal share-local-service tunnel flow for a friend.
+    pub fn share_tunnel(
+        &self,
+        peer_id: &str,
+        port: u16,
+        service_name: &str,
+        is_http: bool,
+        key: &str,
+    ) -> Result<Value, String> {
+        self.action(
+            json!({
+                "command": "test_share_tunnel",
+                "peer_id": peer_id,
+                "port": port,
+                "service_name": service_name,
+                "is_http": is_http
+            }),
+            key,
+        )
+    }
+    /// Accept a received tunnel request (binds the loopback listener).
+    pub fn accept_tunnel_request(&self, tunnel_id: &str, key: &str) -> Result<Value, String> {
+        self.action(
+            json!({"command": "test_accept_tunnel_request", "tunnel_id": tunnel_id}),
+            key,
+        )
+    }
+    /// Disconnect a received tunnel listener.
+    pub fn disconnect_received_tunnel(
+        &self,
+        tunnel_id: &str,
+        key: &str,
+    ) -> Result<Value, String> {
+        self.action(
+            json!({"command": "test_disconnect_received_tunnel", "tunnel_id": tunnel_id}),
+            key,
+        )
+    }
+    /// Revoke and terminate an owned tunnel.
+    pub fn stop_sharing_tunnel(&self, tunnel_id: &str, key: &str) -> Result<Value, String> {
+        self.action(
+            json!({"command": "test_stop_sharing_tunnel", "tunnel_id": tunnel_id}),
+            key,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

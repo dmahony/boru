@@ -1873,6 +1873,9 @@ fn main() -> Result<()> {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
         timestamp: chrono::Utc::now(),
     });
 
@@ -1944,6 +1947,7 @@ fn main() -> Result<()> {
                 .ok(),
             blob_store: Some(blob_store.clone().into()),
             downloads_dir: Some(data_dir.clone()),
+            data_dir: data_dir.clone(),
             peer_lookup: Some(memory_lookup.clone()),
             directory_store: shared_directory_store.clone(),
             directory_sender: mcp_directory_sender,

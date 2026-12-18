@@ -39,6 +39,10 @@ fn test_iced_state_snapshot_serialization_no_secrets() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
+        pending_friend_request_ids: Vec::new(),
         timestamp: Utc::now(),
     };
 
@@ -203,6 +207,10 @@ fn test_iced_state_snapshot_has_no_secret_fields() {
         dialog_open: false,
         unread_count: 0,
         dashboard: None,
+        shared_tunnels: Vec::new(),
+        received_tunnels: Vec::new(),
+        pending_tunnel_request_ids: Vec::new(),
+        pending_friend_request_ids: Vec::new(),
         timestamp: Utc::now(),
     };
     // Compile-time check: these should be the only fields allowed.

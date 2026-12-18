@@ -9722,6 +9722,45 @@ impl IcedChat {
                 || self.help_overlay.visible(),
             unread_count: 0,
             dashboard: self.build_dashboard_snapshot(),
+            shared_tunnels: self
+                .tunnel_service
+                .list_tunnels()
+                .into_iter()
+                .map(|tunnel| {
+                    let target = match tunnel.target {
+                        boru_core::tunnel::service::TunnelTarget::Tcp { host, port } => {
+                            format!("{host}:{port}")
+                        }
+                    };
+                    boru_core::diagnostics::TunnelSummary {
+                        tunnel_id: hex::encode(tunnel.id.0),
+                        target,
+                        status: tunnel.status.label().to_string(),
+                        allowed_peer: tunnel.allowed_peer.to_string(),
+                        expires_at_ms: tunnel.expires_at_ms,
+                        active_connections: tunnel.active_connections,
+                    }
+                })
+                .collect(),
+            received_tunnels: self
+                .tunnels_state
+                .received_tunnels
+                .iter()
+                .map(|(tunnel_id, state)| boru_core::diagnostics::ReceivedTunnelSummary {
+                    tunnel_id: hex::encode(tunnel_id.0),
+                    sharer: state.sharer.to_string(),
+                    service_name: state.offer.service_name.clone(),
+                    is_http: state.offer.is_http,
+                    connected: state.connected,
+                    local_addr: state.local_addr.map(|addr| addr.to_string()),
+                })
+                .collect(),
+            pending_tunnel_request_ids: self
+                .tunnels_state
+                .tunnel_requests
+                .iter()
+                .map(|request| request.tunnel_id.clone())
+                .collect(),
             timestamp: chrono::Utc::now(),
         };
 
@@ -9745,6 +9784,9 @@ impl IcedChat {
                 && last.dialog_open == snapshot.dialog_open
                 && last.unread_count == snapshot.unread_count
                 && last.dashboard == snapshot.dashboard
+                && last.shared_tunnels == snapshot.shared_tunnels
+                && last.received_tunnels == snapshot.received_tunnels
+                && last.pending_tunnel_request_ids == snapshot.pending_tunnel_request_ids
             {
                 return; // No meaningful change — skip publish.
             }
@@ -12411,6 +12453,85 @@ impl IcedChat {
                         .gui_action_history
                         .set_state(&action_id, GuiActionState::AppMessageQueued);
                     return iced::Task::done(AppMessage::OpenFriendChat(peer));
+                }
+
+                if let GuiTestCommand::TestShareTunnel {
+                    peer_id,
+                    port,
+                    service_name,
+                    is_http,
+                } = &command
+                {
+                    let peer = match peer_id.parse::<PublicKey>() {
+                        Ok(peer) => peer,
+                        Err(error) => {
+                            let _ = self.gui_action_history.set_error(
+                                &action_id,
+                                GuiActionError::new(
+                                    GuiActionErrorCode::InvalidArgument,
+                                    format!("Invalid peer_id: {error}"),
+                                ),
+                            );
+                            let _ = self
+                                .gui_action_history
+                                .set_state(&action_id, GuiActionState::Rejected);
+                            return iced::Task::none();
+                        }
+                    };
+                    // Seed the same dialog state the share-local-service form
+                    // owns, then route through the production handler.
+                    self.screen = Screen::FriendProfile(peer);
+                    self.friend_profile_menu_open = false;
+                    self.tunnels_state.share_local_service_open = true;
+                    self.tunnels_state.share_service_name = service_name.clone();
+                    self.tunnels_state.share_service_port = port.to_string();
+                    self.tunnels_state.share_service_expiry =
+                        boru_core::tunnel::service::TunnelDuration::OneHour;
+                    self.tunnels_state.share_service_is_http = *is_http;
+                    self.tunnels_state.share_service_submitting = false;
+                    self.tunnels_state.share_service_error = None;
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::ConfirmShareLocalService);
+                }
+                if let GuiTestCommand::TestAcceptTunnelRequest { tunnel_id } = &command {
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::AcceptTunnelRequest(tunnel_id.clone()));
+                }
+                if let GuiTestCommand::TestDisconnectReceivedTunnel { tunnel_id }
+                | GuiTestCommand::TestStopSharingTunnel { tunnel_id } = &command
+                {
+                    let parsed = hex::decode(tunnel_id)
+                        .ok()
+                        .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
+                        .map(boru_core::tunnel::TunnelId);
+                    let Some(tid) = parsed else {
+                        let _ = self.gui_action_history.set_error(
+                            &action_id,
+                            GuiActionError::new(
+                                GuiActionErrorCode::InvalidArgument,
+                                format!("Invalid tunnel_id: {tunnel_id}"),
+                            ),
+                        );
+                        let _ = self
+                            .gui_action_history
+                            .set_state(&action_id, GuiActionState::Rejected);
+                        return iced::Task::none();
+                    };
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(if matches!(
+                        command,
+                        GuiTestCommand::TestDisconnectReceivedTunnel { .. }
+                    ) {
+                        AppMessage::DisconnectReceivedTunnel(tid)
+                    } else {
+                        AppMessage::StopSharingTunnel(tid)
+                    });
                 }
 
                 if matches!(command, GuiTestCommand::OpenSettings) {
@@ -24844,6 +24965,9 @@ mod tests {
                 dialog_open: false,
                 unread_count: 0,
                 dashboard: None,
+                shared_tunnels: Vec::new(),
+                received_tunnels: Vec::new(),
+                pending_tunnel_request_ids: Vec::new(),
                 timestamp: chrono::Utc::now(),
             })
             .0,
@@ -25041,6 +25165,9 @@ mod tests {
                 dialog_open: false,
                 unread_count: 0,
                 dashboard: None,
+                shared_tunnels: Vec::new(),
+                received_tunnels: Vec::new(),
+                pending_tunnel_request_ids: Vec::new(),
                 timestamp: chrono::Utc::now(),
             })
             .0,

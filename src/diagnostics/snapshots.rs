@@ -219,8 +219,53 @@ pub struct IcedStateSnapshot {
     /// file names, transfer progress, download states, and peer lists —
     /// without needing to parse screenshots.
     pub dashboard: Option<DashboardSnapshot>,
+    /// Owner-side secure tunnels currently registered with the live
+    /// `TunnelService` (read-only projection; no keys or capabilities).
+    #[serde(default)]
+    pub shared_tunnels: Vec<TunnelSummary>,
+    /// Secure-tunnel offers received from friends (receiver-side read-only
+    /// projection of the live app state; no capability material).
+    #[serde(default)]
+    pub received_tunnels: Vec<ReceivedTunnelSummary>,
+    /// Pending incoming tunnel request identifiers (hex tunnel ids).
+    #[serde(default)]
+    pub pending_tunnel_request_ids: Vec<String>,
     /// Wall-clock timestamp of the snapshot.
     pub timestamp: DateTime<Utc>,
+}
+
+/// Display-safe summary of an owner-side secure tunnel.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct TunnelSummary {
+    /// Tunnel identifier as a hex string.
+    pub tunnel_id: String,
+    /// Loopback target as `host:port`.
+    pub target: String,
+    /// Lifecycle label (e.g. `Available`, `Connected`).
+    pub status: String,
+    /// Authorised peer endpoint identity (hex).
+    pub allowed_peer: String,
+    /// Expiry in unix epoch milliseconds.
+    pub expires_at_ms: u64,
+    /// Currently active forwarded connections.
+    pub active_connections: usize,
+}
+
+/// Display-safe summary of a received secure-tunnel offer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ReceivedTunnelSummary {
+    /// Tunnel identifier as a hex string.
+    pub tunnel_id: String,
+    /// Sharer endpoint identity (hex).
+    pub sharer: String,
+    /// Service name advertised by the sharer.
+    pub service_name: String,
+    /// Whether the sharer identified the service as HTTP.
+    pub is_http: bool,
+    /// Whether a local loopback listener is running for this tunnel.
+    pub connected: bool,
+    /// Local loopback listener address once connected.
+    pub local_addr: Option<String>,
 }
 
 /// A compact, serializable view of the File Sharing dashboard state.

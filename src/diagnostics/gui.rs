@@ -1233,6 +1233,34 @@ pub enum GuiTestCommand {
         /// Absolute path to the file to register for sharing.
         path: String,
     },
+    /// Share a local loopback TCP service with a friend as a secure tunnel
+    /// through the normal share-local-service handler.
+    TestShareTunnel {
+        /// Friend public key as a hex string.
+        peer_id: String,
+        /// Local loopback TCP port of the service to share (must be non-zero).
+        port: u16,
+        /// Human-readable service name shown to the friend.
+        service_name: String,
+        /// Whether the sharer identifies the service as HTTP.
+        is_http: bool,
+    },
+    /// Accept a received secure-tunnel request through the normal handler
+    /// (binds the receiver-side loopback listener).
+    TestAcceptTunnelRequest {
+        /// Tunnel identifier as a 64-character hex string.
+        tunnel_id: String,
+    },
+    /// Disconnect a received tunnel listener.
+    TestDisconnectReceivedTunnel {
+        /// Tunnel identifier as a 64-character hex string.
+        tunnel_id: String,
+    },
+    /// Stop sharing (revoke and terminate) an owned tunnel.
+    TestStopSharingTunnel {
+        /// Tunnel identifier as a 64-character hex string.
+        tunnel_id: String,
+    },
     /// Wait for a GUI condition to be satisfied.
     Wait {
         /// The condition to evaluate.
@@ -1395,6 +1423,23 @@ impl GuiTestCommand {
                 Ok(())
             }
             GuiTestCommand::TestShareFile { path } => validate_gui_text(path, "path"),
+            GuiTestCommand::TestShareTunnel {
+                peer_id,
+                port,
+                service_name,
+                ..
+            } => {
+                validate_gui_identifier(peer_id, "peer_id")?;
+                if *port == 0 {
+                    return Err("port must not be zero".to_string());
+                }
+                validate_gui_text(service_name, "service_name")
+            }
+            GuiTestCommand::TestAcceptTunnelRequest { tunnel_id }
+            | GuiTestCommand::TestDisconnectReceivedTunnel { tunnel_id }
+            | GuiTestCommand::TestStopSharingTunnel { tunnel_id } => {
+                validate_gui_identifier(tunnel_id, "tunnel_id")
+            }
             GuiTestCommand::Wait {
                 condition,
                 timeout_ms,
@@ -1542,6 +1587,12 @@ impl GuiTestCommand {
             // completed by the SharedFileAdded handler when registration
             // succeeds.
             GuiTestCommand::TestShareFile { .. } => None,
+            // Tunnel test controls: post-condition depends on live capability
+            // negotiation and tunnel state — observed through the snapshot.
+            GuiTestCommand::TestShareTunnel { .. }
+            | GuiTestCommand::TestAcceptTunnelRequest { .. }
+            | GuiTestCommand::TestDisconnectReceivedTunnel { .. }
+            | GuiTestCommand::TestStopSharingTunnel { .. } => None,
         }
     }
 }

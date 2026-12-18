@@ -1088,6 +1088,34 @@ impl super::Storage {
         .std_context("record attempt")?;
         Ok(())
     }
+    /// Read-only observer for one durable delivery outbox row.
+    ///
+    /// Used by diagnostic/test read APIs to report retry state and the last
+    /// classified failure code without mutating delivery state.
+    pub fn outbox_row_for_observer(
+        &self,
+        msg_id: &MessageId,
+        recipient_device_id: iroh::PublicKey,
+    ) -> Result<Option<OutboxRow>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT msg_id, recipient_device_id, status, attempts,
+                        next_attempt_at_ms, last_error_code, last_attempt_at_ms,
+                        lease_owner, locked_until_ms, expires_at_ms
+                 FROM outbox WHERE msg_id = ?1 AND recipient_device_id = ?2",
+            )
+            .std_context("prepare outbox observer row")?;
+        let mut rows = stmt
+            .query(params![msg_id.as_slice(), recipient_device_id.as_bytes()])
+            .std_context("query outbox observer row")?;
+        let Some(row_ref) = rows.next().std_context("next outbox observer row")? else {
+            return Ok(None);
+        };
+        let row = row_to_outbox(row_ref)?;
+        Ok(Some(row))
+    }
+
     /// Fetch pending messages due for retry.
     ///
     /// Excludes ``Acked``, ``Expired``, and ``Sending`` rows — the latter
