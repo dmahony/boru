@@ -79,20 +79,28 @@ def read_cargo_version() -> tuple[int, int, int]:
 
 
 def update_cargo_version(new_version: str, dry_run: bool = False) -> None:
-    """Replace the version field in Cargo.toml."""
-    text = CARGO_TOML.read_text()
-    new_text = re.sub(
-        r'^version\s*=\s*"[^"]+"',
-        f'version = "{new_version}"',
-        text,
-        count=1,
-        flags=re.MULTILINE,
-    )
-    if dry_run:
-        print(f"  Cargo.toml: version → {new_version}")
-    else:
-        CARGO_TOML.write_text(new_text)
-        print(f"  Cargo.toml: updated to {new_version}")
+    """Update the authoritative version and all derived desktop manifests."""
+    paths = {
+        "Cargo.toml": CARGO_TOML,
+        "desktop/src-tauri/Cargo.toml": REPO_ROOT / "desktop/src-tauri/Cargo.toml",
+    }
+    for label, path in paths.items():
+        text = path.read_text()
+        updated = re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{new_version}"', text, count=1, flags=re.MULTILINE)
+        if dry_run:
+            print(f"  {label}: version → {new_version}")
+        else:
+            path.write_text(updated)
+            print(f"  {label}: updated to {new_version}")
+    for label in ("desktop/package.json", "desktop/src-tauri/tauri.conf.json"):
+        path = REPO_ROOT / label
+        data = json.loads(path.read_text())
+        data["version"] = new_version
+        if dry_run:
+            print(f"  {label}: version → {new_version}")
+        else:
+            path.write_text(json.dumps(data, indent=2) + "\n")
+            print(f"  {label}: updated to {new_version}")
 
 
 # ── State file I/O ──────────────────────────────────────────────────────

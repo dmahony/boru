@@ -33,6 +33,9 @@ jobs:
       # ... because --locked was passed").
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Check version metadata consistency
+        run: python3 scripts/check-version-metadata.py
+
       - name: Check .version-state.json
         id: check_state
         run: |
