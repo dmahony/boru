@@ -6795,9 +6795,40 @@ impl IcedChat {
                                 }
                             }
                             Ok((sender, ContactAction::FriendRequestRejected)) => {
-                                self.outgoing_request_states
-                                    .insert(sender, OutgoingRequestState::Declined);
-                                self.rebuild_join_request_list();
+                                let local_str = self.local_public.to_string();
+                                let sender_str = sender.to_string();
+                                let pending_id = self
+                                    .friend_request_store
+                                    .list_outgoing_by_status(
+                                        &local_str,
+                                        FriendRequestStatus::Pending,
+                                    )
+                                    .into_iter()
+                                    .find(|request| request.recipient == sender_str)
+                                    .map(|request| request.id.clone());
+                                if let Some(request_id) = pending_id {
+                                    match self
+                                        .friend_request_store
+                                        .confirm_outgoing_declined(&request_id, &local_str)
+                                    {
+                                        Ok(_) => {
+                                            self.send_save_friend_requests();
+                                            self.outgoing_request_states
+                                                .insert(sender, OutgoingRequestState::Declined);
+                                            self.rebuild_join_request_list();
+                                        }
+                                        Err(error) => debug!(
+                                            %error,
+                                            from = %sender.fmt_short(),
+                                            "ignored invalid friend-request rejection"
+                                        ),
+                                    }
+                                } else {
+                                    debug!(
+                                        from = %sender.fmt_short(),
+                                        "ignored friend-request rejection without pending request"
+                                    );
+                                }
                             }
                             Ok((sender, ContactAction::ConversationInvite { topic, addrs }))
                                 if addrs.iter().all(|addr| addr.id == sender) =>
