@@ -444,31 +444,25 @@ impl FriendsStore {
         storage.kv_set("friends", &value)
     }
 
+    pub(crate) fn persist_in_transaction(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
+        let value = serde_json::to_string(self)
+            .with_std_context(|_| "serialise friends store for SQLite")?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at_ms INTEGER NOT NULL);")
+            .std_context("ensure friends kv table in relationship transaction")?;
+        let updated_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        tx.execute("INSERT INTO kv_store(key,value,updated_at_ms) VALUES('friends',?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at_ms=excluded.updated_at_ms", rusqlite::params![value, updated_at_ms])
+            .std_context("persist friends in relationship transaction")?;
+        Ok(())
+    }
+
     /// Load the friends store from SQLite, falling back to empty if not found.
     pub fn load_from_sqlite(storage: &Storage, data_dir: impl Into<PathBuf>) -> Self {
         let data_dir = data_dir.into();
-        match storage.kv_get("friends") {
-            Ok(Some(value)) => match serde_json::from_str::<Self>(&value) {
-                Ok(mut store) => {
-                    // The serialised form has `data_dir` skipped, so the
-                    // deserialised store arrives unbound — rebind it or the
-                    // JSON fallback save reports "no data directory bound"
-                    // forever after the first SQLite write.
-                    store.data_dir = data_dir;
-                    store
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "failed to parse friends store from SQLite: {err}; \
-                             falling back to empty store"
-                    );
-                    Self::empty_at(data_dir)
-                }
-            },
-            Ok(None) => {
-                tracing::debug!("no friends store in SQLite, starting empty");
-                Self::empty_at(data_dir)
-            }
+        match Self::try_load_from_sqlite(storage, data_dir.clone()) {
+            Ok(store) => store,
             Err(err) => {
                 tracing::warn!(
                     "failed to read friends store from SQLite: {err}; \
@@ -477,6 +471,20 @@ impl FriendsStore {
                 Self::empty_at(data_dir)
             }
         }
+    }
+
+    /// Load the friends store from SQLite without hiding read or decode errors.
+    pub fn try_load_from_sqlite(storage: &Storage, data_dir: impl Into<PathBuf>) -> Result<Self> {
+        let data_dir = data_dir.into();
+        let Some(value) = storage.kv_get("friends")? else {
+            tracing::debug!("no friends store in SQLite, starting empty");
+            return Ok(Self::empty_at(data_dir));
+        };
+        let mut store =
+            serde_json::from_str::<Self>(&value).std_context("parse friends store from SQLite")?;
+        // The serialized form skips data_dir, so rebind it after loading.
+        store.data_dir = data_dir;
+        Ok(store)
     }
 
     /// Number of friends in the store.
