@@ -712,6 +712,42 @@ impl FriendRequestStore {
         Ok(stored.clone())
     }
 
+    /// Confirm that the recipient declined an outgoing request.
+    /// Only the original requester may apply this remote response, and only
+    /// while the request is pending.
+    pub fn confirm_outgoing_declined(
+        &mut self,
+        request_id: &str,
+        caller: &str,
+    ) -> std::result::Result<FriendRequest, FriendRequestError> {
+        let request = self
+            .requests
+            .get(request_id)
+            .ok_or_else(|| FriendRequestError::NotFound(request_id.to_string()))?;
+
+        if caller != request.requester {
+            return Err(FriendRequestError::Unauthorized {
+                action: "confirm_outgoing_declined".to_string(),
+                expected: request.requester.clone(),
+            });
+        }
+
+        if request.status != FriendRequestStatus::Pending {
+            return Err(FriendRequestError::InvalidTransition {
+                from: request.status,
+                to: FriendRequestStatus::Declined,
+            });
+        }
+
+        let request = request.clone();
+        self.remove_from_index(&request);
+
+        let stored = self.requests.get_mut(request_id).expect("just checked");
+        stored.status = FriendRequestStatus::Declined;
+        stored.updated_at_unix_ms = now_unix_ms();
+        Ok(stored.clone())
+    }
+
     /// Internal helper: transition a request to a new status with authorization
     /// and validity checks.
     fn transition_request(
@@ -1477,5 +1513,49 @@ mod tests {
             .send_request(&a, &b, None)
             .expect("new request after confirm_accepted works");
         assert_eq!(new_req.status, FriendRequestStatus::Pending);
+    }
+
+    #[test]
+    fn requester_can_confirm_outgoing_declined_and_retry() {
+        let mut store = FriendRequestStore::default();
+        let requester = random_peer();
+        let recipient = random_peer();
+        let request = store
+            .send_request(&requester, &recipient, None)
+            .expect("send");
+
+        let declined = store
+            .confirm_outgoing_declined(&request.id, &requester)
+            .expect("requester confirms remote decline");
+        assert_eq!(declined.status, FriendRequestStatus::Declined);
+        assert!(store
+            .list_outgoing_by_status(&requester, FriendRequestStatus::Pending)
+            .is_empty());
+        assert_eq!(
+            store
+                .list_outgoing_by_status(&requester, FriendRequestStatus::Declined)
+                .len(),
+            1
+        );
+
+        let retry = store
+            .send_request(&recipient, &requester, None)
+            .expect("declined pair permits a later request in the opposite direction");
+        assert_eq!(retry.status, FriendRequestStatus::Pending);
+    }
+
+    #[test]
+    fn confirm_outgoing_declined_rejects_the_recipient() {
+        let mut store = FriendRequestStore::default();
+        let requester = random_peer();
+        let recipient = random_peer();
+        let request = store
+            .send_request(&requester, &recipient, None)
+            .expect("send");
+
+        let error = store
+            .confirm_outgoing_declined(&request.id, &recipient)
+            .expect_err("recipient cannot apply the requester's response");
+        assert!(matches!(error, FriendRequestError::Unauthorized { .. }));
     }
 }
