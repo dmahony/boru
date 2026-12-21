@@ -3170,6 +3170,24 @@ impl IcedChat {
                 // Capture newly-added peers before the update consumes `peers`.
                 let added = peers.added.clone();
                 apply_discovered_peers_update(&mut self.discovered_peers, peers);
+                // Keep the shared MCP diagnostics aligned with the discovery
+                // state exposed by this app message. Discovery is not proof of
+                // a transport connection or room membership, so record only
+                // PeerDiscovered here.
+                let mut recorded = HashSet::new();
+                for peer in &added {
+                    if *peer == self.local_public
+                        || !self.discovered_peers.contains(peer)
+                        || !recorded.insert(*peer)
+                    {
+                        continue;
+                    }
+                    DIAGNOSTICS.record_with_peer(
+                        None,
+                        Some(peer.to_string()),
+                        DiagnosticEventKind::PeerDiscovered,
+                    );
+                }
                 // Retroactively join newly discovered peers to all background
                 // conversation subscriptions. Without this, a peer discovered
                 // after SubscribeStoredConversations ran will never be added

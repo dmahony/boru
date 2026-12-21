@@ -19545,6 +19545,29 @@ mod tests {
     }
 
     #[test]
+    fn discovered_peer_update_is_visible_to_peer_diagnostics_without_claiming_connection() {
+        let (_runtime, mut app) = build_prewarm_test_app();
+        let peer = SecretKey::generate().public();
+        let peer_id = peer.to_string();
+        assert!(DIAGNOSTICS.peer_state(&peer_id).is_none());
+
+        drop(app.update(AppMessage::NewDiscoveredPeers(DiscoveredPeersUpdate {
+            added: vec![peer],
+            removed: Vec::new(),
+        })));
+
+        let state = DIAGNOSTICS
+            .peer_state(&peer_id)
+            .expect("app-dispatched discovery should be visible to MCP peer waits");
+        assert!(state.discovered);
+        assert_eq!(
+            state.connection_state,
+            boru_core::diagnostics::ConnectionDiagnosticState::NotStarted,
+            "discovery alone must not claim transport connectivity"
+        );
+    }
+
+    #[test]
     fn close_dialog_uses_the_normal_cancel_message_in_priority_order() {
         // Image lightbox has highest priority
         assert!(matches!(
