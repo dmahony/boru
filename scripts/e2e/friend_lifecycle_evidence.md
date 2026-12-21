@@ -88,3 +88,14 @@ This run supersedes only the old statement above that the fixture was not launch
 - The 17 recorded steps include reciprocal discovery, B→A request/decline with delivery, A→B request/accept with delivery, and final friend state on both peers.
 - This run exercises the real Boru GUI-test IPC/action queue and app update loop, not React/Tauri WebDriver. It does not test process restart/SQLite reopen, block or JavaScript-bypass rejection, DM delivery, or profile-edit persistence; those remain **NOT VERIFIED** for the downstream React/Tauri acceptance.
 - All peers used task-owned disposable roots. The fixture reported complete cleanup; no established profile/database or unrelated process was used or stopped.
+
+## Latest rerun after integration (task `t_a784d29f`)
+
+- Source HEAD before evidence update: `c5a08aee82b7fdaa0e053c74d9bd475eaff34f41` (includes discovery diagnostic fix `36a14a0c36d74090af45f0dd025e7ba987a43ee4`).
+- Focused regression: `cargo test --features gui --bin boru app::tests::discovered_peer_update_is_visible_to_peer_diagnostics_without_claiming_connection -- --exact` — **1 passed, 0 failed** (existing compiler warnings).
+- Fresh GUI binary build: `cargo build --features gui --bin boru` — passed (existing compiler warnings); binary SHA-256 `0c20f4002582fd8c796a3bfe861686bd9ef596cc504ac230993a99f615587a94`.
+- Exact live command: `TMPDIR=/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-tmp BORU_FRIEND_E2E_ENABLED=1 python3 scripts/e2e/friend_lifecycle_driver.py --boru-bin target/debug/boru --artifacts-dir /home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-evidence --run-timeout 300` — **PASS**, 21.588 seconds; `live_lifecycle_performed=true`, `cleanup_complete=true`.
+- Artifact: `/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-evidence/friend-e2e-af50e9807fe044e482bdf50a14cf5da4/result.json`.
+- Observed through the real GUI-test IPC/action queue: two distinct fresh peers, reciprocal discovery; B→A request and decline with both sides observing `Declined`; A→B request and accept with both sides observing `Accepted`; each final friend count is 1. The lifecycle used 17 steps and cleanup completed.
+- This verifies the Boru GUI/IPC decline and accept flows only. React/Tauri WebDriver, SQLite close/reopen, block/JavaScript-bypass rejection, DM delivery, and profile-edit persistence remain **NOT VERIFIED**. No established profile/database or unrelated process was used or stopped.
+- `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **6 passed**; `git diff --check` — passed.
