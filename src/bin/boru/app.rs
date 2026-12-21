@@ -10394,10 +10394,19 @@ impl IcedChat {
                 // or from the saved RoomStore for this topic.
                 let initial_addrs: Vec<EndpointAddr> =
                     self.initial_bootstrap_peers.drain(..).collect();
-                let saved_addrs = RoomStore::load_or_none(&data_dir)
+                let mut saved_addrs = RoomStore::load_or_none(&data_dir)
                     .filter(|room| room.topic == topic)
                     .map(|room| room.peers)
                     .unwrap_or_default();
+                // The friend record, not RoomStore, owns direct-conversation
+                // addresses. Carry those full EndpointAddr values into the
+                // endpoint lookup seed as well as the gossip peer-ID list.
+                if let Some(peer) = direct_conversation_peer(&self.friends, topic, self.local_public) {
+                    let friend_id = FriendId::from_public_key(peer);
+                    if let Some(record) = self.friends.get(&friend_id) {
+                        saved_addrs.extend(record.known_addrs.iter().cloned());
+                    }
+                }
                 let (mut bootstrap_peers, initial_addrs) =
                     collect_bootstrap_peers([&initial_addrs, &saved_addrs]);
                 let initial_addrs_for_save = initial_addrs.clone();
