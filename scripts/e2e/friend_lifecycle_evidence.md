@@ -1,6 +1,8 @@
 # Friend lifecycle live-fixture evidence
 
-**Status: NOT ACCEPTED.** The current continuation re-inspected the parent acceptance matrix and source seams at `c437098fc2d274a7d9133141dcd57aed2d8932cd`; no source changes were made in that inspection. The latest actual fixture run launched two distinct fresh peers but failed during initial discovery: peer A did not discover peer B. No friend request, decline, accept, signed-control exchange, or recipient SQLite reopen was reached; those behaviors remain **NOT VERIFIED**.
+**Current status: PARTIAL.** The latest fresh-build Boru GUI/IPC run below passed reciprocal discovery and the decline/accept lifecycle with cleanup. The historical baseline sections below describe earlier source trees. React/Tauri live E2E, block/JavaScript-bypass, DM, profile-edit, and SQLite close/reopen behavior remain **NOT VERIFIED**; do not claim downstream acceptance for those rows.
+
+The baseline and failed-run sections below are retained as historical evidence. The fresh-build run at the end supersedes them for the Boru GUI/IPC lifecycle only; it does not establish React/Tauri WebDriver or restart-persistence acceptance.
 
 ## Source and build provenance
 
@@ -71,4 +73,18 @@ This run supersedes only the old statement above that the fixture was not launch
 - Result: **FAIL before lifecycle**; two fresh distinct identities started, but peer A did not discover peer B. No request, accept, decline, signed control, or SQLite reopen was exercised. Cleanup completed.
 - Binary SHA-256: `002045c103fd292d18cacf71f16f847525551ff129961219be8ab5c25d73b8ce`.
 - Result artifact: `/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-evidence/friend-e2e-2653803760ee4bb19b8c6b88db53b150/result.json`.
-- This repeat confirms the prior discovery failure; friend lifecycle and persistence remain **NOT VERIFIED**.
+- This historical run used the pre-existing binary from before the source fast-forward. Its failure is not evidence against the integrated discovery fix; the fresh build and rerun below supersede it.
+- A post-fast-forward attempt before rebuilding used the same pre-existing binary SHA and failed at discovery; its cleanup-complete artifact is `/home/dan/.hermes/cache/scratch/t-a784-live.4rhRib/friend-e2e-12910b6431ed4a88ba4f649a6abce1f8/result.json`. It also does not evaluate the integrated source and is superseded below.
+
+## Latest fresh-build Boru GUI/IPC lifecycle run (task `t_a784d29f`)
+
+- Worktree/branch: `/mnt/500/boru-kanban-repo/.worktrees/t_a784d29f`, `wt/t_a784d29f`.
+- Integrated source tip: `36a14a0c36d74090af45f0dd025e7ba987a43ee4`, fast-forwarded from `5506cb80976cd25d4a5f69277ee67b72481b9f81`. The scoped delta is four files: `scripts/e2e/friend_lifecycle_two_peer.sh`, `src/bin/boru/main.rs`, `src/bin/boru/app/discover.rs`, and `src/bin/boru/app.rs`.
+- Focused regression: `cargo test --features gui --bin boru app::tests::discovered_peer_update_is_visible_to_peer_diagnostics_without_claiming_connection -- --exact` — **1 passed, 0 failed**.
+- GUI check: `cargo check --features gui --bin boru` — passed (existing warnings).
+- Fresh GUI binary build: `cargo build --features gui --bin boru` — passed (existing warnings); binary SHA-256 `02a7ce48ba4ffcff84b27d4bb3e2e8e2101b2db7a73c8124dfbde727ac54f2ae`.
+- Exact live command: `TMPDIR=/home/dan/.hermes/cache/scratch BORU_FRIEND_E2E_ENABLED=1 python3 scripts/e2e/friend_lifecycle_driver.py --boru-bin target/debug/boru --artifacts-dir /home/dan/.hermes/cache/scratch/t-a784-live-built.eOuz1f --run-timeout 300`.
+- Result artifact: `/home/dan/.hermes/cache/scratch/t-a784-live-built.eOuz1f/friend-e2e-5a3f655f5e9f475b918c5bdbe4b3d9e6/result.json` — **PASS**, 19.891 seconds, `live_lifecycle_performed=true`, `cleanup_complete=true`; two fresh distinct peers.
+- The 17 recorded steps include reciprocal discovery, B→A request/decline with delivery, A→B request/accept with delivery, and final friend state on both peers.
+- This run exercises the real Boru GUI-test IPC/action queue and app update loop, not React/Tauri WebDriver. It does not test process restart/SQLite reopen, block or JavaScript-bypass rejection, DM delivery, or profile-edit persistence; those remain **NOT VERIFIED** for the downstream React/Tauri acceptance.
+- All peers used task-owned disposable roots. The fixture reported complete cleanup; no established profile/database or unrelated process was used or stopped.
