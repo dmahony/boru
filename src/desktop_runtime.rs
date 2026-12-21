@@ -10,7 +10,6 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 use fs2::FileExt;
 use iroh::{
     address_lookup::{AddrFilter, DnsAddressLookup, PkarrResolver},
@@ -19,6 +18,7 @@ use iroh::{
 };
 use iroh_mainline_address_lookup::DhtAddressLookup;
 use iroh_mdns_address_lookup::MdnsAddressLookup;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -26,8 +26,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     application_commands::ApplicationCommands,
     application_service::ConversationApplicationService,
-    net::{Gossip, GOSSIP_ALPN},
     discovery_service::DiscoveryService,
+    net::{Gossip, GOSSIP_ALPN},
     storage::Storage,
     ui_events::UiEvent,
 };
@@ -390,17 +390,32 @@ fn clear_room_members(
     let offline = {
         let mut members = members.lock().unwrap();
         let removed = members.remove(&topic).unwrap_or_default();
-        removed.into_iter().filter(|peer| !members.values().any(|peers| peers.contains(peer))).collect::<Vec<_>>()
+        removed
+            .into_iter()
+            .filter(|peer| !members.values().any(|peers| peers.contains(peer)))
+            .collect::<Vec<_>>()
     };
     for peer in offline {
         publish_peer_update(updates, peer, PeerStatus::Offline);
     }
 }
 
-fn publish_peer_update(updates: &broadcast::Sender<PeerUpdate>, peer_id: iroh::EndpointId, status: PeerStatus) {
-    let last_seen = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default().as_millis() as u64;
-    let _ = updates.send(PeerUpdate { peer_id, status, path: None, last_seen, latency_ms: None });
+fn publish_peer_update(
+    updates: &broadcast::Sender<PeerUpdate>,
+    peer_id: iroh::EndpointId,
+    status: PeerStatus,
+) {
+    let last_seen = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let _ = updates.send(PeerUpdate {
+        peer_id,
+        status,
+        path: None,
+        last_seen,
+        latency_ms: None,
+    });
 }
 
 /// Persist one room's traffic and publish exactly-once UI events.
@@ -426,14 +441,19 @@ async fn pump_room_events(
             next = receiver.next() => next,
         };
         let Some(Ok(event)) = next else { break };
-        if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
+        if matches!(
+            event,
+            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
+        ) {
             update_room_members(&members, &peer_updates, topic, &event);
             continue;
         }
         let message = match event {
             crate::api::Event::Received(message) => message,
-            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
-            | crate::api::Event::Lagged | crate::api::Event::MissingMessages { .. } => continue,
+            crate::api::Event::NeighborUp(_)
+            | crate::api::Event::NeighborDown(_)
+            | crate::api::Event::Lagged
+            | crate::api::Event::MissingMessages { .. } => continue,
         };
         let _ = ingest_room_frame(
             message.content.as_ref(),
@@ -869,7 +889,15 @@ impl DesktopRuntime {
         // Each source has its own ordered pump; workers are runtime-owned and
         // cancellation-aware, so startup never waits for protocol traffic.
         runtime.pump_events("friend", handles.friend_events_rx.clone());
-        runtime.pump_events("whisper", handles.whisper_events_rx.clone());
+        let whisper_storage = runtime.storage.clone();
+        let whisper_data_dir = runtime.data_dir.clone();
+        let local_peer = runtime.endpoint().id();
+        runtime.pump_whisper_events(
+            handles.whisper_events_rx.clone(),
+            whisper_storage,
+            whisper_data_dir,
+            local_peer,
+        );
         runtime.pump_events("inbox", handles.inbox_events_rx.clone());
         runtime.pump_events("call", handles.call_events_rx.clone());
         // Runtime construction owns the outbound blob-provider consumer: it
@@ -913,6 +941,59 @@ impl DesktopRuntime {
                                 source,
                                 detail: "state changed; refresh the authoritative projection".into(),
                             };
+                            let item = journal.append(event.clone());
+                            let _ = sequenced_tx.send(item);
+                            let _ = tx.send(event);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        });
+    }
+
+    fn pump_whisper_events(
+        &mut self,
+        receiver: std::sync::Arc<
+            tokio::sync::Mutex<tokio::sync::mpsc::Receiver<crate::whisper::WhisperEvent>>,
+        >,
+        storage: std::sync::Arc<Storage>,
+        data_dir: PathBuf,
+        local_peer: iroh::PublicKey,
+    ) {
+        let tx = self.ui_event_tx.clone();
+        let journal = self.event_journal.clone();
+        let sequenced_tx = self.sequenced_event_tx.clone();
+        self.spawn_worker(move |cancel| async move {
+            let mut receiver = receiver.lock().await;
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    event = receiver.recv() => match event {
+                        Some(crate::whisper::WhisperEvent::Control { from, content }) => {
+                            let storage = storage.clone();
+                            let data_dir = data_dir.clone();
+                            let content = content.to_vec();
+                            match tokio::task::spawn_blocking(move || crate::contact_control::apply_received_control(
+                                &storage, &data_dir, local_peer, from, &content,
+                            )).await {
+                                Ok(Ok(crate::contact_control::ContactControlResult::Applied | crate::contact_control::ContactControlResult::Duplicate)) => {
+                                    let event = UiEvent::FriendsListChanged;
+                                    let item = journal.append(event.clone());
+                                    let _ = sequenced_tx.send(item);
+                                    let _ = tx.send(event);
+                                }
+                                Ok(Ok(crate::contact_control::ContactControlResult::Ignored)) => {}
+                                Ok(Err(error)) => tracing::warn!(%error, "rejected received Whisper contact control"),
+                                Err(error) => tracing::warn!(%error, "Whisper control worker failed"),
+                            }
+                            let event = UiEvent::ProtocolEvent { source: "whisper", detail: "state changed; refresh the authoritative projection".into() };
+                            let item = journal.append(event.clone());
+                            let _ = sequenced_tx.send(item);
+                            let _ = tx.send(event);
+                        }
+                        Some(_) => {
+                            let event = UiEvent::ProtocolEvent { source: "whisper", detail: "state changed; refresh the authoritative projection".into() };
                             let item = journal.append(event.clone());
                             let _ = sequenced_tx.send(item);
                             let _ = tx.send(event);
@@ -1107,7 +1188,9 @@ impl DesktopRuntime {
     pub fn subscribe_discovery_updates(
         &self,
     ) -> Option<broadcast::Receiver<crate::discovery_service::PeerUpdate>> {
-        self.discovery_service.as_ref().map(DiscoveryService::peer_updates)
+        self.discovery_service
+            .as_ref()
+            .map(DiscoveryService::peer_updates)
     }
 
     /// Subscribe to typed peer presence updates.
@@ -1130,6 +1213,35 @@ impl DesktopRuntime {
         crate::user_profile::UserProfileStore::load(&self.data_dir, self.endpoint().id())
             .ok()
             .map(|store| store.profile().clone())
+    }
+
+    /// Accept an invitation and commit its signed request in SQLite before transport.
+    pub fn accept_peer_invitation(
+        &self,
+        invitation: &crate::peer_invitation::PeerInvitation,
+    ) -> Result<crate::pairing_service::PairingResult> {
+        let mut friends = crate::friends::FriendsStore::try_load_from_sqlite(
+            &self.storage,
+            self.data_dir.clone(),
+        )?;
+        let mut requests = crate::friend_request::FriendRequestStore::load(&self.data_dir)?;
+        let display_name = self
+            .profile_snapshot()
+            .map(|profile| profile.display_name)
+            .unwrap_or_else(|| self.endpoint().id().fmt_short().to_string());
+        let context = crate::pairing_service::PairingContext::new(
+            self.secret_key.clone(),
+            display_name,
+            Vec::new(),
+            Vec::new(),
+        );
+        Ok(crate::pairing_service::accept_peer_invitation_with_storage(
+            invitation,
+            &context,
+            &self.storage,
+            &mut friends,
+            &mut requests,
+        )?)
     }
 
     /// Subscribe to core persistence/UI events.
@@ -1685,7 +1797,8 @@ pub async fn install_inbox_replay_callbacks(
 #[cfg(test)]
 mod tests {
     use super::{
-        clear_room_members, update_room_members, DesktopRuntime, DiscoveryService, PeerPath, PeerStatus, PeerUpdate,
+        clear_room_members, update_room_members, DesktopRuntime, DiscoveryService, PeerPath,
+        PeerStatus, PeerUpdate,
     };
 
     #[test]
@@ -1722,8 +1835,7 @@ mod tests {
             service.stop().await;
         }
         let local = iroh::SecretKey::generate().public();
-        let (command_tx, _command_rx) =
-            irpc::channel::mpsc::channel::<crate::api::Command>(64);
+        let (command_tx, _command_rx) = irpc::channel::mpsc::channel::<crate::api::Command>(64);
         let (_event_tx, event_rx) = irpc::channel::mpsc::channel::<crate::api::Event>(64);
         runtime.discovery_service = Some(
             DiscoveryService::from_subscription(
@@ -1760,9 +1872,10 @@ mod tests {
             }
         );
 
-        let advertisement =
-            postcard::to_stdvec(&DiscoveryMessage::peer_advertisement(advertiser, advertised))
-                .unwrap();
+        let advertisement = postcard::to_stdvec(&DiscoveryMessage::peer_advertisement(
+            advertiser, advertised,
+        ))
+        .unwrap();
         assert_eq!(
             service.handle_incoming(&advertisement, advertiser),
             IncomingOutcome::Processed
@@ -1818,9 +1931,19 @@ mod tests {
         let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(
+            &members,
+            &updates,
+            topic,
+            &crate::api::Event::NeighborUp(peer),
+        );
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
-        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(
+            &members,
+            &updates,
+            topic,
+            &crate::api::Event::NeighborUp(peer),
+        );
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
     }
 
@@ -1831,10 +1954,25 @@ mod tests {
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
         let unseen = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
-        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborDown(unseen));
+        update_room_members(
+            &members,
+            &updates,
+            topic,
+            &crate::api::Event::NeighborUp(peer),
+        );
+        update_room_members(
+            &members,
+            &updates,
+            topic,
+            &crate::api::Event::NeighborDown(unseen),
+        );
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 1);
-        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborDown(peer));
+        update_room_members(
+            &members,
+            &updates,
+            topic,
+            &crate::api::Event::NeighborDown(peer),
+        );
         assert_eq!(members.lock().unwrap().get(&topic).unwrap().len(), 0);
     }
 
@@ -1848,24 +1986,33 @@ mod tests {
         update_room_members(&members, &tx, a, &crate::api::Event::NeighborUp(peer));
         assert_eq!(rx.try_recv().unwrap().status, PeerStatus::Online);
         update_room_members(&members, &tx, b, &crate::api::Event::NeighborUp(peer));
-        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         update_room_members(&members, &tx, a, &crate::api::Event::NeighborDown(peer));
-        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         clear_room_members(&members, &tx, b);
         assert_eq!(rx.try_recv().unwrap().status, PeerStatus::Offline);
-        assert!(matches!(rx.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
     }
 
     #[test]
     fn room_members_unknown_topic_has_no_recorded_count() {
         let members: std::sync::Mutex<
-            std::collections::HashMap<
-                crate::TopicId,
-                std::collections::HashSet<iroh::EndpointId>,
-            >,
+            std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         > = std::sync::Mutex::new(std::collections::HashMap::new());
         let topic = crate::TopicId::from_bytes([202; 32]);
-        assert_eq!(members.lock().unwrap().get(&topic).map(|peers| peers.len()), None);
+        assert_eq!(
+            members.lock().unwrap().get(&topic).map(|peers| peers.len()),
+            None
+        );
     }
 
     #[test]
@@ -1874,7 +2021,12 @@ mod tests {
         let (updates, _) = tokio::sync::broadcast::channel(32);
         let topic = crate::TopicId::from_bytes([201; 32]);
         let peer = iroh::EndpointId::from(iroh::SecretKey::generate().public());
-        update_room_members(&members, &updates, topic, &crate::api::Event::NeighborUp(peer));
+        update_room_members(
+            &members,
+            &updates,
+            topic,
+            &crate::api::Event::NeighborUp(peer),
+        );
         clear_room_members(&members, &updates, topic);
         assert_eq!(members.lock().unwrap().get(&topic), None);
     }
@@ -2054,37 +2206,78 @@ mod tests {
     #[tokio::test]
     async fn read_receipt_is_idempotent_uses_local_id_and_preserves_unread_count() {
         let dir = tempfile::tempdir().unwrap();
-        let mut runtime = DesktopRuntime::start(dir.path()).await.expect("runtime starts");
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
         let conversation = [81u8; 32];
         let sender_key = iroh::SecretKey::generate();
         let sender = *sender_key.public().as_bytes();
         let local = *runtime.endpoint().id().as_bytes();
         let signed = crate::chat_core::SignedMessage::sign_and_encode(
             &sender_key,
-            &crate::chat_core::Message::Message { text: "receipt target".into() },
-        ).unwrap();
+            &crate::chat_core::Message::Message {
+                text: "receipt target".into(),
+            },
+        )
+        .unwrap();
         let hash = *blake3::hash(&signed).as_bytes();
         let store = runtime.message_store();
-        store.insert_chat_message(&hash, &conversation, &sender, 10, "text", "receipt target", Some(&signed), None, &local).unwrap();
+        store
+            .insert_chat_message(
+                &hash,
+                &conversation,
+                &sender,
+                10,
+                "text",
+                "receipt target",
+                Some(&signed),
+                None,
+                &local,
+            )
+            .unwrap();
         let row = store.find_message_by_hash(&hash).unwrap().unwrap();
-        assert!(store.update_message_delivery_state_monotonic(&hash, "room_published").unwrap());
+        assert!(store
+            .update_message_delivery_state_monotonic(&hash, "room_published")
+            .unwrap());
         let unread_before = store.total_unread_count().unwrap();
         let mut events = runtime.subscribe_ui_events();
         let receipt = crate::chat_core::Message::ReadReceiptExact {
             message_hash: hash,
             message_id: [0xabu8; 32],
         };
-        let receipt_bytes = crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
+        let receipt_bytes =
+            crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
+        assert!(!runtime
+            .room_sender_session()
+            .ingest_room_frame_for_test(conversation, &receipt_bytes)
+            .unwrap());
         let first = events.try_recv().expect("first receipt emits an event");
-        assert!(matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id));
-        assert!(events.try_recv().is_err(), "one receipt emits exactly one delivery event");
-        assert_eq!(store.find_message_by_hash(&hash).unwrap().unwrap().delivery_state, "seen");
+        assert!(
+            matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id)
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "one receipt emits exactly one delivery event"
+        );
+        assert_eq!(
+            store
+                .find_message_by_hash(&hash)
+                .unwrap()
+                .unwrap()
+                .delivery_state,
+            "seen"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
-        assert!(events.try_recv().is_err(), "replaying receipt emits no additional delivery event");
+        assert!(!runtime
+            .room_sender_session()
+            .ingest_room_frame_for_test(conversation, &receipt_bytes)
+            .unwrap());
+        assert!(
+            events.try_recv().is_err(),
+            "replaying receipt emits no additional delivery event"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
         runtime.stop().await.unwrap();
     }

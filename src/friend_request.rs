@@ -386,6 +386,13 @@ impl FriendRequestStore {
         self.pending_signed_messages.contains_key(request_id)
     }
 
+    /// Read a queued signed contact message without consuming its retry copy.
+    pub fn pending_signed_message(&self, request_id: &str) -> Option<&[u8]> {
+        self.pending_signed_messages
+            .get(request_id)
+            .map(Vec::as_slice)
+    }
+
     /// Remove and return a queued signed contact message.
     pub fn take_pending_signed_message(&mut self, request_id: &str) -> Option<Vec<u8>> {
         self.pending_signed_messages.remove(request_id)
@@ -414,23 +421,53 @@ impl FriendRequestStore {
     }
 
     pub(crate) fn persist_in_transaction(&self, tx: &rusqlite::Transaction<'_>) -> Result<()> {
-        tx.execute("DELETE FROM friend_requests", []).std_context("replace friend requests in relationship transaction")?;
-        tx.execute("DELETE FROM friend_request_pending_messages", []).std_context("replace pending messages in relationship transaction")?;
+        tx.execute("DELETE FROM friend_requests", [])
+            .std_context("replace friend requests in relationship transaction")?;
+        tx.execute("DELETE FROM friend_request_pending_messages", [])
+            .std_context("replace pending messages in relationship transaction")?;
         for request in self.requests.values() {
-            let payload = serde_json::to_string(request).std_context("serialize relationship request")?;
-            tx.execute("INSERT INTO friend_requests(id,payload) VALUES(?1,?2)", rusqlite::params![request.id, payload]).std_context("persist relationship request")?;
+            let payload =
+                serde_json::to_string(request).std_context("serialize relationship request")?;
+            tx.execute(
+                "INSERT INTO friend_requests(id,payload) VALUES(?1,?2)",
+                rusqlite::params![request.id, payload],
+            )
+            .std_context("persist relationship request")?;
         }
         for (id, payload) in &self.pending_signed_messages {
-            tx.execute("INSERT INTO friend_request_pending_messages(request_id,payload) VALUES(?1,?2)", rusqlite::params![id, payload]).std_context("persist pending signed request")?;
+            tx.execute(
+                "INSERT INTO friend_request_pending_messages(request_id,payload) VALUES(?1,?2)",
+                rusqlite::params![id, payload],
+            )
+            .std_context("persist pending signed request")?;
         }
         Ok(())
     }
 
-    pub(crate) fn close_pending_with(&mut self, left: &str, right: &str, status: FriendRequestStatus) {
-        let ids: Vec<String> = self.requests.values().filter(|r| r.status == FriendRequestStatus::Pending && ((r.requester == left && r.recipient == right) || (r.requester == right && r.recipient == left))).map(|r| r.id.clone()).collect();
+    pub(crate) fn close_pending_with(
+        &mut self,
+        left: &str,
+        right: &str,
+        status: FriendRequestStatus,
+    ) {
+        let ids: Vec<String> = self
+            .requests
+            .values()
+            .filter(|r| {
+                r.status == FriendRequestStatus::Pending
+                    && ((r.requester == left && r.recipient == right)
+                        || (r.requester == right && r.recipient == left))
+            })
+            .map(|r| r.id.clone())
+            .collect();
         for id in ids {
-            if let Some(old) = self.requests.get(&id).cloned() { self.remove_from_index(&old); }
-            if let Some(request) = self.requests.get_mut(&id) { request.status = status; request.updated_at_unix_ms = now_unix_ms(); }
+            if let Some(old) = self.requests.get(&id).cloned() {
+                self.remove_from_index(&old);
+            }
+            if let Some(request) = self.requests.get_mut(&id) {
+                request.status = status;
+                request.updated_at_unix_ms = now_unix_ms();
+            }
         }
     }
 
@@ -675,6 +712,42 @@ impl FriendRequestStore {
         Ok(stored.clone())
     }
 
+    /// Confirm that the recipient declined an outgoing request.
+    /// Only the original requester may apply this remote response, and only
+    /// while the request is pending.
+    pub fn confirm_outgoing_declined(
+        &mut self,
+        request_id: &str,
+        caller: &str,
+    ) -> std::result::Result<FriendRequest, FriendRequestError> {
+        let request = self
+            .requests
+            .get(request_id)
+            .ok_or_else(|| FriendRequestError::NotFound(request_id.to_string()))?;
+
+        if caller != request.requester {
+            return Err(FriendRequestError::Unauthorized {
+                action: "confirm_outgoing_declined".to_string(),
+                expected: request.requester.clone(),
+            });
+        }
+
+        if request.status != FriendRequestStatus::Pending {
+            return Err(FriendRequestError::InvalidTransition {
+                from: request.status,
+                to: FriendRequestStatus::Declined,
+            });
+        }
+
+        let request = request.clone();
+        self.remove_from_index(&request);
+
+        let stored = self.requests.get_mut(request_id).expect("just checked");
+        stored.status = FriendRequestStatus::Declined;
+        stored.updated_at_unix_ms = now_unix_ms();
+        Ok(stored.clone())
+    }
+
     /// Internal helper: transition a request to a new status with authorization
     /// and validity checks.
     fn transition_request(
@@ -817,19 +890,27 @@ mod tests {
     fn sqlite_requests_and_pending_messages_survive_reopen() {
         let dir = temp_dir("sqlite-reopen");
         let mut store = FriendRequestStore::empty_at(&dir);
-        let request = store.send_request("alice", "bob", Some("hello".into())).unwrap();
+        let request = store
+            .send_request("alice", "bob", Some("hello".into()))
+            .unwrap();
         store.store_pending_signed_message(request.id.clone(), vec![4, 5, 6]);
         store.save().unwrap();
 
         let mut reopened = FriendRequestStore::load(&dir).unwrap();
         assert_eq!(reopened.get(&request.id), Some(&request));
-        assert_eq!(reopened.take_pending_signed_message(&request.id), Some(vec![4, 5, 6]));
+        assert_eq!(
+            reopened.take_pending_signed_message(&request.id),
+            Some(vec![4, 5, 6])
+        );
         reopened.accept_request(&request.id, "bob").unwrap();
         reopened.store_pending_signed_message(request.id.clone(), vec![7, 8]);
         reopened.save().unwrap();
 
         let final_store = FriendRequestStore::load(&dir).unwrap();
-        assert_eq!(final_store.get(&request.id).unwrap().status, FriendRequestStatus::Accepted);
+        assert_eq!(
+            final_store.get(&request.id).unwrap().status,
+            FriendRequestStatus::Accepted
+        );
         assert!(final_store.has_pending_signed_message(&request.id));
         let _ = fs::remove_dir_all(dir);
     }
@@ -1432,5 +1513,49 @@ mod tests {
             .send_request(&a, &b, None)
             .expect("new request after confirm_accepted works");
         assert_eq!(new_req.status, FriendRequestStatus::Pending);
+    }
+
+    #[test]
+    fn requester_can_confirm_outgoing_declined_and_retry() {
+        let mut store = FriendRequestStore::default();
+        let requester = random_peer();
+        let recipient = random_peer();
+        let request = store
+            .send_request(&requester, &recipient, None)
+            .expect("send");
+
+        let declined = store
+            .confirm_outgoing_declined(&request.id, &requester)
+            .expect("requester confirms remote decline");
+        assert_eq!(declined.status, FriendRequestStatus::Declined);
+        assert!(store
+            .list_outgoing_by_status(&requester, FriendRequestStatus::Pending)
+            .is_empty());
+        assert_eq!(
+            store
+                .list_outgoing_by_status(&requester, FriendRequestStatus::Declined)
+                .len(),
+            1
+        );
+
+        let retry = store
+            .send_request(&recipient, &requester, None)
+            .expect("declined pair permits a later request in the opposite direction");
+        assert_eq!(retry.status, FriendRequestStatus::Pending);
+    }
+
+    #[test]
+    fn confirm_outgoing_declined_rejects_the_recipient() {
+        let mut store = FriendRequestStore::default();
+        let requester = random_peer();
+        let recipient = random_peer();
+        let request = store
+            .send_request(&requester, &recipient, None)
+            .expect("send");
+
+        let error = store
+            .confirm_outgoing_declined(&request.id, &recipient)
+            .expect_err("recipient cannot apply the requester's response");
+        assert!(matches!(error, FriendRequestError::Unauthorized { .. }));
     }
 }

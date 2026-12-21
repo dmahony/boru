@@ -1866,6 +1866,8 @@ fn main() -> Result<()> {
         mesh_health: String::new(),
         online_friend_count: 0,
         friend_count: 0,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),

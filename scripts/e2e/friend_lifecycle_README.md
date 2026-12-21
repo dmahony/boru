@@ -1,33 +1,73 @@
-# Friend-lifecycle two-peer E2E runner (integration-gated)
+# Friend-lifecycle two-peer E2E runner
 
-`friend_lifecycle_driver.py` is a separate, friend-specific runner. It does not
-reuse BRT-028's room suite and never seeds conversations or relationship rows.
-It targets the real People / request / accept / decline / block / message and
-profile-edit controls, the separate Boru peer MCP endpoint, and the supported
-`get_app_snapshot` read. Missing UI controls fail closed. The JavaScript-origin
-request attempt must be explicitly rejected. All lifecycle observations must
-come from the live UI or peer; no mocked invoke or fabricated acknowledgements
-are accepted.
+`friend_lifecycle_driver.py` runs a friend-request lifecycle against two fresh,
+independently launched Boru GUI peers. It uses the app's gated GUI-test IPC to
+queue real `GuiCommand` actions into each peer's normal Iced update loop, then
+checks the application snapshots and persisted request statuses from both
+instances. This is not mock-only IPC, direct SQLite seeding, or BRT-028 room
+coverage. It verifies mutual discovery, one declined request (including its
+remote delivery), then a new request accepted in the opposite direction
+(including remote delivery).
 
-Do not run the live workflow until the friend UI/IPC integration and the
-`t_7a94a691` run gate are complete. The driver additionally requires the
-explicit `BORU_FRIEND_E2E_ENABLED=1` opt-in. The current implementation is a
-runner contract targeting the integration's control surface; MCP friend method
-names and UI selectors must match the completed integration before enabling it.
+## Prerequisites and invocation
 
-The launcher `friend_lifecycle_two_peer.sh` creates a unique mode-0700 temporary
-root containing independent Tauri XDG data/config/runtime and peer data roots,
-selects isolated localhost ports, checks occupancy before startup, waits for
-real DB/MCP readiness, and uses dedicated process groups with bounded TERM/KILL
-cleanup. It never uses process-name kills or relationship/database fixtures.
-
-Focused contract tests (safe; no Boru processes started):
+Build the `boru` GUI binary from this exact checkout. On Linux, the runner also
+requires `xvfb-run`, `ss`, `setsid`, `ps`, Bash, Python 3, and `/proc` access.
+The fixture uses Xvfb internally, so it does not attach to an existing desktop
+session. The launcher checks the needed commands and refuses to run without the
+explicit opt-in.
 
 ```sh
-python3 -m unittest scripts/e2e/test_friend_lifecycle_driver.py -v
-bash -n scripts/e2e/friend_lifecycle_two_peer.sh
+cargo build --features gui --bin boru
+BORU_FRIEND_E2E_ENABLED=1 \
+  python3 scripts/e2e/friend_lifecycle_driver.py \
+    --boru-bin target/debug/boru \
+    --artifacts-dir /path/outside/the/repository/friend-lifecycle \
+    --run-timeout 300
 ```
 
-The runner must be reviewed against the integrated UI and MCP method contract
-before it is enabled for live evidence. It is not evidence of friend acceptance
-or delivery until the separate live run has passed.
+`--run-timeout` is bounded from 60 through 900 seconds. The default is 300.
+The artifacts directory must be outside the repository; each run creates a
+private run-specific evidence directory there. `TMPDIR` controls the disposable
+runtime root and must also be outside the repository. Evidence includes redacted
+lifecycle summaries, result metadata, and redacted logs; it omits peer/request
+identifiers and private identity files. Treat evidence as operational data
+nonetheless.
+
+The launcher creates two private home/XDG/data/config/cache/state/runtime/tmp
+roots, independently named peers, isolated UDP/TCP ports, and separate Xvfb
+sessions. It verifies process-group/listener ownership and checks real MCP ping
+readiness before exposing its descriptor. The driver checks unique peer
+identities and discovery from both directions, drives request/decline and
+request/accept through real GUI actions, reads both peers' live request status,
+and enforces a total deadline. Owned process groups are stopped and the
+runtime root removed on success and failure. No existing profiles are reused.
+
+## Supported control anchors
+
+- GUI action transport and snapshots: `src/bin/boru/mcp_server.rs`
+  (`boru_send_gui_action`, `boru_gui_get_action_status`,
+  `boru_get_gui_snapshot`). The driver uses the action queue, not a test-side
+  mock or direct database mutation.
+- Actual UI event path: `src/bin/boru/app.rs` and `src/bin/boru/app/contacts.rs`
+  consume queued friend actions through the normal app update/navigation path.
+- Signed lifecycle transport and application: `src/friend_request.rs`,
+  `src/contact_control.rs`, and `src/bin/boru/app/chat.rs`.
+- Test-only actions are gated by `--enable-gui-test-actions` and the loopback
+  MCP server; the launcher passes that flag for both isolated peers.
+
+## Safe contract checks
+
+These checks do not launch Boru or create identities:
+
+```sh
+python3 -m unittest discover -s scripts/e2e \
+  -p 'test_friend_lifecycle_driver.py' -v
+python3 scripts/e2e/friend_lifecycle_driver.py --help
+bash -n scripts/e2e/friend_lifecycle_two_peer.sh
+git diff --check
+```
+
+Contract checks and launcher startup alone are not live acceptance. The
+separate downstream lifecycle gate owns an authorized live run and must inspect
+the resulting evidence before claiming two-peer acceptance.

@@ -1725,6 +1725,8 @@ fn test_snapshot(
         mesh_health: "Good".to_string(),
         online_friend_count: 0,
         friend_count: 0,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count,
         dark_mode: false,
         composer_text: String::new(),
@@ -2496,6 +2498,15 @@ fn test_gui_test_command_json_roundtrip() {
                 .into(),
         },
         OpenFriends,
+        SendFriendRequest {
+            peer_id: "deadbeef1234567890abcdef1234567890deadbeef1234567890abcdef1234567890".into(),
+        },
+        AcceptFriendRequest {
+            request_id: "deadbeef:01234567:1a2b3c".into(),
+        },
+        DeclineFriendRequest {
+            request_id: "deadbeef:01234567:1a2b3c".into(),
+        },
         OpenSettings,
         CloseDialog,
         SetComposerText {
@@ -2606,6 +2617,21 @@ fn test_gui_test_command_no_secrets_in_json() {
 fn test_gui_test_command_validate_valid() {
     assert!(GuiTestCommand::GoToChatList.validate().is_ok());
     assert!(GuiTestCommand::OpenFriends.validate().is_ok());
+    assert!(GuiTestCommand::SendFriendRequest {
+        peer_id: "deadbeef1234567890abcdef1234567890deadbeef1234567890abcdef1234567890".into(),
+    }
+    .validate()
+    .is_ok());
+    assert!(GuiTestCommand::AcceptFriendRequest {
+        request_id: "deadbeef:01234567:1a2b3c".into(),
+    }
+    .validate()
+    .is_ok());
+    assert!(GuiTestCommand::DeclineFriendRequest {
+        request_id: "deadbeef:01234567:1a2b3c".into(),
+    }
+    .validate()
+    .is_ok());
     assert!(GuiTestCommand::OpenSettings.validate().is_ok());
     assert!(GuiTestCommand::CloseDialog.validate().is_ok());
     assert!(GuiTestCommand::SubmitComposer.validate().is_ok());
@@ -2618,6 +2644,36 @@ fn test_gui_test_command_validate_valid() {
     }
     .validate()
     .is_ok());
+}
+
+#[test]
+fn test_gui_test_command_send_friend_request_rejects_invalid_peer_id() {
+    for peer_id in ["", "../peer", "peer/name", "peer id", "peer\nname"] {
+        assert!(
+            GuiTestCommand::SendFriendRequest {
+                peer_id: peer_id.into(),
+            }
+            .validate()
+            .is_err(),
+            "accepted unsafe peer id: {peer_id:?}"
+        );
+    }
+}
+
+#[test]
+fn test_gui_test_friend_request_actions_reject_malformed_ids() {
+    for request_id in ["", "missing-parts", "one:two:abc:extra", "one:two:../"] {
+        assert!(GuiTestCommand::AcceptFriendRequest {
+            request_id: request_id.into(),
+        }
+        .validate()
+        .is_err());
+        assert!(GuiTestCommand::DeclineFriendRequest {
+            request_id: request_id.into(),
+        }
+        .validate()
+        .is_err());
+    }
 }
 
 #[test]
@@ -3368,6 +3424,8 @@ fn test_evaluate_wait_condition_screen_is_matches() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3397,6 +3455,8 @@ fn test_evaluate_wait_condition_screen_is_no_match() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3424,6 +3484,8 @@ fn test_evaluate_wait_condition_peer_visible_matches() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3453,6 +3515,8 @@ fn test_evaluate_wait_condition_gui_revision_at_least() {
         mesh_health: "OK".into(),
         online_friend_count: 0,
         friend_count: 0,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count: 0,
         dark_mode: false,
         composer_text: String::new(),
@@ -3546,6 +3610,8 @@ fn test_iced_state_snapshot_no_secrets() {
         mesh_health: "Good".into(),
         online_friend_count: 5,
         friend_count: 10,
+        incoming_friend_requests: Vec::new(),
+        outgoing_friend_requests: Vec::new(),
         total_entry_count: 42,
         dark_mode: true,
         composer_text: String::new(),

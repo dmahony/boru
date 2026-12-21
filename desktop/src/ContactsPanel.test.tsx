@@ -30,6 +30,32 @@ describe("ContactsPanel", () => {
     await waitFor(() => expect(onStartDm).toHaveBeenCalledWith("topic-a"));
   });
 
+  it("uses validated invitation acceptance and distinguishes saved requests from transport delivery failures", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "get_contacts" || command === "list_friend_requests" || command === "list_peer_projections") return Promise.resolve([]);
+      if (command === "accept_invitation") return Promise.resolve({ peerId: "peer-invite", requestId: "request-1", outcome: "requestSent", persisted: true, delivery: "failed", transportError: "whisper unavailable" });
+      return Promise.resolve("ok");
+    });
+    render(<ContactsPanel ownProfile={null} onStartDm={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("Peer invitation"), { target: { value: "boru-chat://pair/encoded-ticket" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept invitation" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_invitation", { args: { invitation: "boru-chat://pair/encoded-ticket" } }));
+    expect(invoke).not.toHaveBeenCalledWith("friend_request", expect.anything());
+    expect((await screen.findByRole("status")).textContent).toContain("Invitation saved for peer-invite; transport delivery failed: whisper unavailable");
+  });
+
+  it("reports invitation persistence failures as errors rather than delivery failures", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "get_contacts" || command === "list_friend_requests" || command === "list_peer_projections") return Promise.resolve([]);
+      if (command === "accept_invitation") return Promise.reject("INVALID_PARAM: invitation");
+      return Promise.resolve("ok");
+    });
+    render(<ContactsPanel ownProfile={null} onStartDm={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("Peer invitation"), { target: { value: "invalid" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept invitation" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Invitation was not accepted or saved: INVALID_PARAM: invitation");
+  });
+
   it("drives accept, decline, block, and rejects JS attempts to bypass blocked-peer policy", async () => {
     const acceptedRequest = { requestId: "accept-1", peerId: "peer-in", direction: "incoming", message: null, createdAtUnixMs: 1 };
     const declinedRequest = { requestId: "decline-1", peerId: "peer-out", direction: "incoming", message: null, createdAtUnixMs: 2 };
@@ -46,7 +72,7 @@ describe("ContactsPanel", () => {
       }
       if (command === "decline_friend_request") requests = requests.filter(r => r.requestId !== payload?.args?.requestId);
       if (command === "block_friend") { blocked = true; friends = friends.filter(c => c.id !== payload?.args?.peerId); }
-      if (command === "friend_request" && blocked && payload?.args?.peerId === "peer-a") return Promise.reject("BLOCKED_PEER");
+      if (command === "accept_invitation" && blocked) return Promise.reject("BLOCKED_PEER");
       return Promise.resolve("ok");
     });
     render(<ContactsPanel ownProfile={null} onStartDm={() => {}} />);
@@ -58,10 +84,10 @@ describe("ContactsPanel", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("decline_friend_request", { args: { requestId: "decline-1" } }));
     fireEvent.click(screen.getAllByRole("button", { name: "Block" })[0]);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("block_friend", { args: { peerId: "peer-a", message: null } }));
-    fireEvent.change(screen.getByLabelText("Peer public key"), { target: { value: "peer-a" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    fireEvent.change(screen.getByLabelText("Peer invitation"), { target: { value: "peer-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept invitation" }));
     expect((await screen.findByRole("alert")).textContent).toContain("BLOCKED_PEER");
-    expect(invoke).toHaveBeenCalledWith("friend_request", { args: { peerId: "peer-a", message: null } });
+    expect(invoke).toHaveBeenCalledWith("accept_invitation", { args: { invitation: "peer-a" } });
     expect(blocked).toBe(true);
   });
 

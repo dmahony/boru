@@ -1,6 +1,6 @@
 # Friend lifecycle live-fixture evidence
 
-**Status: NOT ACCEPTED. No live application, peer, or friend lifecycle action was run.** The current continuation re-inspected the parent acceptance matrix and source seams at `c437098fc2d274a7d9133141dcd57aed2d8932cd`; it made no source changes and ran no live fixture. The existing scaffold remains unsafe to execute as E2E.
+**Status: NOT ACCEPTED.** The current continuation re-inspected the parent acceptance matrix and source seams at `c437098fc2d274a7d9133141dcd57aed2d8932cd`; no source changes were made in that inspection. The latest actual fixture run launched two distinct fresh peers but failed during initial discovery: peer A did not discover peer B. No friend request, decline, accept, signed-control exchange, or recipient SQLite reopen was reached; those behaviors remain **NOT VERIFIED**.
 
 ## Source and build provenance
 
@@ -44,3 +44,23 @@
 | No identity/security policy changes | VERIFIED | No source changes were made. |
 
 A successful build, core unit tests, or component tests do not satisfy the NOT VERIFIED live rows. No live cleanup claim is made because no application or driver was started.
+
+## Latest two-peer run (task `t_6720d6cc`)
+
+- Integrated source tree: `942108873fecbdd536356c10c4c2142ff3f5aa66`; fixture documentation commit: `26908f559f666fc633a355bb1e3d9575916dff5b`; lifecycle implementation commit: `e75c751409104878075e617b3c37e3699dbe2a39`.
+- GUI binary build: `cargo build --features gui --bin boru` — **PASS**. Binary SHA-256: `0772f6a043da000489d8d3119e121821fdf662949b1052d5c2be9c1d56b5f9e7`.
+- Fixture driver tests: `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **PASS, 6 selected**.
+- Core tests: `cargo test --lib contact_control::tests -- --nocapture` — **PASS, 5 selected**; `cargo test --lib pairing_service::tests::sqlite_accept -- --nocapture` — **PASS, 3 selected**. These are unit tests, not live SQLite reopen evidence.
+- Exact opt-in invocation: `BORU_FRIEND_E2E_ENABLED=1 TMPDIR=/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_6720d6cc-tmp python3 scripts/e2e/friend_lifecycle_driver.py --boru-bin target/debug/boru --artifacts-dir /home/dan/.hermes/profiles/codex-coder/cache/scratch/t_6720d6cc-evidence --run-timeout 300`.
+- The fixture launched **two fresh peers with distinct identities**. UI/IPC-driven discovery then failed: **peer A did not discover peer B**. Outcome: **FAIL before friend lifecycle**. Cleanup completed. Result artifact: `/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_6720d6cc-evidence/friend-e2e-815ce2ffa66644c9b980cd88300820e3/result.json`.
+
+| Latest-run behavior | Result | Detail |
+|---|---|---|
+| Distinct fresh peer startup | VERIFIED | Two fresh peers; distinct identities. |
+| Initial discovery | FAIL | Peer A did not discover peer B; lifecycle stopped here. |
+| Request/accept and request/decline over UI/IPC | NOT VERIFIED | Neither path was reached. |
+| Signed control delivery in both directions | NOT VERIFIED | No live control exchange occurred. |
+| Recipient SQLite close/reopen persistence | NOT VERIFIED | No recipient accept/reopen occurred; unit tests above are not live reopen evidence. |
+| Cleanup | VERIFIED | Fixture cleanup completed after discovery failure. |
+
+This run supersedes only the old statement above that the fixture was not launched: the earlier baseline checks and their outcomes remain historical. It does not establish live acceptance.
