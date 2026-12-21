@@ -153,7 +153,6 @@ start_peer() {
       --data-dir "$peer_root/data" \
       --name "$name" \
       --bind-port "$bind_port" \
-      --no-relay --no-dht \
       --mcp --mcp-bind "127.0.0.1:$mcp_port" \
       --enable-gui-test-actions
   ) >"$ROOT/logs/$peer-console.log" 2>&1 &
