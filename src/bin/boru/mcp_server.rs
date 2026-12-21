@@ -1148,7 +1148,17 @@ fn handle_get_gui_snapshot(state: &McpAppState) -> Result<Value, String> {
     if let Some(snapshot) = live_snapshot {
         payload["active_screen"] = serde_json::json!(snapshot.active_screen);
         payload["active_room"] = serde_json::json!(snapshot.active_room);
+        payload["neighbor_count"] = serde_json::json!(snapshot.neighbor_count);
+        payload["friend_count"] = serde_json::json!(snapshot.friend_count);
         payload["dashboard"] = serde_json::json!(snapshot.dashboard);
+        // Request IDs and peer identities are exposed only by the loopback-
+        // gated GUI test mode, not by ordinary remote MCP diagnostics.
+        if state.gui_test_actions_enabled {
+            payload["incoming_friend_requests"] =
+                serde_json::json!(snapshot.incoming_friend_requests);
+            payload["outgoing_friend_requests"] =
+                serde_json::json!(snapshot.outgoing_friend_requests);
+        }
     }
     Ok(payload)
 }
@@ -8076,20 +8086,28 @@ mod tests {
     async fn test_gui_snapshot_surfaces_dashboard_data() {
         let (mut state, _rx) = make_gate_test_state(true, true).await;
         use boru_core::diagnostics::{
-            ActivitySummary, DashboardSnapshot, DownloadSummary, FileSummary, TransferSummary,
+            ActivitySummary, DashboardSnapshot, DownloadSummary, FileSummary,
+            FriendRequestSummary, TransferSummary,
         };
+        use boru_core::friend_request::FriendRequestStatus;
         let (tx, _rx_watch) = tokio::sync::watch::channel(boru_core::diagnostics::IcedStateSnapshot {
             node_id: "node".to_string(),
             version: "test".to_string(),
             active_screen: "FileSharing".to_string(),
             active_room: None,
             conversation_count: 0,
-            neighbor_count: 0,
+            neighbor_count: 2,
             direct_peer_count: 0,
             relayed_peer_count: 0,
             mesh_health: "Good".to_string(),
             online_friend_count: 0,
-            friend_count: 0,
+            friend_count: 1,
+            incoming_friend_requests: vec![FriendRequestSummary {
+                request_id: "request-id".to_string(),
+                peer_id: "requester-id".to_string(),
+                status: FriendRequestStatus::Pending,
+            }],
+            outgoing_friend_requests: Vec::new(),
             total_entry_count: 0,
             dark_mode: false,
             composer_text: String::new(),
@@ -8135,6 +8153,26 @@ mod tests {
             result.get("active_screen").and_then(|v| v.as_str()),
             Some("FileSharing")
         );
+        assert_eq!(result.get("neighbor_count").and_then(|v| v.as_u64()), Some(2));
+        assert_eq!(result.get("friend_count").and_then(|v| v.as_u64()), Some(1));
+        let requests = result
+            .get("incoming_friend_requests")
+            .and_then(|v| v.as_array())
+            .expect("incoming friend requests");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].get("request_id").and_then(|v| v.as_str()),
+            Some("request-id")
+        );
+        assert_eq!(
+            requests[0].get("peer_id").and_then(|v| v.as_str()),
+            Some("requester-id")
+        );
+        state.gui_test_actions_enabled = false;
+        let result = handle_get_gui_snapshot(&state).expect("ordinary diagnostic snapshot");
+        assert!(result.get("incoming_friend_requests").is_none());
+        assert!(result.get("outgoing_friend_requests").is_none());
+        state.gui_test_actions_enabled = true;
         let dashboard = result.get("dashboard").expect("dashboard section");
         assert_eq!(
             dashboard.get("active_tab").and_then(|v| v.as_str()),

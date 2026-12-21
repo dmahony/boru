@@ -12,6 +12,7 @@ impl Harness {
         let fixture = test_fixture::test_app_state().await;
         let state = AppState {
             runtime: fixture.state.runtime.clone(),
+            peer_projections: fixture.state.peer_projections.clone(),
             tunnel_service: fixture.state.tunnel_service.clone(),
             whisper_handle: fixture.state.whisper_handle.clone(),
             whisper_events_rx: fixture.state.whisper_events_rx.clone(),

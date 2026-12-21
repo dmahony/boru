@@ -969,6 +969,28 @@ impl IcedChat {
                     } else {
                         iced::Task::done(AppMessage::BackgroundSubscribe(topic, bootstrap_peers))
                     }
+                } else if status == FriendRequestStatus::Declined {
+                    let secret_key = self.secret_key.clone();
+                    let whisper_handle = self.whisper_handle.clone();
+                    match SignedContactMessage::sign(
+                        &secret_key,
+                        &ContactAction::FriendRequestRejected,
+                    ) {
+                        Ok(payload) => iced::Task::perform(
+                            async move {
+                                let _ = whisper_handle.send_control(peer, payload.into()).await;
+                            },
+                            |_| AppMessage::Noop,
+                        ),
+                        Err(error) => {
+                            warn!(
+                                %error,
+                                to = %peer.fmt_short(),
+                                "failed to sign friend-request rejection"
+                            );
+                            iced::Task::none()
+                        }
+                    }
                 } else {
                     iced::Task::none()
                 }

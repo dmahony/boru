@@ -18,27 +18,18 @@ pub use net::GOSSIP_ALPN as ALPN;
 
 #[cfg(feature = "net")]
 pub mod api;
+#[cfg(feature = "net")]
+pub mod app_snapshot;
+/// Typed UI-independent application command boundary.
+#[cfg(feature = "net")]
+pub mod application_commands;
+/// Shared application service for conversation queries and local text sends.
+#[cfg(feature = "net")]
+pub mod application_service;
 /// Authoritative room roles, capabilities, signed moderation events, and
 /// versioned authorization-state persistence.
 #[cfg(feature = "net")]
 pub mod authorization;
-/// Shared application service for conversation queries and local text sends.
-#[cfg(feature = "net")]
-pub mod application_service;
-/// Typed UI-independent application command boundary.
-#[cfg(feature = "net")]
-pub mod application_commands;
-/// Versioned, read-only application snapshot contract for frontend adapters.
-#[cfg(feature = "net")]
-pub mod snapshot;
-/// Opaque, session-scoped desktop media capabilities and bounded chunk I/O.
-#[cfg(feature = "net")]
-pub mod media_handles;
-#[cfg(feature = "net")]
-pub mod app_snapshot;
-/// Deterministic cursor pagination for snapshot message history.
-#[cfg(feature = "net")]
-pub mod message_pagination;
 /// Privacy-preserving boundary for optional background push notification
 /// brokers. No provider credentials or arbitrary callback URLs are accepted.
 pub mod background_push;
@@ -49,11 +40,9 @@ pub mod background_push;
 /// [`PooledBytes`](buffer_pool::PooledBytes) instead of re-allocating on every
 /// message.
 pub mod buffer_pool;
-pub mod chat_preview;
 /// Call identities and call-control state shared by frontends.
 pub mod call;
-/// Small-group voice-room metadata, membership, input policy, and fan-out.
-pub mod voice_room;
+pub mod chat_preview;
 #[cfg(feature = "net")]
 pub mod discovery_backend;
 /// Global DHT bootstrap tracker (BORU-DHT-01) — lets a fresh internet-only node
@@ -68,29 +57,33 @@ pub mod discovery_bootstrap;
 /// net-gated discovery loops (public/private room trackers, bootstrap).
 #[cfg(feature = "net")]
 pub mod discovery_cadence;
+/// Typed Rust projections for peer discovery, connectivity and presence.
+#[cfg(feature = "net")]
+pub mod discovery_presence_projection;
 #[cfg(feature = "net")]
 pub mod discovery_record;
 #[cfg(feature = "net")]
 pub mod discovery_validation;
 /// Conservative classification for attachment rendering.
 pub mod media_classification;
+/// Opaque, session-scoped desktop media capabilities and bounded chunk I/O.
+#[cfg(feature = "net")]
+pub mod media_handles;
 /// Peer-ID-backed message mentions and member autocomplete.
 pub mod mentions;
+/// Deterministic cursor pagination for snapshot message history.
+#[cfg(feature = "net")]
+pub mod message_pagination;
 pub mod metrics;
 #[cfg(feature = "net")]
 pub mod net;
 /// Optional network diagnostics over the shared tunnel raw-stream transport.
 #[cfg(feature = "net")]
 pub mod network_doctor;
-pub mod proto;
-/// Address-only reply references and unresolved-parent resolution.
-#[cfg(feature = "net")]
-pub mod replies;
-/// Deterministic actor-scoped reaction state and event projection.
-pub mod reactions;
 /// Authenticated, deterministic pinned-message state and operations.
 #[cfg(feature = "net")]
 pub mod pinned_messages;
+pub mod proto;
 pub mod public_room;
 #[cfg(feature = "net")]
 /// Public-room configuration defaults and limits.
@@ -107,24 +100,34 @@ pub mod public_room_config;
 /// an mpsc channel for the caller to join.
 #[cfg(feature = "net")]
 pub mod public_room_continuous;
+/// Deterministic actor-scoped reaction state and event projection.
+pub mod reactions;
+/// Address-only reply references and unresolved-parent resolution.
+#[cfg(feature = "net")]
+pub mod replies;
 /// Global DHT public-room registry — a relay-independent browseable index of
 /// discoverable room metadata (name, topic, ticket, owner).
 #[cfg(feature = "net")]
 pub mod room_registry;
+/// Versioned, read-only application snapshot contract for frontend adapters.
+#[cfg(feature = "net")]
+pub mod snapshot;
 /// Lightweight HTTP streaming server for progressive video playback.
 #[cfg(feature = "gui")]
 pub mod streaming_server;
-/// Durable video metadata and process-local inline-player coordination.
-#[cfg(feature = "net")]
-pub mod video_playback;
 /// GStreamer pipeline construction with safe libav buffer allocation.
 #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
 pub mod video_backend;
+/// Durable video metadata and process-local inline-player coordination.
+#[cfg(feature = "net")]
+pub mod video_playback;
 /// Content-addressed, bounded poster generation for verified local videos.
 #[cfg(feature = "gui")]
 pub mod video_poster;
 /// Optional GStreamer runtime capability detection for inline video playback.
 pub mod video_runtime;
+/// Small-group voice-room metadata, membership, input policy, and fan-out.
+pub mod voice_room;
 
 /// Feature-gated screen sharing subsystem boundary.
 #[cfg(feature = "screen-sharing")]
@@ -150,10 +153,6 @@ pub mod directory;
 #[cfg(feature = "net")]
 pub mod room_directory;
 
-/// Bounded dynamic peer joiner — joins discovered peers into the gossip mesh
-/// with dedup, backoff, retries, and concurrency limits.
-#[cfg(feature = "net")]
-pub mod dynamic_joiner;
 /// Rolling, bounded candidate admission policy for DHT discovery loops.
 ///
 /// Replaces the hard lifetime `max_candidates_per_session` cap with a bounded
@@ -161,6 +160,10 @@ pub mod dynamic_joiner;
 /// and per-cycle cap (PDF Task 3).
 #[cfg(feature = "net")]
 pub mod candidate_admission;
+/// Bounded dynamic peer joiner — joins discovered peers into the gossip mesh
+/// with dedup, backoff, retries, and concurrency limits.
+#[cfg(feature = "net")]
+pub mod dynamic_joiner;
 /// Safety and rate-limit enforcement for untrusted public-room message flows.
 ///
 /// Wraps [`PublicRoomConfig`](crate::public_room_config::PublicRoomConfig) with per-peer state for message size, nickname
@@ -203,10 +206,10 @@ pub mod discovery_message;
 
 /// Shared, bounded E2E test-control identifiers, actions, snapshots, and outcomes.
 pub mod e2e_control;
-/// Correlated, body-free messaging state for the E2E test-control adapter.
-pub mod e2e_messaging;
 /// Deterministic sandbox-only fixtures and bounded file transfer actions for E2E.
 pub mod e2e_file;
+/// Correlated, body-free messaging state for the E2E test-control adapter.
+pub mod e2e_messaging;
 /// Room lifecycle adapter for the E2E ROOM lane.
 pub mod e2e_room;
 
@@ -259,22 +262,22 @@ pub mod discovery;
 #[cfg(feature = "net")]
 pub mod discovery_service;
 
+/// In-memory sender-side registry for direct file offers.
+#[cfg(feature = "net")]
+pub mod file_offer;
+/// Offline network details for the desktop Home card.
+#[cfg(feature = "gui")]
+pub mod home_network_info;
 /// Local, privacy-preserving public-address and GeoIP resolution.  This module
 /// is deliberately independent of rendering and presence broadcasting.
 #[cfg(feature = "net")]
 pub mod network_location;
-/// Offline network details for the desktop Home card.
-#[cfg(feature = "gui")]
-pub mod home_network_info;
 /// Pure projection of active presence records for the Network Status map.
 #[cfg(feature = "net")]
 pub mod network_map;
 /// Versioned, privacy-preserving support-bundle export.
 #[cfg(feature = "net")]
 pub mod support_bundle;
-/// In-memory sender-side registry for direct file offers.
-#[cfg(feature = "net")]
-pub mod file_offer;
 
 /// Dedicated versioned QUIC protocol for streaming announced direct file offers.
 #[cfg(feature = "net")]
@@ -407,10 +410,15 @@ pub mod lobby_migration;
 #[cfg(feature = "net")]
 pub mod chat_history;
 
+/// Authenticated application of signed contact controls received over Whisper.
+#[cfg(feature = "net")]
+pub mod contact_control;
 /// Durable friend request store — tracks pending/accepted/declined/cancelled
 /// friend requests between peers.
 #[cfg(feature = "net")]
 pub mod friend_request;
+#[cfg(feature = "net")]
+pub mod relationship_transitions;
 
 /// Versioned peer invitations used to initiate pairing.
 #[cfg(feature = "net")]

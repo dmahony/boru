@@ -169,6 +169,18 @@ pub fn build_room_snapshot(
     }
 }
 
+/// Read-only summary of a friend request exposed by the GUI-test snapshot.
+/// The request message and all private material are intentionally omitted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FriendRequestSummary {
+    /// Stable identifier used by the real Accept/Decline application controls.
+    pub request_id: String,
+    /// Public key of the other participant in this request.
+    pub peer_id: String,
+    /// Current request lifecycle status.
+    pub status: crate::friend_request::FriendRequestStatus,
+}
+
 /// A snapshot of the Iced application state relevant for diagnostics.
 ///
 /// Built from the running `IcedChat` state.  Contains no secret keys,
@@ -197,6 +209,12 @@ pub struct IcedStateSnapshot {
     pub online_friend_count: usize,
     /// Total number of friends in the friends list.
     pub friend_count: usize,
+    /// Incoming requests projected from the in-memory request store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incoming_friend_requests: Vec<FriendRequestSummary>,
+    /// Outgoing requests projected from the in-memory request store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outgoing_friend_requests: Vec<FriendRequestSummary>,
     /// Total number of chat entries across all conversations.
     pub total_entry_count: usize,
     /// Whether dark mode is active.
