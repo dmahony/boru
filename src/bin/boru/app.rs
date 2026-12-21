@@ -9429,6 +9429,22 @@ fn direct_conversation_peer(
     })
 }
 
+/// Return persisted transport addresses only for the active, message-authorized
+/// friend attached to this direct-conversation topic.
+fn direct_conversation_bootstrap_addrs(
+    friends: &FriendsStore,
+    topic: TopicId,
+    local_public: PublicKey,
+) -> Vec<EndpointAddr> {
+    let Some(peer) = direct_conversation_peer(friends, topic, local_public) else {
+        return Vec::new();
+    };
+    friends
+        .get(&FriendId::from_public_key(peer))
+        .map(|record| record.known_addrs.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Create a deterministic topic id from two peer public keys.
 ///
 /// Both peers derive the same topic by sorting their public keys
@@ -10401,12 +10417,11 @@ impl IcedChat {
                 // The friend record, not RoomStore, owns direct-conversation
                 // addresses. Carry those full EndpointAddr values into the
                 // endpoint lookup seed as well as the gossip peer-ID list.
-                if let Some(peer) = direct_conversation_peer(&self.friends, topic, self.local_public) {
-                    let friend_id = FriendId::from_public_key(peer);
-                    if let Some(record) = self.friends.get(&friend_id) {
-                        saved_addrs.extend(record.known_addrs.iter().cloned());
-                    }
-                }
+                saved_addrs.extend(direct_conversation_bootstrap_addrs(
+                    &self.friends,
+                    topic,
+                    self.local_public,
+                ));
                 let (mut bootstrap_peers, initial_addrs) =
                     collect_bootstrap_peers([&initial_addrs, &saved_addrs]);
                 let initial_addrs_for_save = initial_addrs.clone();
@@ -18623,16 +18638,23 @@ mod tests {
         let mut record = FriendRecord::default();
         record.relationship = FriendRelationship::Friends;
         record.set_direct_conversation(topic, DirectConversationState::Active);
+        let persisted_addr = EndpointAddr::new(peer);
+        record.known_addrs.push(persisted_addr.clone());
         friends.upsert(peer_id.clone(), record);
 
-        // The helper is independent of discovery and persisted RoomStore peers.
-        assert_eq!(direct_conversation_peer(&friends, topic, local), Some(peer));
+        // OpenRoom must seed endpoint lookup from the persisted friend address,
+        // even when neither discovery nor RoomStore has an address for it.
+        assert_eq!(
+            direct_conversation_bootstrap_addrs(&friends, topic, local),
+            vec![persisted_addr]
+        );
         assert_eq!(
             direct_conversation_peer(&friends, direct_topic(&local, &unrelated), local),
             None
         );
         friends.set_relationship(peer_id.clone(), FriendRelationship::Blocked);
         assert_eq!(direct_conversation_peer(&friends, topic, local), None);
+        assert!(direct_conversation_bootstrap_addrs(&friends, topic, local).is_empty());
         friends.set_relationship(peer_id.clone(), FriendRelationship::Friends);
         friends
             .get_mut(&peer_id)
