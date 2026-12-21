@@ -1,6 +1,6 @@
 # Friend lifecycle live-fixture evidence
 
-**Status: NOT ACCEPTED. No live application, peer, or friend lifecycle action was run.** This run made no source changes; it verified the current baseline and the earlier scaffold remains unsafe to execute as E2E.
+**Status: NOT ACCEPTED. No live application, peer, or friend lifecycle action was run.** The current continuation re-inspected the parent acceptance matrix and source seams at `c437098fc2d274a7d9133141dcd57aed2d8932cd`; it made no source changes and ran no live fixture. The existing scaffold remains unsafe to execute as E2E.
 
 ## Source and build provenance
 
