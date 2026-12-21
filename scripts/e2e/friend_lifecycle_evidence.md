@@ -64,3 +64,11 @@ A successful build, core unit tests, or component tests do not satisfy the NOT V
 | Cleanup | VERIFIED | Fixture cleanup completed after discovery failure. |
 
 This run supersedes only the old statement above that the fixture was not launched: the earlier baseline checks and their outcomes remain historical. It does not establish live acceptance.
+
+## Final local rerun (task `t_a784d29f`)
+
+- Command: `BORU_FRIEND_E2E_ENABLED=1 TMPDIR=/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-tmp python3 scripts/e2e/friend_lifecycle_driver.py --boru-bin target/debug/boru --artifacts-dir /home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-evidence --run-timeout 300`.
+- Result: **FAIL before lifecycle**; two fresh distinct identities started, but peer A did not discover peer B. No request, accept, decline, signed control, or SQLite reopen was exercised. Cleanup completed.
+- Binary SHA-256: `002045c103fd292d18cacf71f16f847525551ff129961219be8ab5c25d73b8ce`.
+- Result artifact: `/home/dan/.hermes/profiles/codex-coder/cache/scratch/t_a784d29f-evidence/friend-e2e-2653803760ee4bb19b8c6b88db53b150/result.json`.
+- This repeat confirms the prior discovery failure; friend lifecycle and persistence remain **NOT VERIFIED**.
