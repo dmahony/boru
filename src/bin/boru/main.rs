@@ -1013,7 +1013,19 @@ fn main() -> Result<()> {
         // endpoints to subscribers created later. Subscribing after endpoint
         // creation would miss the loopback advertisement and break local
         // single-machine demos.
-        let mdns_events = mdns.subscribe().await;
+        let mdns_stream = mdns.subscribe().await;
+        // Drain mDNS immediately: GUI/runtime setup below can take long enough
+        // to overflow the lookup's bounded subscriber before its handler starts.
+        let (mdns_event_tx, mdns_events) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            use n0_future::StreamExt;
+            let mut events = mdns_stream;
+            while let Some(event) = events.next().await {
+                if mdns_event_tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
 
         let endpoint = {
             {
@@ -1458,10 +1470,9 @@ fn main() -> Result<()> {
             let my_id = endpoint.id();
             let discovery_joiner = discovery_service.as_ref().map(|service| service.joiner());
             tokio::spawn(async move {
-                use n0_future::StreamExt;
                 let mut joined_peers = std::collections::HashSet::new();
                 let mut events = mdns_events;
-                while let Some(event) = events.next().await {
+                while let Some(event) = events.recv().await {
                     match event {
                         DiscoveryEvent::Discovered { endpoint_info, .. } => {
                             let peer = endpoint_info.endpoint_id;
