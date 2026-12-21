@@ -28,6 +28,12 @@ Expose only explicit, typed operations needed by desktop tests. Prefer read-only
 
 The test interface must not expose arbitrary filesystem paths, shell execution, raw database access, key material, arbitrary runtime mutation, or a generic command dispatcher. Mutating actions should be added only as narrowly scoped wrappers around existing production commands, not by expanding those commands' semantics. Keep test credentials out of command logs and error details.
 
+## Test-only stdin invitation ingress
+
+Only a `diagnostics-test` build accepts `boru-desktop join --ticket-stdin`; feature-off builds reject that invocation. The harness sends exactly one bounded `ManagedRoomInvitationV2` payload on stdin and closes the pipe. The payload must not appear in argv, environment variables, logs, temporary files, or production React IPC. The test process must have a non-empty `BORU_TEST_DIAGNOSTICS_TOKEN` configured before this entrypoint is accepted.
+
+The desktop parses the exact in-memory payload through the shared invitation ingress, verifies it against the existing recipient identity, and stages the resulting typed invitation in memory. The test-only invocation runs as its own desktop process rather than forwarding stdin data to an existing single-instance process; the live harness must ensure isolated profile data and no overlapping profile writer. The existing staged-invitation list/event path presents the normal Tauri confirmation dialog; only its explicit Accept action invokes the existing acceptance command. This ingress does not prove room membership: test acceptance still requires clicking the real UI control and checking membership with an independent read-only observer.
+
 ## Future contract requirements
 
 Before adding more actions, define stable request/response DTOs, timeouts, cleanup behavior, and tests for missing/wrong tokens and feature-off absence. Test builds should prove production IPC remains exactly the same when the feature is off. Any operation that starts state must have a corresponding cleanup operation. The CLI MCP and its existing tests remain independently maintained.

@@ -69,6 +69,22 @@ pub fn parse_invitation_file(
     validate_payload(payload, selected_identity)
 }
 
+/// Parse an exact managed invitation payload held in memory and verify it for the selected identity.
+///
+/// This ingress is intended for bounded stdin handoff; it does not read or create files.
+pub fn parse_invitation_payload(
+    payload: &str,
+    selected_identity: iroh::PublicKey,
+) -> Result<VerifiedInvitation> {
+    if payload.is_empty() || payload.len() > MAX_INVITATION_FILE_LEN {
+        return Err(anyhow!("invitation payload is empty or too large"));
+    }
+    if payload.contains('\n') || payload.contains('\r') || payload.trim() != payload {
+        return Err(anyhow!("invalid invitation payload"));
+    }
+    validate_payload(payload, selected_identity)
+}
+
 fn validate_payload(
     payload: &str,
     selected_identity: iroh::PublicKey,
@@ -154,6 +170,11 @@ mod tests {
     #[test]
     fn accepts_verified_v2_and_returns_opaque_staged_value() {
         let (payload, recipient) = signed_invitation();
+        let from_payload = parse_invitation_payload(&payload, recipient).unwrap();
+        assert_eq!(from_payload.recipient, recipient.fmt_short().to_string());
+        assert_eq!(from_payload.into_invitation().recipient, recipient);
+
+        let (payload, recipient) = signed_invitation();
         let encoded = payload.replace(":", "%3A");
         let verified =
             parse_invitation_uri(&format!("boru://invite?ticket={encoded}"), recipient).unwrap();
@@ -162,6 +183,16 @@ mod tests {
         let (payload, recipient) = signed_invitation();
         let verified = parse_invitation_file("boru-invite", payload.as_bytes(), recipient).unwrap();
         assert_eq!(verified.into_invitation().recipient, recipient);
+    }
+
+    #[test]
+    fn raw_payload_ingress_rejects_wrong_identity_and_invalid_envelope() {
+        let (payload, recipient) = signed_invitation();
+        let other = iroh::SecretKey::generate().public();
+        assert!(parse_invitation_payload(&payload, other).is_err());
+        assert!(parse_invitation_payload("boru-managed2:invalid", recipient).is_err());
+        assert!(parse_invitation_payload(&format!(" {payload}"), recipient).is_err());
+        assert!(parse_invitation_payload(&format!("{payload}\n"), recipient).is_err());
     }
 
     #[test]

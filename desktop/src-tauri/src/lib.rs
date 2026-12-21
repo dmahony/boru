@@ -724,13 +724,30 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 }
 
 pub fn run() {
+    run_with_pending_invitation(None);
+}
+
+#[cfg(feature = "diagnostics-test")]
+pub fn run_with_stdin_invitation(payload: String) {
+    run_with_pending_invitation(Some(payload));
+}
+
+fn run_with_pending_invitation(mut pending_invitation: Option<String>) {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+    let builder = tauri::Builder::default();
+    let builder = if pending_invitation.is_some() {
+        // A stdin ticket cannot be forwarded to an existing instance without
+        // putting it in argv or another persistent/inter-process channel.
+        // Keep this test-only flow in the dedicated process that read stdin.
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             for argument in argv.iter().skip(1) {
                 dispatch_invitation_source(app, argument);
             }
         }))
+    };
+    let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
@@ -748,7 +765,7 @@ pub fn run() {
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
-        .setup(|app| {
+        .setup(move |app| {
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.
             let data_dir: PathBuf = app
@@ -762,6 +779,13 @@ pub fn run() {
             if identity::probe(&data_dir).map_err(|error| anyhow::anyhow!("identity startup probe failed: {error}"))? == StartupState::Existing {
                 let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
+                let verified_stdin_invitation = match pending_invitation.take() {
+                    Some(payload) => Some(
+                        boru_core::invitation_ingress::parse_invitation_payload(&payload, key.public())
+                            .map_err(|_| anyhow::anyhow!("stdin invitation rejected"))?,
+                    ),
+                    None => None,
+                };
                 let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
                 let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
                 { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
@@ -775,6 +799,13 @@ pub fn run() {
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }}
                 });
+                if let Some(verified) = verified_stdin_invitation {
+                    let metadata = stage_invitation(&app.state::<AppState>(), verified)
+                        .map_err(|_| anyhow::anyhow!("stdin invitation could not be staged"))?;
+                    let _ = app.emit("boru://invitation-staged", metadata);
+                }
+            } else if pending_invitation.is_some() {
+                return Err(anyhow::anyhow!("stdin invitation requires an initialized recipient identity").into());
             }
             restore_window_geometry(app)?;
             // The deep-link plugin reports cold-start URLs here and warm-start

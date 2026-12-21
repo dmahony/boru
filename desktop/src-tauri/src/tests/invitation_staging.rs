@@ -1,5 +1,5 @@
 use crate::{parse_invitation_file, parse_invitation_uri, InvitationStaging};
-use boru_core::invitation_ingress::VerifiedInvitation;
+use boru_core::invitation_ingress::{parse_invitation_payload, VerifiedInvitation};
 use serde_json::Value;
 
 fn signed_invitation() -> (String, iroh::PublicKey) {
@@ -51,15 +51,28 @@ fn staging_exposes_safe_metadata_and_consumes_verified_value_once() {
 }
 
 #[test]
-fn accepted_uri_and_file_staging_paths_use_shared_ingress() {
+fn accepted_uri_file_and_stdin_staging_paths_use_shared_ingress() {
     let (payload, recipient) = signed_invitation();
     let uri = format!("boru://invite?ticket={}", payload.replace(':', "%3A"));
     let from_uri = parse_invitation_uri(&uri, recipient).expect("valid URI through shared ingress");
     let from_file = parse_invitation_file("boru-invite", payload.as_bytes(), recipient).expect("valid file through shared ingress");
+    let from_stdin = parse_invitation_payload(&payload, recipient)
+        .expect("valid stdin payload through shared ingress");
     let mut staging = InvitationStaging::default();
     let uri_meta = staging.stage(from_uri);
     let file_meta = staging.stage(from_file);
+    let stdin_meta = staging.stage(from_stdin);
     assert_ne!(uri_meta.id, file_meta.id);
+    assert_ne!(uri_meta.id, stdin_meta.id);
+    assert_ne!(file_meta.id, stdin_meta.id);
     assert!(staging.confirm(&uri_meta.id).is_some());
     assert!(staging.confirm(&file_meta.id).is_some());
+    let accepted = staging
+        .confirm(&stdin_meta.id)
+        .expect("stdin stage is accepted once");
+    assert_eq!(accepted.into_invitation().recipient, recipient);
+    assert!(
+        staging.confirm(&stdin_meta.id).is_none(),
+        "stdin stage is one-time"
+    );
 }
