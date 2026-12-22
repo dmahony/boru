@@ -99,3 +99,15 @@ This run supersedes only the old statement above that the fixture was not launch
 - Observed through the real GUI-test IPC/action queue: two distinct fresh peers, reciprocal discovery; B→A request and decline with both sides observing `Declined`; A→B request and accept with both sides observing `Accepted`; each final friend count is 1. The lifecycle used 17 steps and cleanup completed.
 - This verifies the Boru GUI/IPC decline and accept flows only. React/Tauri WebDriver, SQLite close/reopen, block/JavaScript-bypass rejection, DM delivery, and profile-edit persistence remain **NOT VERIFIED**. No established profile/database or unrelated process was used or stopped.
 - `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **6 passed**; `git diff --check` — passed.
+
+## Local-only validation (task `t_f5243608`)
+
+- Source under test: `/mnt/500/boru-kanban-repo/.worktrees/t_f5243608`, starting commit `b0374ab66fc86618c3f2c9e663fd5cfdbe37bfef`.
+- No Boru app, browser/WebDriver, peer fixture, or DEBSRV command was started. These results are local component/unit/build checks only and do not satisfy live acceptance.
+- `cd desktop && pnpm test` — **13 files / 47 tests passed** (Vitest/jsdom; not live UI evidence).
+- `cd desktop && pnpm typecheck` — passed.
+- `cd desktop && pnpm build` — passed; Vite transformed 124 modules.
+- `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **6 passed**; the test module documents that it starts no apps or peers.
+- `cargo test --offline --manifest-path desktop/src-tauri/Cargo.toml --lib --locked` — **44 passed, 0 failed**. Existing `noq_proto::TransportConfig::send_fairness` deprecation warning remains.
+- The first locked Cargo attempt identified that `desktop/src-tauri/Cargo.lock` pinned the local `boru-core` package as `0.262.0` while the worktree is `0.263.0`. Offline resolution updated that one lock entry; the command above then passed with `--locked`. The lockfile update is retained for reproducible locked tests.
+- `git diff --check` passed after the lock update. All live acceptance rows remain **NOT VERIFIED**; no live result artifact was produced.
