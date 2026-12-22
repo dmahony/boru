@@ -12,6 +12,8 @@ pub mod identity;
 mod tunnel_ipc;
 pub mod update_stage;
 pub mod update_activation;
+pub mod update_bundle;
+pub mod update_supervisor;
 
 use std::{
     collections::HashMap,
@@ -571,6 +573,17 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 }
 
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if !update_supervisor::is_supervised_child() {
+        if let Err(error) = update_supervisor::run_macos_launcher() {
+            eprintln!("Boru stable launcher failed: {error}");
+        }
+        return;
+    }
+    run_tauri_app();
+}
+
+fn run_tauri_app() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
         .manage(AppState {
@@ -588,6 +601,18 @@ pub fn run() {
             #[cfg(feature = "diagnostics-test")]
             diagnostics_test::test_diagnostics_ping
         ])
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+            {
+                if let Err(error) = update_supervisor::notify_app_ready() {
+                    eprintln!("Boru launcher health acknowledgement failed: {error}");
+                    if update_supervisor::is_supervised_child() {
+                        std::process::exit(1);
+                    }
+                }
+            }
+        })
         .setup(|app| {
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.

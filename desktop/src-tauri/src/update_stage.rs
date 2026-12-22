@@ -65,6 +65,11 @@ impl StagedUpdate {
         self.bytes.is_empty()
     }
 
+    /// Digest the exact signature-verified bytes without exposing or copying them.
+    pub fn bundle_digest(&self) -> String {
+        blake3::hash(&self.bytes).to_hex().to_string()
+    }
+
     /// Transfer ownership to a future activation controller. This method does
     /// not alter the currently installed application.
     pub fn into_parts(self) -> (Update, Vec<u8>) {

@@ -17,6 +17,8 @@ use thiserror::Error;
 #[serde(rename_all = "camelCase")]
 pub struct ActivationState {
     pub known_good: String,
+    #[serde(default)]
+    pub previous_known_good: Option<String>,
     pub candidate: Option<HealthChallenge>,
     pub phase: Phase,
     pub generation: u64,
@@ -142,6 +144,7 @@ impl ActivationJournal {
                 validate_slot(&slot)?;
                 let state = ActivationState {
                     known_good: slot,
+                    previous_known_good: None,
                     candidate: None,
                     phase: Phase::Confirmed,
                     generation: 0,
@@ -158,6 +161,19 @@ impl ActivationJournal {
         // launcher, so callers cannot accidentally select the candidate.
         journal.recover()?;
         Ok(journal)
+    }
+    /// Refresh the in-memory view after a supervised child exits.
+    ///
+    /// Unlike `open`, this deliberately does not recover `PendingHealth`: the
+    /// same live supervisor must inspect the child's activation request and
+    /// either launch the candidate or roll it back. A new supervisor process
+    /// still uses `open`, which rolls back any interrupted pending activation.
+    pub fn reload(&mut self) -> Result<&ActivationState, ActivationError> {
+        let bytes = fs::read(&self.path)?;
+        let state: ActivationState = serde_json::from_slice(&bytes)?;
+        validate_state(&state)?;
+        self.state = state;
+        Ok(&self.state)
     }
     pub fn state(&self) -> &ActivationState {
         &self.state
@@ -183,6 +199,7 @@ impl ActivationJournal {
         };
         let next = ActivationState {
             known_good: self.state.known_good.clone(),
+            previous_known_good: self.state.previous_known_good.clone(),
             candidate: Some(challenge.clone()),
             phase: Phase::PendingHealth,
             generation,
@@ -202,11 +219,35 @@ impl ActivationJournal {
             return Err(ActivationError::CandidateMismatch);
         }
         let mut next = self.state.clone();
+        next.previous_known_good = Some(self.state.known_good.clone());
         next.known_good = challenge.slot.clone();
         next.candidate = None;
         next.phase = Phase::Confirmed;
         next.generation = self.next_generation()?;
         self.commit(next)
+    }
+    /// Restore the last confirmed slot after the current known-good process
+    /// fails to launch or crashes. The prior slot remains durable until this
+    /// explicit rollback or a later successful confirmation replaces it.
+    pub fn rollback_known_good(&mut self) -> Result<Option<String>, ActivationError> {
+        if self.state.phase == Phase::PendingHealth {
+            return Err(ActivationError::Pending);
+        }
+        let Some(previous) = self.state.previous_known_good.clone() else {
+            return Ok(None);
+        };
+        validate_slot(&previous)?;
+        if previous == self.state.known_good {
+            return Err(ActivationError::InvalidState);
+        }
+        let mut next = self.state.clone();
+        next.known_good = previous.clone();
+        next.previous_known_good = None;
+        next.candidate = None;
+        next.phase = Phase::RolledBack;
+        next.generation = self.next_generation()?;
+        self.commit(next)?;
+        Ok(Some(previous))
     }
     /// Recover after a failed launch, crash, timeout, interruption or absent
     /// health acknowledgement. A pending candidate is never promoted.
@@ -285,6 +326,12 @@ fn validate_slot(slot: &str) -> Result<(), ActivationError> {
 
 fn validate_state(state: &ActivationState) -> Result<(), ActivationError> {
     validate_slot(&state.known_good)?;
+    if let Some(previous) = &state.previous_known_good {
+        validate_slot(previous)?;
+        if previous == &state.known_good {
+            return Err(ActivationError::InvalidState);
+        }
+    }
     match (&state.phase, &state.candidate) {
         (Phase::Confirmed | Phase::RolledBack, None) => Ok(()),
         (Phase::PendingHealth, Some(candidate)) => {
@@ -396,6 +443,24 @@ mod tests {
     }
 
     #[test]
+    fn live_supervisor_reloads_pending_activation_without_recovering_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activation.json");
+        let mut supervisor = ActivationJournal::open(&path, "v1").unwrap();
+        let mut stager = ActivationJournal::open(&path, "ignored").unwrap();
+        let challenge = stager.begin(&candidate("v2", "2.0", b"bundle-v2")).unwrap();
+
+        assert_eq!(supervisor.state().phase, Phase::Confirmed);
+        assert_eq!(supervisor.reload().unwrap().phase, Phase::PendingHealth);
+        assert_eq!(supervisor.state().candidate.as_ref(), Some(&challenge));
+        supervisor.confirm_health(&challenge).unwrap();
+
+        let reopened = ActivationJournal::open(&path, "ignored").unwrap();
+        assert_eq!(reopened.state().known_good, "v2");
+        assert_eq!(reopened.state().phase, Phase::Confirmed);
+    }
+
+    #[test]
     fn only_the_matching_fresh_health_challenge_promotes_candidate() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("activation.json");
@@ -417,6 +482,31 @@ mod tests {
         drop(journal);
         let reopened = ActivationJournal::open(&path, "ignored").unwrap();
         assert_eq!(reopened.state().known_good, "v2");
+    }
+
+    #[test]
+    fn confirmed_update_can_roll_back_after_a_later_launch_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activation.json");
+        let mut journal = ActivationJournal::open(&path, "v1").unwrap();
+        let challenge = journal
+            .begin(&candidate("v2", "2.0", b"bundle-v2"))
+            .unwrap();
+        journal.confirm_health(&challenge).unwrap();
+        assert_eq!(journal.state().previous_known_good.as_deref(), Some("v1"));
+
+        assert_eq!(
+            journal.rollback_known_good().unwrap().as_deref(),
+            Some("v1")
+        );
+        assert_eq!(journal.state().known_good, "v1");
+        assert_eq!(journal.state().previous_known_good, None);
+        assert_eq!(journal.state().phase, Phase::RolledBack);
+
+        drop(journal);
+        let reopened = ActivationJournal::open(&path, "ignored").unwrap();
+        assert_eq!(reopened.state().known_good, "v1");
+        assert_eq!(reopened.state().phase, Phase::RolledBack);
     }
 
     #[test]
@@ -491,6 +581,7 @@ mod tests {
         let path = dir.path().join("activation.json");
         let state = ActivationState {
             known_good: "C:outside".to_owned(),
+            previous_known_good: None,
             candidate: None,
             phase: Phase::Confirmed,
             generation: 0,
@@ -506,6 +597,7 @@ mod tests {
         let path = dir.path().join("activation.json");
         let state = ActivationState {
             known_good: "v1".to_owned(),
+            previous_known_good: None,
             candidate: None,
             phase: Phase::PendingHealth,
             generation: 1,
