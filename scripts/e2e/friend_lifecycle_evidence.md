@@ -107,3 +107,23 @@ This run supersedes only the old statement above that the fixture was not launch
 - Observed through the real GUI-test IPC/action queue: two distinct fresh peers, reciprocal discovery; B→A request and decline with both sides observing `Declined`; A→B request and accept with both sides observing `Accepted`; each final friend count is 1. The lifecycle used 17 steps and cleanup completed.
 - This verifies the Boru GUI/IPC decline and accept flows only. React/Tauri WebDriver, SQLite close/reopen, block/JavaScript-bypass rejection, DM delivery, and profile-edit persistence remain **NOT VERIFIED**. No established profile/database or unrelated process was used or stopped.
 - `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **6 passed**; `git diff --check` — passed.
+
+## Current task acceptance audit (2026-12-23)
+
+- Exact local source HEAD: `4e69bc8a8593d7d5bbfde9c12fb432b8dbed6a68`, branch `wt/brt-prep-03`; worktree was clean before this evidence-only update. The integrated continuation is already in ancestry: signed-control implementation `147f29a19346da051e99e2f6d3e5800c716b8340`, outbound PairingService/Whisper handoff `33dce0c7c30c0b6e8c31f285ec178dc652228c94`, and validated Tauri acceptance UI `d1b7460f9db9913295da13fd968c5c8363cd2d99`. No source edits were duplicated.
+- Local commands and results: `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **6 passed**; `python3 scripts/e2e/friend_lifecycle_driver.py --help` — **PASS**; `bash -n scripts/e2e/friend_lifecycle_two_peer.sh` — **PASS**; `git diff --check` — **PASS**. `cd desktop && pnpm test -- --run` — **13 files, 47 tests passed**; `pnpm typecheck` — **PASS**; `pnpm build` — **PASS**, 124 modules transformed. `cargo test --lib contact_control::tests -- --nocapture` — **5 passed**; `cargo test --lib pairing_service::tests::sqlite_accept -- --nocapture` — **3 passed**. These Rust tests are isolated unit/storage tests, not live UI or peer acceptance.
+
+| Acceptance row | Outcome | Evidence / limitation |
+|---|---|---|
+| Real bounded disposable two-peer UI-to-Rust fixture | **PARTIAL** | Existing fresh-build Boru GUI-test IPC two-peer fixture passed as detailed above. It is not the requested React/Tauri WebDriver flow. |
+| Continuation integrated exactly once | **VERIFIED** | Scoped source commits above are in ancestry; no duplicate source edits made. |
+| Fresh random identities and owned cleanup | **VERIFIED for existing Boru fixture only** | Prior fixture result records two distinct fresh peers and cleanup. |
+| WebDriver ownership/port 4444 and serialized use | **NOT VERIFIED / NOT RUN** | The existing friend runner is Boru GUI-test IPC, not Tauri/WebDriver; it does not own/bind WebDriver on 4444. No driver or app was started in this audit. |
+| Request creation and accept/decline | **VERIFIED for existing Boru GUI/IPC fixture only** | Latest recorded fresh-build run observes reciprocal discovery, request/decline and request/accept outcomes on both peers. No React/Tauri claim. |
+| Blocking and JavaScript-originated bypass rejection | **COMPONENT ONLY; live NOT RUN** | ContactsPanel unit test verifies its mock IPC/control behavior. No separate live peer/UI action was exercised for this row. |
+| DM start/send/delivery | **NOT VERIFIED / NOT RUN** | Existing fixture does not send a DM; component test only covers delegating start to Rust. |
+| React profile edit persistence and UI reopen | **COMPONENT/STORAGE ONLY; live NOT RUN** | Existing React profile editor and alias-reopen Rust test are not a real WebView-to-IPC close/reopen run. |
+| DEBSRV source/build provenance and live React fixture | **NOT RUN** | No compliant React/Tauri two-peer fixture with supported separate-peer lifecycle controls, owned WebDriver, block/DM/reopen assertions, and artifact provenance was available to execute. Therefore no DEBSRV build or live launch was made; the existing Boru fixture is insufficient evidence for the requested rows. |
+| Process-group cleanup | **VERIFIED for prior Boru fixture only** | Prior evidence reports `cleanup_complete=true`; no process was started in this audit. |
+
+No claim of full task acceptance is made: the requested live React/Tauri WebDriver, blocking/JS-bypass, DM, profile-edit persistence/reopen and fresh DEBSRV provenance run remain unverified. The local checks above do not upgrade those rows.
