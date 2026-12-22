@@ -10,6 +10,8 @@ mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
+pub mod update_stage;
+pub mod update_activation;
 
 use std::{
     collections::HashMap,
