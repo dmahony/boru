@@ -4,6 +4,14 @@
 
 The baseline and failed-run sections below are retained as historical evidence. The fresh-build run at the end supersedes them for the Boru GUI/IPC lifecycle only; it does not establish React/Tauri WebDriver or restart-persistence acceptance.
 
+## Current integrated-worktree validation (2026-12-22)
+
+- Worktree: `/mnt/500/boru-kanban-repo/.worktrees/t_daae1749`, branch `wt/brt-prep-03`; source HEAD before this evidence update: `b0374ab66fc86618c3f2c9e663fd5cfdbe37bfef` (verified with `git rev-parse HEAD`).
+- `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 47 tests.
+- `cd desktop && pnpm typecheck` — **PASS**.
+- `cd desktop && pnpm build` — **PASS**, 124 modules transformed.
+- This validation reruns frontend/component checks only. It does not change the acceptance status of the outstanding React/Tauri live, SQLite reopen, block/bypass, DM, or profile persistence rows.
+
 ## Source and build provenance
 
 - Worktree: `/mnt/500/boru-kanban-repo/.worktrees/t_daae1749`, branch `wt/brt-prep-03`.
