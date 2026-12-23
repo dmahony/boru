@@ -127,3 +127,12 @@ This run supersedes only the old statement above that the fixture was not launch
 | Process-group cleanup | **VERIFIED for prior Boru fixture only** | Prior evidence reports `cleanup_complete=true`; no process was started in this audit. |
 
 No claim of full task acceptance is made: the requested live React/Tauri WebDriver, blocking/JS-bypass, DM, profile-edit persistence/reopen and fresh DEBSRV provenance run remain unverified. The local checks above do not upgrade those rows.
+
+## Refreshed verification (2026-12-23, current worktree)
+
+- Source HEAD: `cb7d206429bc73f55eeb2315eb81656eb6bb3916` on `wt/brt-prep-03`; worktree clean before this report update. Predecessor evidence commit `b0374ab66fc86618c3f2c9e663fd5cfdbe37bfef` is an ancestor. Inspected scoped implementation commits `147f29a19346da051e99e2f6d3e5800c716b8340`, `33dce0c7c30c0b6e8c31f285ec178dc652228c94`, and `d1b7460f9db9913295da13fd968c5c8363cd2d99`; did not duplicate their source edits.
+- `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 47 tests. `pnpm typecheck` — **PASS**. `pnpm build` — **PASS**, 124 modules transformed.
+- `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **PASS**, 6 tests. `bash -n scripts/e2e/friend_lifecycle_two_peer.sh`, `python3 -m py_compile scripts/e2e/friend_lifecycle_driver.py scripts/e2e/test_friend_lifecycle_driver.py`, and `git diff --check` — **PASS**.
+- `cargo test --lib contact_control::tests -- --nocapture` — **PASS**, 5 tests. `cargo test --lib pairing_service::tests::sqlite_accept -- --nocapture` — **PASS**, 3 tests. These are isolated Rust tests, not live E2E.
+- DEBSRV preflight: local `/home/dan/bin/rb` exists, but `ssh debsrv 'ls -l /home/dan/bin/rb'` failed with `No such file or directory`. Therefore no remote build, source/artifact match, or live fixture was attempted. No app, WebDriver, port, profile, or database was started/touched in this run.
+- All acceptance outcomes remain as listed above; in particular the Boru GUI/IPC request/decline/accept run is not React/Tauri WebDriver evidence.
