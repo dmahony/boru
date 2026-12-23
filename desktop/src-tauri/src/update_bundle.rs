@@ -20,6 +20,9 @@ use crate::update_activation::VerifiedCandidate;
 const MAX_ARCHIVE_ENTRIES: usize = 200_000;
 const MAX_UNPACKED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SLOT_MARKER: &str = ".bundle-digest";
+const WINDOWS_ROOT: &str = "Boru";
+const WINDOWS_EXECUTABLE: &str = "boru-desktop.exe";
+const MAX_WINDOWS_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum BundleError {
@@ -188,6 +191,156 @@ fn materialize_bundle_bytes(
         executable,
         bundle_digest: expected_digest.to_owned(),
     })
+}
+
+/// Materialize the signed portable Windows ZIP layout (`Boru/boru-desktop.exe`)
+/// into a fresh immutable slot. Callers must pass only `VerifiedCandidate`.
+#[cfg(target_os = "windows")]
+pub fn materialize_windows_candidate(
+    candidate: &VerifiedCandidate,
+    data_dir: &Path,
+) -> Result<MaterializedBundle, BundleError> {
+    let bytes = candidate.bytes();
+    if blake3::hash(bytes).to_hex().as_str() != candidate.bundle_digest() {
+        return Err(BundleError::DigestMismatch);
+    }
+    materialize_windows_zip(bytes, candidate.slot(), data_dir)
+}
+
+/// ZIP validation is platform-independent so adversarial fixtures run on CI.
+pub fn materialize_windows_zip(
+    bytes: &[u8],
+    slot: &str,
+    data_dir: &Path,
+) -> Result<MaterializedBundle, BundleError> {
+    validate_slot(slot)?;
+    let digest = blake3::hash(bytes).to_hex().to_string();
+    let slots_dir = data_dir.join("update-slots");
+    ensure_private_directory(&slots_dir)?;
+    let final_slot = slots_dir.join(slot);
+    if fs::symlink_metadata(&final_slot).is_ok() {
+        return Err(BundleError::SlotExists);
+    }
+    let staging_dir = create_staging_directory(&slots_dir)?;
+    let _guard = RemoveDirectoryOnDrop(staging_dir.clone());
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| BundleError::InvalidArchive(error.to_string()))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(BundleError::InvalidArchive("too many ZIP entries".into()));
+    }
+    let mut paths = HashSet::new();
+    let mut total = 0u64;
+    let mut has_exe = false;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| BundleError::InvalidArchive(error.to_string()))?;
+        let raw = entry.name();
+        if raw.contains('\\') || raw.starts_with('/') || raw.contains(':') {
+            return Err(BundleError::InvalidArchive("unsafe ZIP path".into()));
+        }
+        let path = Path::new(raw);
+        let components = validate_windows_zip_path(path)?;
+        let folded = components
+            .iter()
+            .map(|part| part.to_lowercase())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !paths.insert(folded) {
+            return Err(BundleError::InvalidArchive("duplicate ZIP path".into()));
+        }
+        total = total
+            .checked_add(entry.size())
+            .ok_or_else(|| BundleError::InvalidArchive("ZIP size overflow".into()))?;
+        validate_windows_sizes(entry.size(), total)?;
+        let out = components
+            .iter()
+            .fold(staging_dir.clone(), |path, part| path.join(part));
+        if entry.is_dir() {
+            fs::create_dir_all(&out)?;
+            continue;
+        }
+        if components.len() == 2 && components[1].eq_ignore_ascii_case(WINDOWS_EXECUTABLE) {
+            has_exe = true;
+        }
+        let parent = out
+            .parent()
+            .ok_or_else(|| BundleError::InvalidArchive("invalid ZIP path".into()))?;
+        fs::create_dir_all(parent)?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&out)?;
+        io::copy(&mut entry, &mut file)?;
+        file.sync_all()?;
+    }
+    if !has_exe {
+        return Err(BundleError::InvalidArchive(
+            "portable ZIP is missing Boru executable".into(),
+        ));
+    }
+    let marker = staging_dir.join(SLOT_MARKER);
+    let mut marker_file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(marker)?;
+    marker_file.write_all(digest.as_bytes())?;
+    marker_file.sync_all()?;
+    sync_tree(&staging_dir)?;
+    fs::rename(&staging_dir, &final_slot).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            BundleError::SlotExists
+        } else {
+            BundleError::Io(error)
+        }
+    })?;
+    Ok(MaterializedBundle {
+        slot_dir: final_slot.clone(),
+        app_dir: final_slot.join(WINDOWS_ROOT),
+        executable: final_slot.join(WINDOWS_ROOT).join(WINDOWS_EXECUTABLE),
+        bundle_digest: digest,
+    })
+}
+
+fn validate_windows_sizes(entry: u64, total: u64) -> Result<(), BundleError> {
+    if entry > MAX_WINDOWS_FILE_BYTES || total > MAX_UNPACKED_BYTES {
+        Err(BundleError::InvalidArchive("ZIP exceeds size limit".into()))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_windows_zip_path(path: &Path) -> Result<Vec<String>, BundleError> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        let Component::Normal(value) = component else {
+            return Err(BundleError::InvalidArchive("ZIP path traversal".into()));
+        };
+        let value = value
+            .to_str()
+            .ok_or_else(|| BundleError::InvalidArchive("non-UTF-8 ZIP path".into()))?;
+        if value.is_empty() || value.len() > 255 || value.ends_with('.') || value.ends_with(' ') {
+            return Err(BundleError::InvalidArchive(
+                "invalid Windows path component".into(),
+            ));
+        }
+        parts.push(value.to_owned());
+    }
+    if parts.first().map(|p| p.as_str()) != Some(WINDOWS_ROOT)
+        || parts.len() > 64
+        || path.as_os_str().len() > 4096
+    {
+        return Err(BundleError::InvalidArchive(
+            "unexpected portable ZIP root or path length".into(),
+        ));
+    }
+    if parts.iter().any(|part| {
+        let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+        matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (stem.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.as_bytes()[3].is_ascii_digit())
+    }) {
+        return Err(BundleError::InvalidArchive("reserved Windows path component".into()));
+    }
+    Ok(parts)
 }
 
 fn validate_archive(bundle: &[u8], app_bundle_name: &str) -> Result<(), BundleError> {
@@ -530,6 +683,60 @@ mod tests {
     use super::*;
     use flate2::{write::GzEncoder, Compression};
     use tar::{Builder, EntryType, Header};
+
+    fn windows_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use zip::write::SimpleFileOptions;
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            for (name, bytes) in entries {
+                writer
+                    .start_file(*name, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(bytes).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn windows_zip_materializes_fresh_slot_and_refuses_overwrite() {
+        let temp = tempfile::tempdir().unwrap();
+        let zip = windows_zip(&[
+            ("Boru/boru-desktop.exe", b"exe"),
+            ("Boru/resources.dat", b"r"),
+        ]);
+        let bundle = materialize_windows_zip(&zip, "win-slot-a", temp.path()).unwrap();
+        assert_eq!(fs::read(bundle.executable).unwrap(), b"exe");
+        assert!(matches!(
+            materialize_windows_zip(&zip, "win-slot-a", temp.path()),
+            Err(BundleError::SlotExists)
+        ));
+    }
+
+    #[test]
+    fn windows_zip_rejects_wrong_root_traversal_and_duplicate_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        for (name, slot) in [
+            ("Other/app.exe", "wrong-root"),
+            ("Boru/../escape", "traversal"),
+        ] {
+            let zip = windows_zip(&[(name, b"x")]);
+            assert!(materialize_windows_zip(&zip, slot, temp.path()).is_err());
+        }
+        let duplicate = windows_zip(&[
+            ("Boru/boru-desktop.exe", b"one"),
+            ("Boru/BORU-DESKTOP.EXE", b"two"),
+        ]);
+        assert!(materialize_windows_zip(&duplicate, "duplicate", temp.path()).is_err());
+    }
+
+    #[test]
+    fn windows_zip_rejects_declared_oversized_entry() {
+        assert!(validate_windows_sizes(MAX_WINDOWS_FILE_BYTES + 1, 1).is_err());
+        assert!(validate_windows_sizes(1, MAX_UNPACKED_BYTES + 1).is_err());
+    }
 
     fn append_directory(archive: &mut Builder<GzEncoder<Vec<u8>>>, path: &str) {
         let mut header = Header::new_gnu();
