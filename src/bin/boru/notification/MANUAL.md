@@ -1,0 +1,10 @@
+# Notification manual verification
+
+Use a desktop build with a notification-capable OS backend and two Boru peers. The automated service tests use a recording backend; this checklist verifies the window/OS integration.
+
+1. **Privacy mode:** open Settings → Notifications and select the most private preview option (Hidden / no preview). Send a message containing a distinctive secret phrase from the other peer. Confirm the OS banner says only **Boru Chat — New message** and does not contain the sender name, phrase, conversation identifier, or message identifier. Repeat with Full preview enabled and confirm the expected sender and message preview appear. (If the build does not expose the preview selector or a native backend, treat this step as unavailable rather than inferring success from unit tests.)
+2. **In-app versus background:** with the recipient window focused and visible, send a new message. Confirm no OS banner appears. Minimise the window or move focus to another application and send a different message; confirm the OS banner appears when notifications are enabled and that the in-app conversation still receives the message.
+3. **Conversation click-through:** while the app is in the background, send a message in a conversation other than the currently selected one. Click its OS notification. Confirm Boru restores/focuses the window and opens that exact conversation (and message, when supported by the frontend), without marking the message read merely because the notification was clicked.
+4. **Focused-window suppression:** focus Boru, select the conversation that will receive a new message, and send another message from the peer. Confirm the visible conversation updates in-app and no duplicate OS notification is shown. Also verify an inactive conversation while Boru remains focused is suppressed when the preference is “notify while focused” off.
+
+For reproducibility, use a new message for each step so notification deduplication does not suppress a repeated event. Record OS, app build, preference values, and observed banner/click result when reporting failures.

@@ -20,7 +20,10 @@ const snapshot = (rooms: RoomDto[] = [room], unread: AppSnapshotDto["unread"] = 
 });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-beforeEach(() => { invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined); });
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined);
+});
 
 describe("RoomView bridge interactions", () => {
   it("renders room list and snapshot-backed unread count", () => {
@@ -100,6 +103,16 @@ describe("RoomView bridge interactions", () => {
 
   it("reopens the remembered conversation on launch without marking it read", async () => {
     render(<RoomView snapshot={snapshot()} initialConversationId={room.id} />);
+    expect(await screen.findByText("Welcome")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
+    expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());
+  });
+
+  it("drains a queued notification click when its room becomes available", async () => {
+    const click = { conversation_id: room.id, message_id: message.id, notification_id: "queued-notice" };
+    const view = render(<RoomView snapshot={snapshot([])} notificationClick={click} />);
+    expect(invoke).not.toHaveBeenCalledWith("open_room", { conversationId: room.id });
+    view.rerender(<RoomView snapshot={snapshot()} notificationClick={click} />);
     expect(await screen.findByText("Welcome")).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
     expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());

@@ -11,11 +11,9 @@ use chrono::Timelike;
 use crate::notification::backend::{
     NoopBackend, NotificationAction as Action, NotificationBackend, RenderedNotification,
 };
-use crate::notification::event::{
-    NotificationEvent, NotificationEventKind, NotificationPriority,
-};
 #[cfg(test)]
 use crate::notification::event::NotificationActionTarget;
+use crate::notification::event::{NotificationEvent, NotificationEventKind, NotificationPriority};
 
 /// How message previews are shown in notifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,7 +619,33 @@ impl Default for WindowFocusState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notification::backend::RenderedNotification;
     use crate::notification::event::NotificationEventKind;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug, Clone, Default)]
+    struct RecordingBackend(Arc<Mutex<Vec<RenderedNotification>>>);
+
+    impl NotificationBackend for RecordingBackend {
+        fn show(&self, notification: &RenderedNotification) {
+            self.0.lock().unwrap().push(notification.clone());
+        }
+        fn update(&self, notification: &RenderedNotification) {
+            self.0.lock().unwrap().push(notification.clone());
+        }
+        fn close(&self, _notification_id: &str) {}
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn request_permission(&self) {}
+    }
+
+    fn recording_service() -> (NotificationService, RecordingBackend) {
+        let backend = RecordingBackend::default();
+        let mut service = NotificationService::new();
+        service.set_backend(Box::new(backend.clone()));
+        (service, backend)
+    }
 
     fn make_msg_event(topic: Option<TopicId>) -> NotificationEvent {
         NotificationEvent::new(
@@ -632,6 +656,96 @@ mod tests {
             "Hello!",
             topic.map(NotificationActionTarget::OpenConversation),
         )
+    }
+
+    #[test]
+    fn muted_conversation_is_suppressed_by_backend_adapter() {
+        let (mut service, backend) = recording_service();
+        let focus = WindowFocusState::new();
+        let topic = TopicId::from([31u8; 32]);
+        service.set_conversation_mute(topic, ConversationMute { expires_at: None });
+        service.handle_event(&make_msg_event(Some(topic)), &focus);
+        assert!(backend.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn visible_active_conversation_is_suppressed() {
+        let (mut service, backend) = recording_service();
+        let topic = TopicId::from([32u8; 32]);
+        let mut focus = WindowFocusState::new();
+        focus.window_focused = true;
+        focus.window_visible = true;
+        focus.active_conversation_id = Some(topic);
+        service.handle_event(&make_msg_event(Some(topic)), &focus);
+        assert!(backend.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn mentions_only_rule_and_allowed_case_reach_backend() {
+        let (mut service, backend) = recording_service();
+        let topic = TopicId::from([33u8; 32]);
+        service.set_message_policy(NotificationPolicy::MentionsOnly);
+        let focus = WindowFocusState {
+            window_focused: false,
+            window_visible: false,
+            window_minimised: true,
+            app_running_in_background: true,
+            active_conversation_id: None,
+        };
+        service.handle_event(&make_msg_event(Some(topic)), &focus);
+        assert!(backend.0.lock().unwrap().is_empty());
+
+        service.handle_event_with_mention(&make_msg_event(Some(topic)), &focus, true);
+        let sent = backend.0.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].body, "Hello!");
+    }
+
+    #[test]
+    fn privacy_hidden_redacts_but_full_mode_passes_through() {
+        let (mut service, backend) = recording_service();
+        let focus = WindowFocusState {
+            window_focused: false,
+            window_visible: false,
+            window_minimised: true,
+            app_running_in_background: true,
+            active_conversation_id: None,
+        };
+        let first = make_msg_event(None).with_notification_id("privacy-hidden");
+        service.preferences.preview_mode = PreviewMode::Hidden;
+        service.handle_event(&first, &focus);
+        let second = make_msg_event(None).with_notification_id("privacy-full");
+        service.preferences.preview_mode = PreviewMode::Full;
+        service.handle_event(&second, &focus);
+        let sent = backend.0.lock().unwrap();
+        assert_eq!(
+            (sent[0].title.as_str(), sent[0].body.as_str()),
+            ("Boru Chat", "New message")
+        );
+        assert_eq!(
+            (sent[1].title.as_str(), sent[1].body.as_str()),
+            ("Alice", "Hello!")
+        );
+    }
+
+    #[test]
+    fn click_target_round_trips_through_rendered_backend_contract() {
+        let (mut service, backend) = recording_service();
+        let focus = WindowFocusState {
+            window_focused: false,
+            window_visible: false,
+            window_minimised: true,
+            app_running_in_background: true,
+            active_conversation_id: None,
+        };
+        let topic = TopicId::from([34u8; 32]);
+        service.handle_event(&make_msg_event(Some(topic)), &focus);
+        let sent = backend.0.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].conversation_target,
+            Some(NotificationActionTarget::OpenConversation(topic))
+        );
     }
 
     #[test]
