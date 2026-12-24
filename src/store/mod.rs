@@ -422,6 +422,10 @@ impl MessageStore {
                 version INTEGER PRIMARY KEY,
                 applied_at_ms INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS kv_store (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS device_registrations (
                 registration_id BLOB PRIMARY KEY,
                 device_id BLOB NOT NULL,
@@ -622,6 +626,24 @@ fn row_to_chat_message(row: &rusqlite::Row) -> Result<ChatMessageRow> {
         media_metadata,
     })
 }
+impl MessageStore {
+    /// Read a persisted application setting by key.
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT value FROM kv_store WHERE key=?1", [key], |row| row.get(0))
+            .optional()
+            .std_context("read application setting")
+    }
+
+    /// Persist an application setting by key.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("INSERT INTO kv_store(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])
+            .std_context("write application setting")?;
+        Ok(())
+    }
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────
 
 fn unix_now_ms() -> u64 {

@@ -596,7 +596,7 @@ impl DesktopRuntime {
                 FRIEND_PING_ALPN,
             },
             companion_protocol::{
-                CompanionPolicy, CompanionProtocolHandler, COMPANION_ALPN,
+                CompanionLinkManager, CompanionPolicy, CompanionProtocolHandler, COMPANION_ALPN,
                 COMPANION_DEFAULT_ENABLED,
             },
             file_access_handler::{FileAccessHandler, NonceStore},
@@ -683,8 +683,18 @@ impl DesktopRuntime {
             crate::call::manager::CallBuilder::new(endpoint.clone(), secret_key.clone());
         let call_handler = call_builder.protocol_handler();
         let (call_handle, call_events_rx) = call_builder.spawn();
-        let companion =
-            CompanionProtocolHandler::new(CompanionPolicy::new(), COMPANION_DEFAULT_ENABLED);
+        let companion_enabled = message_store
+            .get_setting("companion_enabled")?
+            .and_then(|value| value.parse::<bool>().ok())
+            .unwrap_or(COMPANION_DEFAULT_ENABLED);
+        let companion = CompanionProtocolHandler::new(
+            CompanionPolicy::new().with_store(message_store.clone()),
+            companion_enabled,
+        )
+        .with_link_manager(CompanionLinkManager::new(
+            Some(message_store.clone()),
+            companion_enabled,
+        ));
         #[cfg(feature = "screen-sharing")]
         let screen_share = {
             let (events_tx, events_rx) = tokio::sync::mpsc::channel(32);

@@ -14,14 +14,34 @@ fn delivery_evidence_and_read_watermarks_are_monotonic() {
     let sender = [3u8; 32];
     let reader = [4u8; 32];
     store
-        .insert_chat_message(&message, &conversation, &sender, 20, "text", "hello", None, None, &reader)
+        .insert_chat_message(
+            &message,
+            &conversation,
+            &sender,
+            20,
+            "text",
+            "hello",
+            None,
+            None,
+            &reader,
+        )
         .unwrap();
-    assert!(store.update_message_delivery_state_monotonic(&message, "recipient_acknowledged").unwrap());
-    assert!(!store.update_message_delivery_state_monotonic(&message, "queued").unwrap());
-    assert!(store.mark_message_read(&conversation, &reader, 20, &message).unwrap());
-    assert!(!store.mark_message_read(&conversation, &reader, 19, &[1u8; 32]).unwrap());
+    assert!(store
+        .update_message_delivery_state_monotonic(&message, "recipient_acknowledged")
+        .unwrap());
+    assert!(!store
+        .update_message_delivery_state_monotonic(&message, "queued")
+        .unwrap());
+    assert!(store
+        .mark_message_read(&conversation, &reader, 20, &message)
+        .unwrap());
+    assert!(!store
+        .mark_message_read(&conversation, &reader, 19, &[1u8; 32])
+        .unwrap());
     assert_eq!(
-        store.conversation_read_marker(&conversation, &reader).unwrap(),
+        store
+            .conversation_read_marker(&conversation, &reader)
+            .unwrap(),
         Some((20, message))
     );
 }
@@ -35,50 +55,135 @@ fn exact_message_receipt_updates_only_matching_signed_envelope_and_topic() {
     let key = iroh::SecretKey::generate();
     let sender = *key.public().as_bytes();
     let local = sender;
-    let first = SignedMessage::sign_and_encode(&key, &Message::Message { text: "same".into() }).unwrap();
-    let second = SignedMessage::sign_and_encode(&key, &Message::Message { text: "same".into() }).unwrap();
+    let first = SignedMessage::sign_and_encode(
+        &key,
+        &Message::Message {
+            text: "same".into(),
+        },
+    )
+    .unwrap();
+    let second = SignedMessage::sign_and_encode(
+        &key,
+        &Message::Message {
+            text: "same".into(),
+        },
+    )
+    .unwrap();
     let first_hash = *blake3::hash(&first).as_bytes();
     let second_hash = *blake3::hash(&second).as_bytes();
-    store.insert_chat_message(&first_hash, &topic, &sender, 1, "text", "same", Some(&first), None, &local).unwrap();
-    store.insert_chat_message(&second_hash, &topic, &sender, 2, "text", "same", Some(&second), None, &local).unwrap();
+    store
+        .insert_chat_message(
+            &first_hash,
+            &topic,
+            &sender,
+            1,
+            "text",
+            "same",
+            Some(&first),
+            None,
+            &local,
+        )
+        .unwrap();
+    store
+        .insert_chat_message(
+            &second_hash,
+            &topic,
+            &sender,
+            2,
+            "text",
+            "same",
+            Some(&second),
+            None,
+            &local,
+        )
+        .unwrap();
     let first_id = crate::chat_core::signed_message_id(&first);
     let second_id = crate::chat_core::signed_message_id(&second);
     assert_eq!(
-        store.get_conversation_meta(&topic).unwrap().unwrap().last_message_id,
+        store
+            .get_conversation_meta(&topic)
+            .unwrap()
+            .unwrap()
+            .last_message_id,
         Some(second_id),
         "sidebar metadata must point at the exact latest signed envelope"
     );
 
-    assert!(store.update_delivery_state_by_message_id(&topic, &local, &first_id, "seen").unwrap());
-    assert_eq!(store.find_message_by_hash(&first_hash).unwrap().unwrap().delivery_state, "seen");
-    assert_eq!(store.find_message_by_hash(&second_hash).unwrap().unwrap().delivery_state, "queued");
-    assert!(!store.update_delivery_state_by_message_id(&[99u8; 32], &local, &second_id, "seen").unwrap());
-    assert_eq!(store.find_message_by_hash(&second_hash).unwrap().unwrap().delivery_state, "queued");
+    assert!(store
+        .update_delivery_state_by_message_id(&topic, &local, &first_id, "seen")
+        .unwrap());
+    assert_eq!(
+        store
+            .find_message_by_hash(&first_hash)
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "seen"
+    );
+    assert_eq!(
+        store
+            .find_message_by_hash(&second_hash)
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "queued"
+    );
+    assert!(!store
+        .update_delivery_state_by_message_id(&[99u8; 32], &local, &second_id, "seen")
+        .unwrap());
+    assert_eq!(
+        store
+            .find_message_by_hash(&second_hash)
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "queued"
+    );
     let duplicate_hash = [88u8; 32];
-    store.insert_chat_message(&duplicate_hash, &topic, &sender, 3, "text", "same", Some(&first), None, &local).unwrap();
-    assert!(!store.update_delivery_state_by_message_id(&topic, &local, &first_id, "seen").unwrap());
+    store
+        .insert_chat_message(
+            &duplicate_hash,
+            &topic,
+            &sender,
+            3,
+            "text",
+            "same",
+            Some(&first),
+            None,
+            &local,
+        )
+        .unwrap();
+    assert!(!store
+        .update_delivery_state_by_message_id(&topic, &local, &first_id, "seen")
+        .unwrap());
 
     let other_key = iroh::SecretKey::generate();
     let other_sender = *other_key.public().as_bytes();
     let other_envelope = SignedMessage::sign_and_encode(
         &other_key,
-        &Message::Message { text: "not ours".into() },
+        &Message::Message {
+            text: "not ours".into(),
+        },
     )
     .unwrap();
     let other_hash = *blake3::hash(&other_envelope).as_bytes();
-    store.insert_chat_message(
-        &other_hash,
-        &topic,
-        &other_sender,
-        4,
-        "text",
-        "not ours",
-        Some(&other_envelope),
-        None,
-        &local,
-    ).unwrap();
+    store
+        .insert_chat_message(
+            &other_hash,
+            &topic,
+            &other_sender,
+            4,
+            "text",
+            "not ours",
+            Some(&other_envelope),
+            None,
+            &local,
+        )
+        .unwrap();
     let other_id = crate::chat_core::signed_message_id(&other_envelope);
-    assert!(!store.update_delivery_state_by_message_id(&topic, &local, &other_id, "seen").unwrap());
+    assert!(!store
+        .update_delivery_state_by_message_id(&topic, &local, &other_id, "seen")
+        .unwrap());
 }
 
 #[test]
@@ -92,7 +197,9 @@ fn exact_receipt_projection_and_sidebar_preview_survive_reopen() {
     let sender = *key.public().as_bytes();
     let envelope = SignedMessage::sign_and_encode(
         &key,
-        &Message::Message { text: "durable preview".into() },
+        &Message::Message {
+            text: "durable preview".into(),
+        },
     )
     .unwrap();
     let payload_hash = *blake3::hash(&envelope).as_bytes();
@@ -100,13 +207,28 @@ fn exact_receipt_projection_and_sidebar_preview_survive_reopen() {
 
     {
         let store = MessageStore::open(&db_path).unwrap();
-        store.insert_chat_message(
-            &payload_hash, &topic, &sender, 100, "text", "durable preview",
-            Some(&envelope), None, &sender,
-        ).unwrap();
-        assert!(store.update_delivery_state_by_message_id(&topic, &sender, &message_id, "seen").unwrap());
-        assert!(!store.update_delivery_state_by_message_id(&topic, &sender, &message_id, "seen").unwrap(),
-            "retrying an already-applied exact receipt must be idempotent");
+        store
+            .insert_chat_message(
+                &payload_hash,
+                &topic,
+                &sender,
+                100,
+                "text",
+                "durable preview",
+                Some(&envelope),
+                None,
+                &sender,
+            )
+            .unwrap();
+        assert!(store
+            .update_delivery_state_by_message_id(&topic, &sender, &message_id, "seen")
+            .unwrap());
+        assert!(
+            !store
+                .update_delivery_state_by_message_id(&topic, &sender, &message_id, "seen")
+                .unwrap(),
+            "retrying an already-applied exact receipt must be idempotent"
+        );
     }
 
     let reopened = MessageStore::open(&db_path).unwrap();
@@ -132,14 +254,38 @@ fn recipient_ack_requires_all_outbox_recipients() {
     let first = random_public_key();
     let second = other_public_key(9);
     store
-        .insert_chat_message(&message, &conversation, &sender, 1, "text", "hello", None, None, &local)
+        .insert_chat_message(
+            &message,
+            &conversation,
+            &sender,
+            1,
+            "text",
+            "hello",
+            None,
+            None,
+            &local,
+        )
         .unwrap();
     store.enqueue_outbox(&message, first, 0).unwrap();
     store.enqueue_outbox(&message, second, 0).unwrap();
     store.mark_acked(&message, first).unwrap();
-    assert_eq!(store.find_message_by_hash(&message).unwrap().unwrap().delivery_state, "queued");
+    assert_eq!(
+        store
+            .find_message_by_hash(&message)
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "queued"
+    );
     store.mark_acked(&message, second).unwrap();
-    assert_eq!(store.find_message_by_hash(&message).unwrap().unwrap().delivery_state, "recipient_acknowledged");
+    assert_eq!(
+        store
+            .find_message_by_hash(&message)
+            .unwrap()
+            .unwrap()
+            .delivery_state,
+        "recipient_acknowledged"
+    );
 }
 
 #[test]
@@ -257,7 +403,10 @@ fn canonical_message_identity_column_is_added_to_legacy_database_on_reopen() {
         .query_map([], |row| row.get::<_, String>("name"))
         .unwrap()
         .any(|column| column.as_deref() == Ok("canonical_message_id"));
-    assert!(has_identity_column, "migration must add canonical identity column");
+    assert!(
+        has_identity_column,
+        "migration must add canonical identity column"
+    );
 }
 
 #[test]

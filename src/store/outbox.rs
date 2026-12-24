@@ -63,7 +63,11 @@ impl super::MessageStore {
             "INSERT OR IGNORE INTO message_delivery_evidence
              (msg_hash,recipient_device_id,evidence_kind,observed_at_ms)
              VALUES (?1,?2,'recipient_ack',?3)",
-            params![msg_id.as_slice(), recipient_device_id.as_bytes(), unix_now_ms() as i64],
+            params![
+                msg_id.as_slice(),
+                recipient_device_id.as_bytes(),
+                unix_now_ms() as i64
+            ],
         )
         .std_context("record outbox acknowledgement evidence")?;
         conn.execute(

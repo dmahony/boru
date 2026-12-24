@@ -43,7 +43,10 @@ impl MessageStore {
             topic_id.copy_from_slice(&topic);
             let mut sender_id = [0; 32];
             sender_id.copy_from_slice(&sender);
-            if previews.insert(topic_id, (body, sender_id, state)).is_some() {
+            if previews
+                .insert(topic_id, (body, sender_id, state))
+                .is_some()
+            {
                 // A duplicated canonical identity is ambiguous; do not project it.
                 previews.remove(&topic_id);
             }
@@ -73,7 +76,10 @@ impl MessageStore {
         let body: String = row.get(0).std_context("read preview body")?;
         let sender_bytes: Vec<u8> = row.get(1).std_context("read preview sender")?;
         let delivery_state: String = row.get(2).std_context("read preview delivery state")?;
-        if rows.next().std_context("check duplicate canonical preview")?.is_some()
+        if rows
+            .next()
+            .std_context("check duplicate canonical preview")?
+            .is_some()
             || sender_bytes.len() != 32
         {
             return Ok(None);
@@ -774,7 +780,9 @@ impl MessageStore {
             )
             .optional()
             .std_context("read message delivery state")?;
-        let Some(current) = current else { return Ok(false); };
+        let Some(current) = current else {
+            return Ok(false);
+        };
         if Self::delivery_state_rank(&new_state) < Self::delivery_state_rank(&current) {
             return Ok(false);
         }
@@ -800,7 +808,11 @@ impl MessageStore {
             "INSERT OR IGNORE INTO message_delivery_evidence
              (msg_hash,recipient_device_id,evidence_kind,observed_at_ms)
              VALUES (?1,?2,'recipient_ack',?3)",
-            params![msg_hash.as_slice(), recipient_device_id, observed_at_ms as i64],
+            params![
+                msg_hash.as_slice(),
+                recipient_device_id,
+                observed_at_ms as i64
+            ],
         )
         .std_context("record recipient acknowledgement evidence")?;
         let changed = conn
@@ -874,8 +886,13 @@ impl MessageStore {
                through_timestamp_ms=excluded.through_timestamp_ms,
                through_message_id=excluded.through_message_id,
                updated_at_ms=excluded.updated_at_ms",
-            params![conversation_id.as_slice(), reader_id, through_timestamp_ms as i64,
-                    through_message_id.as_slice(), unix_now_ms() as i64],
+            params![
+                conversation_id.as_slice(),
+                reader_id,
+                through_timestamp_ms as i64,
+                through_message_id.as_slice(),
+                unix_now_ms() as i64
+            ],
         )
         .std_context("mark conversation read")?;
         conn.execute(
