@@ -74,6 +74,14 @@ fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
     assert_eq!(policy.role_of(&recipient.public()), Some(Role::Member));
     assert_eq!(events, invitation.events);
     assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("ready"));
+    let membership_count: i64 = storage.with_conn(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM room_memberships WHERE topic=?1",
+            rusqlite::params![topic.as_bytes().to_vec()],
+            |row| row.get(0),
+        ).map_err(Into::into)
+    }).unwrap();
+    assert_eq!(membership_count, 1, "accepted membership is written with policy");
 
     let conflicting_owner = iroh::SecretKey::from_bytes(&[0x74; 32]);
     let conflict_event = AuthorizationEvent::sign(

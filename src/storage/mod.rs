@@ -810,6 +810,13 @@ impl Storage {
                     return Err(anyhow!("conflicting authorization event at invitation sequence {sequence}").into());
                 }
             }
+            // Keep the room-list projection durable in the same transaction
+            // as the accepted policy. A refresh cannot observe policy acceptance
+            // without also observing membership.
+            tx.execute(
+                "INSERT OR IGNORE INTO room_memberships(topic,joined_at_ms) VALUES (?1,?2)",
+                params![topic_bytes.clone(), crate::storage::now_ms() as i64],
+            ).std_context("persist accepted room membership")?;
             tx.commit().std_context("commit managed invitation acceptance")?;
             Ok(())
         })
