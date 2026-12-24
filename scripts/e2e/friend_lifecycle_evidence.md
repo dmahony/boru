@@ -198,6 +198,13 @@ No claim of full task acceptance is made: the requested live React/Tauri WebDriv
 
 No live acceptance is claimed. The source/build provenance SHA, live artifacts, all Tauri/WebDriver behavior, and requested local commit are still outstanding.
 
+### Post-checkpoint provenance and commit
+
+- Local implementation commit: `5897646c2bb9f74b505a265e8d0fc6996abc808b` on `wt/brt-prep-03`; source SHA verified locally with `git rev-parse HEAD`. Worktree was clean after commit.
+- `/home/dan/bin/rb check --locked --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop` ran from this exact worktree — **PASS**, exit 0, 7.06s; remote Cargo checked `boru-core v0.263.0` and `boru-desktop`, with one existing `send_fairness` deprecation warning.
+- Remote source readback: `ssh debsrv "git -C /media/4TBA/boru-build/work-1 rev-parse HEAD"` — **FAIL**, exit 128, `fatal: not a git repository: /mnt/500/boru-kanban-repo/.git/worktrees/t_daae1749`. Direct SHA-256 readback did match the local changed files: `desktop/src-tauri/src/lib.rs` `935d8a93c91c860c4812e3cde2fda5ba1a07ef4b59755a8b270f14fc0daf3797`; `desktop/src/ContactsPanel.tsx` `5905fde8037a1d07b35fad72329e81a29de9430bbd503cf5dd4ce3d6ad7fdb27`; `desktop/src/ContactsPanel.test.tsx` `78f2bad117d93cbb555f45e09122ba43e0ee6bbd8bad282554c9aace7b62a45a`; evidence `ded9048aed744ad2880f0ea3748e645ae66903e0093a2789152c0076fd13be32`. File hashes are not a substitute for the required remote Git source-SHA readback; live launch stayed gated and was **NOT RUN**.
+
+
 
 ## Recovery verification (2026-12-24, run 11122)
 
