@@ -4807,6 +4807,8 @@ pub(crate) enum AppMessage {
     ContextCopyText(usize),
     /// Copy image data from context menu.
     ContextCopyImage(usize),
+    /// Start a reply to a message from its context menu.
+    ReplyToMessage(usize),
     /// Pin a message from its context menu.
     PinMessage(usize),
     /// Remove a pin from a message from its context menu.
@@ -8471,6 +8473,7 @@ impl IcedChat {
             AppMessage::RightClickText(_) => "RightClickText",
             AppMessage::RightClickImage(_) => "RightClickImage",
             AppMessage::ContextCopyText(_) => "ContextCopyText",
+            AppMessage::ReplyToMessage(_) => "ReplyToMessage",
             AppMessage::ContextCopyImage(_) => "ContextCopyImage",
             AppMessage::PinMessage(_) => "PinMessage",
             AppMessage::UnpinMessage(_) => "UnpinMessage",
@@ -14133,6 +14136,7 @@ impl IcedChat {
             | AppMessage::RightClickText(_)
             | AppMessage::RightClickImage(_)
             | AppMessage::ContextCopyText(_)
+            | AppMessage::ReplyToMessage(_)
             | AppMessage::ContextCopyImage(_)
             | AppMessage::CloseContextMenu
             | AppMessage::ToggleVideoCardMenu(_)
