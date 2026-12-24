@@ -884,7 +884,6 @@ impl Storage {
         if expected.group_id() != *topic || event.group_id != *topic || event.actor != expected.owner() {
             return Err(anyhow!("invitation admission does not match managed owner policy").into());
         }
-        let expected_bytes = expected.to_bytes().std_context("encode expected invitation policy")?;
         let event_bytes = postcard::to_stdvec(event).std_context("encode invitation admission")?;
         let topic_bytes = topic.as_bytes().to_vec();
         self.with_conn(|conn| {
@@ -903,7 +902,12 @@ impl Storage {
                 "SELECT state FROM room_authorization_state WHERE topic=?1",
                 params![topic_bytes.clone()], |row| row.get(0),
             ).std_context("read current invitation policy")?;
-            if current != expected_bytes {
+            // Compare decoded policies: the state carries hash maps whose
+            // serialized byte order is not stable across decode/encode, so a
+            // byte comparison would reject an unchanged policy.
+            let current_state = crate::authorization::AuthorizationState::from_bytes(&current)
+                .map_err(|e| anyhow!("decode current invitation policy: {e:?}"))?;
+            if current_state != *expected {
                 return Err(anyhow!("managed-room policy changed while issuing invitation").into());
             }
             let bootstrap: crate::authorization::AuthorizationBootstrap = postcard::from_bytes(&bootstrap)

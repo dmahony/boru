@@ -8,6 +8,74 @@
 
 use super::*;
 
+/// Build the official desktop cold-start URI for a managed invitation.
+/// Percent-encoding keeps the opaque signed envelope in one strict query value.
+fn managed_invitation_uri(ticket: &str) -> Option<String> {
+    if !ticket.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitationV2::PREFIX) {
+        return None;
+    }
+    let mut encoded = String::with_capacity(ticket.len());
+    for byte in ticket.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            use std::fmt::Write as _;
+            write!(&mut encoded, "%{byte:02X}").ok()?;
+        }
+    }
+    Some(format!("boru://invite?ticket={encoded}"))
+}
+
+#[cfg(test)]
+mod invitation_uri_tests {
+    use super::managed_invitation_uri;
+
+    #[test]
+    fn generated_uri_is_accepted_by_strict_cold_start_ingress() {
+        use boru_core::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role};
+        use boru_core::chat_core::protocol::{ManagedRoomInvitationV2, Ticket};
+        use boru_core::TopicId;
+
+        let owner = iroh::SecretKey::from_bytes(&[0x41; 32]);
+        let recipient_key = iroh::SecretKey::from_bytes(&[0x42; 32]);
+        let topic = TopicId::from_bytes([0x43; 32]);
+        let event = AuthorizationEvent::sign(
+            &owner,
+            topic,
+            1,
+            recipient_key.public(),
+            AuthorizationAction::Admit { role: Role::Member },
+        )
+        .unwrap();
+        let invitation = ManagedRoomInvitationV2 {
+            version: 2,
+            ticket: Ticket::new(topic, Vec::new()),
+            bootstrap: AuthorizationBootstrap::sign(&owner, topic).unwrap(),
+            recipient: recipient_key.public(),
+            events: vec![event],
+        }
+        .encode()
+        .unwrap();
+        let uri = managed_invitation_uri(&invitation).unwrap();
+        assert_eq!(
+            boru_core::invitation_ingress::parse_invitation_uri(&uri, recipient_key.public())
+                .unwrap()
+                .recipient,
+            recipient_key.public().fmt_short().to_string()
+        );
+        assert!(boru_core::invitation_ingress::parse_invitation_uri(&uri, owner.public()).is_err());
+    }
+
+    #[test]
+    fn managed_invitation_uri_percent_encodes_as_one_query_value() {
+        assert_eq!(
+            managed_invitation_uri("boru-managed2:a:b +/"),
+            Some("boru://invite?ticket=boru-managed2%3Aa%3Ab%20%2B%2F".into())
+        );
+        assert_eq!(managed_invitation_uri("boru1:legacy"), None);
+    }
+}
+
 impl IcedChat {
 
     /// State-layer update for group creation (BORU-AUDIT-22 spec step 5).
@@ -409,6 +477,16 @@ impl IcedChat {
                     recipient_tickets.insert(*recipient, encoded);
                 }
 
+                // The desktop ingress is recipient-bound. Copy its cold-start URI
+                // only for a single selected recipient; multi-recipient invites
+                // remain DM-only so no recipient can receive another's envelope.
+                let desktop_uri = if selected.len() == 1 {
+                    recipient_tickets
+                        .get(&selected[0])
+                        .and_then(|ticket| managed_invitation_uri(ticket))
+                } else {
+                    None
+                };
                 iced::Task::perform(
                     async move {
                         let inviter_pk_bytes = inviter_pk.to_vec();
@@ -471,6 +549,13 @@ impl IcedChat {
                             }
                         }
 
+                        if failures.is_empty() && sent == 1 {
+                            if let Some(uri) = desktop_uri {
+                                // The recipient can open this official cold-start URI
+                                // in their isolated desktop identity; never log it.
+                                return AppMessage::CopyToClipboard(uri);
+                            }
+                        }
                         AppMessage::SystemMsg(if failures.is_empty() {
                             crate::i18n::t_args("groups.invite_sent", &[("count", &sent.to_string()), ("group_name", &group_name)])
                         } else {
@@ -664,6 +749,10 @@ impl IcedChat {
                 self.topic = topic;
                 self.ticket_str = ticket_str.clone();
                 self.screen = Screen::Chat { topic };
+                // RoomOpened records this so diagnostic evidence and the
+                // read-only MCP room-status check see the active join; keep
+                // the emulated path consistent with a normal room open.
+                DIAGNOSTICS.record(Some(topic), DiagnosticEventKind::RoomJoined);
                 // The creator root was persisted before this completion was
                 // emitted. Hydrate it now so the live callback sees the same
                 // managed policy as the durable room; an absent or invalid

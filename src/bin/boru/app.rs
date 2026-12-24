@@ -9561,6 +9561,54 @@ impl IcedChat {
                 }
                 Ok(())
             }
+            GuiTestCommand::SendFriendRequest { peer_id } => {
+                let peer = peer_id.parse::<PublicKey>().map_err(|_| {
+                    error(GuiActionErrorCode::UnknownPeer, "Invalid peer_id".to_string())
+                })?;
+                if peer == self.local_public {
+                    return Err(error(
+                        GuiActionErrorCode::InvalidArgument,
+                        "Cannot send a friend request to the local identity".to_string(),
+                    ));
+                }
+                if !self.neighbors.contains(&peer)
+                    && !self.discovered_peers.contains(&peer)
+                    && !self.profile_cache.contains_key(&peer)
+                    && !self.names.contains_key(&peer)
+                    && self.friends.get(&FriendId::from_public_key(peer)).is_none()
+                {
+                    return Err(error(
+                        GuiActionErrorCode::UnknownPeer,
+                        format!("Peer `{peer_id}` is not known"),
+                    ));
+                }
+                Ok(())
+            }
+            GuiTestCommand::OpenInviteMemberDialog => {
+                let is_group = self
+                    .conversation_store
+                    .find(&self.topic)
+                    .map(|entry| {
+                        matches!(
+                            entry.kind,
+                            boru_core::conversations::ConversationKind::Group
+                        )
+                    })
+                    .unwrap_or(false);
+                if !active_room() || !is_group {
+                    return Err(error(
+                        GuiActionErrorCode::InvalidCurrentScreen,
+                        "Invite dialog requires an open group chat".to_string(),
+                    ));
+                }
+                if blocking_dialog() {
+                    return Err(error(
+                        GuiActionErrorCode::BlockingDialogOpen,
+                        "A blocking dialog is open".to_string(),
+                    ));
+                }
+                Ok(())
+            }
             GuiTestCommand::SetComposerText { text } => {
                 if !active_room() {
                     return Err(error(
@@ -12299,6 +12347,44 @@ impl IcedChat {
                     let _ = self
                         .gui_action_history
                         .set_expected_state(&action_id, expected);
+                }
+
+                if let GuiTestCommand::SendFriendRequest { peer_id } = &command {
+                    if let Err(error) = self.validate_gui_test_command(&command) {
+                        let _ = self.gui_action_history.set_error(&action_id, error);
+                        let _ = self.gui_action_history.set_state(&action_id, GuiActionState::Rejected);
+                        return iced::Task::none();
+                    }
+                    let peer = match peer_id.parse::<PublicKey>() {
+                        Ok(peer) => peer,
+                        Err(error) => {
+                            let _ = self.gui_action_history.set_error(
+                                &action_id,
+                                GuiActionError::new(
+                                    GuiActionErrorCode::InvalidArgument,
+                                    format!("Invalid peer_id: {error}"),
+                                ),
+                            );
+                            let _ = self.gui_action_history.set_state(&action_id, GuiActionState::Rejected);
+                            return iced::Task::none();
+                        }
+                    };
+                    let _ = self.gui_action_history.set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::SendFriendRequest(peer));
+                }
+
+                if let GuiTestCommand::OpenInviteMemberDialog = &command {
+                    if let Err(error) = self.validate_gui_test_command(&command) {
+                        let _ = self.gui_action_history.set_error(&action_id, error);
+                        let _ = self
+                            .gui_action_history
+                            .set_state(&action_id, GuiActionState::Rejected);
+                        return iced::Task::none();
+                    }
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    return iced::Task::done(AppMessage::ShowInviteMemberDialog);
                 }
 
                 if let GuiTestCommand::OpenConversation { conversation_id } = &command {
@@ -24544,6 +24630,9 @@ mod tests {
         });
 
         assert!(app.room_authorization.contains_key(&topic));
+        assert!(DIAGNOSTICS
+            .build_evidence(Some(topic), None)
+            .local_room_joined);
         assert!(<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
             &app,
             Some(topic),

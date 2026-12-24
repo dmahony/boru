@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 
 
 def room_fingerprint(room_id: str) -> str:
@@ -72,6 +73,30 @@ def read_app_snapshot(webdriver) -> dict:
         "if(!api){done(null);return;}"
         "api('get_app_snapshot').then(done).catch(()=>done(null));"
     )
+
+
+def select_existing_profile(webdriver, timeout: float = 30.0) -> int:
+    """Open the disposable profile on the desktop identity screen if shown.
+
+    A cold start with an existing identity renders the "Choose a profile"
+    screen first; opening the profile is the app's own UI step that reveals
+    the staged invitation dialog. Returns 1 when a profile was opened and 0
+    when the workspace (and staged dialog) was already active.
+    """
+    from selenium.webdriver.common.by import By
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        profile_buttons = webdriver.find_elements(
+            By.XPATH, "//button[normalize-space()='Open profile']")
+        if profile_buttons:
+            profile_buttons[0].click()
+            return 1
+        if webdriver.find_elements(
+                By.XPATH, "//button[normalize-space()='Accept invitation']"):
+            return 0
+        time.sleep(0.25)
+    raise TimeoutError("desktop identity screen never rendered a profile control")
 
 
 def click_accept(webdriver) -> int:

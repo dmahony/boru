@@ -151,6 +151,151 @@ mod tests {
         (invitation, recipient.public())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "writes protected disposable fixtures for native BRT-057 acceptance"]
+    fn write_native_acceptance_fixtures_for_selected_public_key() {
+        use crate::authorization::{
+            AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role,
+        };
+        use crate::chat_core::protocol::{
+            ManagedRoomInvitation, ManagedRoomInvitationV2, RoomInviteV2, Ticket,
+        };
+        use crate::discovery_secret::DiscoverySecret;
+        use crate::TopicId;
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::path::{Path, PathBuf};
+
+        fn write_private(path: &Path, bytes: &[u8]) {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+                .expect("create new protected acceptance fixture");
+            file.write_all(bytes)
+                .expect("write protected acceptance fixture");
+            file.sync_all().expect("sync protected acceptance fixture");
+            assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        fn signed_v2(
+            owner: &iroh::SecretKey,
+            topic: TopicId,
+            recipient: iroh::PublicKey,
+        ) -> String {
+            let admission = AuthorizationEvent::sign(
+                owner,
+                topic,
+                1,
+                recipient,
+                AuthorizationAction::Admit { role: Role::Member },
+            )
+            .expect("sign test-only admission");
+            ManagedRoomInvitationV2 {
+                version: 2,
+                ticket: Ticket::new(topic, Vec::new()),
+                bootstrap: AuthorizationBootstrap::sign(owner, topic)
+                    .expect("sign test-only bootstrap"),
+                recipient,
+                events: vec![admission],
+            }
+            .encode()
+            .expect("encode recipient-bound test invitation")
+        }
+
+        fn write_pair(directory: &Path, name: &str, payload: &str) {
+            write_private(
+                &directory.join(format!("{name}.boru-invite")),
+                payload.as_bytes(),
+            );
+            let uri = format!("boru://invite?ticket={}", payload.replace(':', "%3A"));
+            write_private(&directory.join(format!("{name}.uri")), uri.as_bytes());
+        }
+
+        let recipient_file = std::env::var_os("BORU_TEST_RECIPIENT_FILE")
+            .expect("BORU_TEST_RECIPIENT_FILE must name a protected public-key file");
+        let output_directory = PathBuf::from(
+            std::env::var_os("BORU_TEST_FIXTURE_DIR")
+                .expect("BORU_TEST_FIXTURE_DIR must name the isolated fixture directory"),
+        );
+        assert!(output_directory.is_absolute());
+        assert!(output_directory
+            .to_string_lossy()
+            .starts_with("/media/4TBA/boru-build/brt057-run"));
+        std::fs::create_dir_all(&output_directory).expect("create isolated fixture directory");
+        std::fs::set_permissions(&output_directory, std::fs::Permissions::from_mode(0o700))
+            .expect("restrict isolated fixture directory");
+
+        let recipient_text =
+            std::fs::read_to_string(recipient_file).expect("read recipient public key only");
+        let recipient = recipient_text
+            .trim()
+            .parse::<iroh::PublicKey>()
+            .expect("parse selected public key");
+        let mut owner_bytes = [0u8; 32];
+        let mut topic_bytes = [0u8; 32];
+        getrandom::fill(&mut owner_bytes).expect("obtain ephemeral owner key bytes");
+        getrandom::fill(&mut topic_bytes).expect("obtain test-only topic bytes");
+        let owner = iroh::SecretKey::from_bytes(&owner_bytes);
+        owner_bytes.fill(0);
+        let topic = TopicId::from_bytes(topic_bytes);
+        write_private(&output_directory.join("test-topic.bin"), topic.as_bytes());
+
+        let valid = signed_v2(&owner, topic, recipient);
+        assert!(parse_invitation_file("boru-invite", valid.as_bytes(), recipient).is_ok());
+        let valid_uri = format!("boru://invite?ticket={}", valid.replace(':', "%3A"));
+        assert!(parse_invitation_uri(&valid_uri, recipient).is_ok());
+        write_pair(&output_directory, "valid", &valid);
+
+        let mut other_bytes = [0u8; 32];
+        getrandom::fill(&mut other_bytes).expect("obtain wrong-recipient test key bytes");
+        let other_recipient = iroh::SecretKey::from_bytes(&other_bytes).public();
+        other_bytes.fill(0);
+        assert_ne!(other_recipient, recipient);
+        let wrong_recipient = signed_v2(&owner, topic, other_recipient);
+        assert!(
+            parse_invitation_file("boru-invite", wrong_recipient.as_bytes(), recipient).is_err()
+        );
+        let wrong_uri = format!(
+            "boru://invite?ticket={}",
+            wrong_recipient.replace(':', "%3A")
+        );
+        assert!(parse_invitation_uri(&wrong_uri, recipient).is_err());
+        write_pair(&output_directory, "wrong-recipient", &wrong_recipient);
+
+        let legacy_managed = ManagedRoomInvitation {
+            version: 1,
+            ticket: Ticket::new(topic, Vec::new()),
+            bootstrap: AuthorizationBootstrap::sign(&owner, topic)
+                .expect("sign legacy test bootstrap"),
+        }
+        .encode()
+        .expect("encode legacy managed test invitation");
+        assert!(
+            parse_invitation_file("boru-invite", legacy_managed.as_bytes(), recipient).is_err()
+        );
+        write_pair(&output_directory, "legacy-managed1", &legacy_managed);
+
+        let legacy_boru1 =
+            RoomInviteV2::new(topic, DiscoverySecret::from_bytes([0u8; 32])).encode();
+        assert!(parse_invitation_file("boru-invite", legacy_boru1.as_bytes(), recipient).is_err());
+        write_pair(&output_directory, "legacy-boru1", &legacy_boru1);
+
+        let unsigned_ticket = Ticket::new(topic, Vec::new()).to_string();
+        assert!(
+            parse_invitation_file("boru-invite", unsigned_ticket.as_bytes(), recipient).is_err()
+        );
+        write_pair(&output_directory, "unsigned-ticket", &unsigned_ticket);
+
+        println!(
+            "fixture_count=11 recipient_short={} directory={}",
+            recipient.fmt_short(),
+            output_directory.display()
+        );
+    }
+
     #[test]
     fn accepts_verified_v2_and_returns_opaque_staged_value() {
         let (payload, recipient) = signed_invitation();

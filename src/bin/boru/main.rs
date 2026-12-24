@@ -76,8 +76,7 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 use bytes::Bytes;
 use std::collections::HashSet;
-use std::io::IsTerminal;
-use std::io::Write;
+use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -227,12 +226,47 @@ struct Args {
     command: Option<Command>,
 }
 
+const MAX_STDIN_TICKET_BYTES: usize = 16 * 1024;
+
+/// Read one ticket line without ever copying its bytes into diagnostics.
+fn read_ticket_stdin<R: std::io::Read>(reader: R) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_STDIN_TICKET_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_STDIN_TICKET_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "ticket input exceeds size limit",
+        ));
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "ticket input is not UTF-8")
+    })?;
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.is_empty() || line.contains(['\n', '\r']) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "ticket input must contain exactly one nonempty line",
+        ));
+    }
+    Ok(line.to_owned())
+}
+
 #[derive(Parser, Debug)]
 enum Command {
     /// Open a new or saved chat room.
     Open { topic: Option<TopicId> },
     /// Join an existing chat room via ticket.
-    Join { ticket: String },
+    Join {
+        /// Ticket material (legacy interactive invocation; visible in process arguments).
+        #[arg(value_name = "TICKET", conflicts_with = "ticket_stdin", required_unless_present = "ticket_stdin")]
+        ticket: Option<String>,
+        /// Read exactly one bounded ticket line from stdin, avoiding argv exposure.
+        #[arg(long, conflicts_with = "ticket", required_unless_present = "ticket")]
+        ticket_stdin: bool,
+    },
     /// Open the standalone log viewer for this profile.
     Logs,
     /// Export a redacted support bundle without starting the GUI or network.
@@ -589,7 +623,18 @@ where
 // ── Entry point ───────────────────────────────────────────────────────
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if let Some(Command::Join { ticket, ticket_stdin }) = args.command.as_mut() {
+        if *ticket_stdin {
+            *ticket = Some(
+                read_ticket_stdin(std::io::stdin().lock())
+                    .std_context("invalid stdin ticket input")?,
+            );
+        }
+        if ticket.is_none() {
+            bail_any!("join requires TICKET or --ticket-stdin");
+        }
+    }
 
     // Enable perf tracking if requested
     if args.perf {
@@ -780,7 +825,7 @@ fn main() -> Result<()> {
                 };
                 Some((t, peers))
             }
-            Some(Command::Join { ticket }) => {
+            Some(Command::Join { ticket: Some(ticket), .. }) => {
                 let ticket: Ticket = match Ticket::from_str(ticket) {
                     Ok(t) => t,
                     Err(e) => {
@@ -791,6 +836,7 @@ fn main() -> Result<()> {
                 info!(topic = %ticket.topic, "joining chat room");
                 Some((ticket.topic, ticket.peers))
             }
+            Some(Command::Join { ticket: None, .. }) => None,
             Some(Command::Logs) | Some(Command::SupportBundle { .. }) => None,
             None => {
                 // No explicit room: start on the Home/ChatList screen. Boru
@@ -2496,6 +2542,29 @@ mod tests {
     }
 
     // ── CLI argument tests ──────────────────────────────────────────
+
+    #[test]
+    fn join_accepts_legacy_ticket_and_stdin_switch() {
+        let legacy = Args::try_parse_from(["boru", "join", "opaque-ticket"]).unwrap();
+        assert!(matches!(legacy.command, Some(Command::Join { ticket: Some(_), ticket_stdin: false })));
+        let stdin = Args::try_parse_from(["boru", "join", "--ticket-stdin"]).unwrap();
+        assert!(matches!(stdin.command, Some(Command::Join { ticket: None, ticket_stdin: true })));
+    }
+
+    #[test]
+    fn join_rejects_missing_or_ambiguous_ticket_source() {
+        assert!(Args::try_parse_from(["boru", "join"]).is_err());
+        assert!(Args::try_parse_from(["boru", "join", "opaque-ticket", "--ticket-stdin"]).is_err());
+    }
+
+    #[test]
+    fn stdin_ticket_requires_one_bounded_nonempty_utf8_line() {
+        assert_eq!(read_ticket_stdin(&b"opaque-ticket\r\n"[..]).unwrap(), "opaque-ticket");
+        assert!(read_ticket_stdin(&b""[..]).is_err());
+        assert!(read_ticket_stdin(&b"first\nsecond\n"[..]).is_err());
+        assert!(read_ticket_stdin(&[0xff][..]).is_err());
+        assert!(read_ticket_stdin(vec![b'x'; MAX_STDIN_TICKET_BYTES + 1].as_slice()).is_err());
+    }
 
     #[test]
     fn enable_gui_test_actions_defaults_to_false() {
