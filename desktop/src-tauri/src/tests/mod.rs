@@ -291,6 +291,62 @@ async fn pump_ingest_persists_once_and_publishes_exactly_once_events() {
     assert!(events.try_recv().is_err(), "unchanged persisted unread count must not emit");
 }
 
+/// A process-like runtime restart must preserve inbound idempotency and expose
+/// fresh UI-event subscriptions. This is a deterministic restart/replay chaos
+/// case; it does not simulate OS sleep, network loss, or power-cut filesystem I/O.
+#[tokio::test]
+async fn inbound_replay_after_restart_is_deduplicated_and_events_resubscribe() {
+    let mut harness = common::Harness::new().await;
+    let topic = [0xA1u8; 32];
+    let remote = iroh::SecretKey::from_bytes(&[0xD5; 32]);
+    let message = boru_core::chat_core::Message::Message {
+        text: "replay after restart".to_string(),
+    };
+    let frame = boru_core::chat_core::SignedMessage::sign_and_encode(&remote, &message)
+        .expect("sign replay fixture");
+
+    let (session, store) = {
+        let runtime = harness.runtime();
+        let runtime = runtime.as_ref().expect("runtime available");
+        (runtime.room_sender_session(), runtime.message_store())
+    };
+    assert!(session.ingest_room_frame_for_test(topic, &frame).unwrap());
+    let count_after_first_insert = store.count_messages_for_topic(&topic).unwrap();
+    drop(session);
+    drop(store);
+
+    harness.restart().await;
+    let (session, store, mut events) = {
+        let runtime = harness.runtime();
+        let runtime = runtime.as_ref().expect("restarted runtime available");
+        (
+            runtime.room_sender_session(),
+            runtime.message_store(),
+            runtime.subscribe_ui_events(),
+        )
+    };
+    assert!(!session.ingest_room_frame_for_test(topic, &frame).unwrap());
+    assert_eq!(store.count_messages_for_topic(&topic).unwrap(), count_after_first_insert);
+    assert!(events.try_recv().is_err(), "duplicate replay emits no UI events");
+
+    let fresh = boru_core::chat_core::SignedMessage::sign_and_encode(
+        &remote,
+        &boru_core::chat_core::Message::Message { text: "after restart".to_string() },
+    ).expect("sign fresh frame");
+    assert!(session.ingest_room_frame_for_test(topic, &fresh).unwrap());
+    let mut inserted = false;
+    let mut changed = false;
+    while let Ok(event) = events.try_recv() {
+        match event {
+            boru_core::ui_events::UiEvent::MessageInserted { .. } => inserted = true,
+            boru_core::ui_events::UiEvent::ConversationChanged { conversation_id } if conversation_id == topic => changed = true,
+            _ => {}
+        }
+    }
+    assert!(inserted, "new runtime subscription receives inserted-message event");
+    assert!(changed, "new runtime subscription receives conversation event");
+}
+
 /// A real SQLite constraint failure must not leak UI events before commit.
 #[tokio::test]
 async fn pump_ingest_persist_failure_publishes_no_events() {
