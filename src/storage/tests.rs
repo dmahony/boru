@@ -4,18 +4,56 @@ use super::*;
 
 #[test]
 fn room_membership_list_survives_restart_and_is_idempotent() {
+    use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role};
+    use crate::chat_core::protocol::{ManagedRoomInvitationV2, Ticket};
+
     let dir = tempfile::tempdir().unwrap();
     let topic = crate::TopicId::from_bytes([0x6a; 32]);
+    let owner = iroh::SecretKey::from_bytes(&[0x71; 32]);
+    let recipient = iroh::SecretKey::from_bytes(&[0x72; 32]);
+    let event = AuthorizationEvent::sign(
+        &owner, topic, 1, recipient.public(),
+        AuthorizationAction::Admit { role: Role::Member },
+    ).unwrap();
+    let invitation = ManagedRoomInvitationV2 {
+        version: 2,
+        ticket: Ticket::new(topic, Vec::new()),
+        bootstrap: AuthorizationBootstrap::sign(&owner, topic).unwrap(),
+        recipient: recipient.public(),
+        events: vec![event],
+    };
+
     {
         let storage = Storage::open(dir.path()).unwrap();
-        storage.add_room_membership(&topic).unwrap();
-        storage.add_room_membership(&topic).unwrap();
-        assert_eq!(storage.list_room_memberships().unwrap(), vec![topic]);
-    }
+        storage.accept_room_authorization_invitation_v2(&invitation).unwrap();
+        let before_restart = crate::app_snapshot::merge_persisted_memberships(
+            Vec::new(), storage.list_room_memberships().unwrap(), &Default::default(),
+        );
+        assert_eq!(before_restart.iter().filter(|room| room.id == topic.to_string()).count(), 1);
+        let (policy, _) = storage.load_room_authorization(&topic).unwrap().unwrap();
+        assert_eq!(policy.role_of(&recipient.public()), Some(Role::Member));
+    } // Drop the store handle, as a process exit closes the database.
+
     let reopened = Storage::open(dir.path()).unwrap();
-    assert_eq!(reopened.list_room_memberships().unwrap(), vec![topic]);
-    reopened.remove_room_membership(&topic).unwrap();
-    assert!(reopened.list_room_memberships().unwrap().is_empty());
+    let projected_after_restart = crate::app_snapshot::merge_persisted_memberships(
+        Vec::new(), reopened.list_room_memberships().unwrap(), &Default::default(),
+    );
+    assert_eq!(projected_after_restart.iter().filter(|room| room.id == topic.to_string()).count(), 1);
+    let (policy, _) = reopened.load_room_authorization(&topic).unwrap().unwrap();
+    assert_eq!(policy.role_of(&recipient.public()), Some(Role::Member));
+
+    // Refresh/re-delivery is idempotent: stable topic key, one membership row.
+    reopened.accept_room_authorization_invitation_v2(&invitation).unwrap();
+    let refreshed_rooms = crate::app_snapshot::merge_persisted_memberships(
+        projected_after_restart,
+        reopened.list_room_memberships().unwrap(),
+        &Default::default(),
+    );
+    assert_eq!(refreshed_rooms.iter().filter(|room| room.id == topic.to_string()).count(), 1);
+    let memberships = reopened.list_room_memberships().unwrap();
+    assert_eq!(memberships.iter().filter(|member| **member == topic).count(), 1);
+    let (refreshed_policy, _) = reopened.load_room_authorization(&topic).unwrap().unwrap();
+    assert_eq!(refreshed_policy.role_of(&recipient.public()), Some(Role::Member));
 }
 
 #[test]

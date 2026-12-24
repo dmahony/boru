@@ -815,6 +815,10 @@ impl Storage {
                 "INSERT INTO room_authorization_state(topic,state,updated_at_ms) VALUES (?1,?2,?3) ON CONFLICT(topic) DO UPDATE SET state=excluded.state,updated_at_ms=excluded.updated_at_ms",
                 params![topic_bytes.clone(), state_bytes, crate::storage::now_ms() as i64],
             ).std_context("persist accepted invitation policy")?;
+            tx.execute(
+                "INSERT OR IGNORE INTO room_memberships(topic,joined_at_ms) VALUES (?1,?2)",
+                params![topic_bytes.clone(), crate::storage::now_ms() as i64],
+            ).std_context("persist accepted room membership")?;
             for (sequence, event) in events {
                 tx.execute(
                     "INSERT INTO room_authorization_events(topic,sequence,event) VALUES (?1,?2,?3) ON CONFLICT(topic,sequence) DO NOTHING",
