@@ -1,5 +1,5 @@
 import * as React from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { ipcInvoke as invoke } from "./ipc-metrics";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui";
 
 export type DialogKind = "confirmation" | "security" | "error" | "file";
