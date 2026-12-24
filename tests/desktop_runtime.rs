@@ -23,10 +23,12 @@ async fn runtime_event_burst_replays_and_overflow_requests_resnapshot() {
     match runtime.replay_ui_events_from(&cursor) {
         boru_core::ui_events::ReplayResult::Events(events) => {
             assert_eq!(events.len(), 400);
-            assert!(events
-                .iter()
-                .enumerate()
-                .all(|(index, event)| { event.revision == cursor.revision + index as u64 + 1 }));
+            assert!(
+                events
+                    .iter()
+                    .enumerate()
+                    .all(|(index, event)| { event.revision == cursor.revision + index as u64 + 1 })
+            );
         }
         boru_core::ui_events::ReplayResult::Resnapshot { .. } => {
             panic!("burst is within the journal retention window")
@@ -146,6 +148,7 @@ async fn config_runtime_connects_forwards_remote_whisper_event_and_stops() {
         boru_core::desktop_runtime::DesktopRuntime::start_from_config(config)
             .await
             .expect("config-based headless runtime starts");
+    let _: &std::sync::Arc<boru_core::discovery_service::DiscoveryService> = runtime.discovery();
     let addr = runtime.endpoint().addr();
     assert!(!addr.id.to_string().is_empty());
 
@@ -218,6 +221,7 @@ async fn production_handler_graph_starts_and_stops_headlessly() {
         storage: std::sync::Arc::new(
             boru_core::storage::Storage::open(dir.path()).expect("storage opens"),
         ),
+        discovery: None,
         data_dir: dir.path().to_path_buf(),
         friends: boru_core::friends::FriendsStore::empty_at(dir.path()),
         file_offer_registry: std::sync::Arc::new(std::sync::Mutex::new(

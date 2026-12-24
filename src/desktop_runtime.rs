@@ -12,9 +12,9 @@ use std::{
 use anyhow::{Context, Result};
 use fs2::FileExt;
 use iroh::{
+    Endpoint, RelayMode,
     address_lookup::{AddrFilter, DnsAddressLookup, PkarrResolver},
     endpoint::presets,
-    Endpoint, RelayMode,
 };
 use iroh_mainline_address_lookup::DhtAddressLookup;
 use iroh_mdns_address_lookup::MdnsAddressLookup;
@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     application_commands::ApplicationCommands,
     application_service::ConversationApplicationService,
-    net::{Gossip, GOSSIP_ALPN},
+    net::{GOSSIP_ALPN, Gossip},
     storage::Storage,
     ui_events::UiEvent,
 };
@@ -49,6 +49,7 @@ pub struct DesktopRuntime {
     endpoint: Option<Endpoint>,
     router: Option<iroh::protocol::Router>,
     gossip: Gossip,
+    discovery: std::sync::Arc<crate::discovery_service::DiscoveryService>,
     message_store: crate::store::MessageStore,
     secret_key: iroh::SecretKey,
     room_senders: std::sync::Arc<
@@ -83,6 +84,8 @@ pub struct DesktopRuntimeParts {
     pub endpoint: Endpoint,
     pub secret_key: iroh::SecretKey,
     pub storage: std::sync::Arc<Storage>,
+    /// Existing discovery service to adopt; when absent, start_with creates one.
+    pub discovery: Option<std::sync::Arc<crate::discovery_service::DiscoveryService>>,
     pub data_dir: std::path::PathBuf,
     pub friends: crate::friends::FriendsStore,
     pub file_offer_registry: std::sync::Arc<std::sync::Mutex<crate::file_offer::FileOfferRegistry>>,
@@ -359,14 +362,19 @@ async fn pump_room_events(
             next = receiver.next() => next,
         };
         let Some(Ok(event)) = next else { break };
-        if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
+        if matches!(
+            event,
+            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
+        ) {
             update_room_members(&members, topic, &event);
             continue;
         }
         let message = match event {
             crate::api::Event::Received(message) => message,
-            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
-            | crate::api::Event::Lagged | crate::api::Event::MissingMessages { .. } => continue,
+            crate::api::Event::NeighborUp(_)
+            | crate::api::Event::NeighborDown(_)
+            | crate::api::Event::Lagged
+            | crate::api::Event::MissingMessages { .. } => continue,
         };
         let _ = ingest_room_frame(
             message.content.as_ref(),
@@ -574,6 +582,7 @@ impl DesktopRuntime {
             outbound_item_labels: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            discovery: None,
         };
         let (mut runtime, handles) = Self::start_with(parts).await?;
         runtime.profile_lock = Some(profile_lock);
@@ -589,27 +598,27 @@ impl DesktopRuntime {
         // RESIDUAL BRT-008b: src/bin/boru/main.rs:1833-1848 — inbox authorization callback closes over the live SQLite Storage and data_dir; supply these dependencies or move callback wiring with runtime construction.
         // RESIDUAL BRT-008b: screen-share channels are exposed via `DesktopRuntimeHandles`; only the Iced-specific receiver adoption (`calls_state`) remains in main until a runtime result is wired to app.
         use crate::{
-            backfill::{BackfillProtocolHandler, BACKFILL_ALPN},
+            backfill::{BACKFILL_ALPN, BackfillProtocolHandler},
             catalogue_handler::CatalogueHandler,
             chat_core::friend_ping::{
-                FriendPingManager, PingHandler, DEFAULT_CONNECT_TIMEOUT, DEFAULT_PING_INTERVAL,
-                FRIEND_PING_ALPN,
+                DEFAULT_CONNECT_TIMEOUT, DEFAULT_PING_INTERVAL, FRIEND_PING_ALPN,
+                FriendPingManager, PingHandler,
             },
             companion_protocol::{
-                CompanionPolicy, CompanionProtocolHandler, COMPANION_ALPN,
-                COMPANION_DEFAULT_ENABLED,
+                COMPANION_ALPN, COMPANION_DEFAULT_ENABLED, CompanionPolicy,
+                CompanionProtocolHandler,
             },
             file_access_handler::{FileAccessHandler, NonceStore},
-            file_offer_protocol::{FileOfferProtocolHandler, FILE_OFFER_ALPN},
-            inbox::{InboxHandle, InboxProtocol, INBOX_ALPN},
+            file_offer_protocol::{FILE_OFFER_ALPN, FileOfferProtocolHandler},
+            inbox::{INBOX_ALPN, InboxHandle, InboxProtocol},
             protocol_version::CATALOGUE_ALPN,
-            tunnel::{TunnelProtocol, BORU_TUNNEL_ALPN},
-            whisper::{WhisperBuilder, WHISPER_ALPN},
+            tunnel::{BORU_TUNNEL_ALPN, TunnelProtocol},
+            whisper::{WHISPER_ALPN, WhisperBuilder},
         };
         use iroh_blobs::{
+            BlobsProtocol,
             provider::events::{ConnectMode, EventMask, EventSender, RequestMode},
             store::fs::FsStore,
-            BlobsProtocol,
         };
 
         let DesktopRuntimeParts {
@@ -621,10 +630,28 @@ impl DesktopRuntime {
             file_offer_registry,
             transfer_store,
             outbound_item_labels,
+            discovery,
         } = parts;
         let runtime_data_dir = data_dir.clone();
         let local_public = secret_key.public();
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let discovery = match discovery {
+            Some(service) => service,
+            None => std::sync::Arc::new(
+                crate::discovery_service::DiscoveryService::start(
+                    &gossip,
+                    crate::discovery_topic::discovery_topic(
+                        crate::public_room::PublicNetwork::Mainnet,
+                    ),
+                    Vec::new(),
+                    local_public,
+                    secret_key.clone(),
+                )
+                .await
+                .map_err(|error| anyhow::anyhow!("start discovery service: {error}"))?
+                .with_endpoint(endpoint.clone()),
+            ),
+        };
         let blobs = FsStore::load(data_dir.join("blobs")).await?;
         let (event_sender, provider_events) = EventSender::channel(
             128,
@@ -733,6 +760,7 @@ impl DesktopRuntime {
             endpoint: Some(endpoint),
             router: Some(router),
             gossip,
+            discovery,
             message_store,
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -856,6 +884,18 @@ impl DesktopRuntime {
             .bind()
             .await?;
         let gossip = Gossip::builder().spawn(endpoint.clone());
+        let discovery = std::sync::Arc::new(
+            crate::discovery_service::DiscoveryService::start(
+                &gossip,
+                crate::discovery_topic::discovery_topic(crate::public_room::PublicNetwork::Mainnet),
+                Vec::new(),
+                secret_key.public(),
+                secret_key.clone(),
+            )
+            .await
+            .map_err(|error| anyhow::anyhow!("start discovery service: {error}"))?
+            .with_endpoint(endpoint.clone()),
+        );
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
             .spawn();
@@ -876,6 +916,7 @@ impl DesktopRuntime {
             endpoint: Some(endpoint),
             router: Some(router),
             gossip,
+            discovery,
             message_store,
             secret_key,
             room_senders: std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -986,6 +1027,11 @@ impl DesktopRuntime {
                 sequenced_tx: self.sequenced_event_tx.clone(),
             },
         }
+    }
+
+    /// Access the runtime-owned discovery service.
+    pub fn discovery(&self) -> &std::sync::Arc<crate::discovery_service::DiscoveryService> {
+        &self.discovery
     }
 
     /// Access the shared SQLite store.
@@ -1165,7 +1211,7 @@ pub(crate) async fn consume_outbound_provider_events(
     local_public: iroh::PublicKey,
     cancel: Option<tokio_util::sync::CancellationToken>,
 ) {
-    use crate::diagnostics::{event_names, TransferLifecycleEvent};
+    use crate::diagnostics::{TransferLifecycleEvent, event_names};
     use crate::transfer_state_projection::{EventName, TransferDirection, TransferEvent};
     use iroh_blobs::provider::events::{ProviderMessage, RequestUpdate};
     // Nested spawns inside the event handlers must not borrow the caller's
@@ -1511,8 +1557,8 @@ pub async fn install_inbox_replay_callbacks(
     handle: &crate::inbox::InboxHandle,
     data_dir: std::path::PathBuf,
 ) {
-    use crate::inbox::{inbox_message_id, InboxMessageId};
-    use crate::mailbox::{MailboxStore, MAX_SYNC_ENVELOPES};
+    use crate::inbox::{InboxMessageId, inbox_message_id};
+    use crate::mailbox::{MAX_SYNC_ENVELOPES, MailboxStore};
     use std::collections::HashSet;
 
     let served_ids: std::sync::Arc<std::sync::Mutex<HashSet<InboxMessageId>>> =
@@ -1557,7 +1603,7 @@ pub async fn install_inbox_replay_callbacks(
 
 #[cfg(test)]
 mod tests {
-    use super::{update_room_members, DesktopRuntime};
+    use super::{DesktopRuntime, update_room_members};
 
     #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {
@@ -1586,13 +1632,13 @@ mod tests {
     #[test]
     fn room_members_unknown_topic_has_no_recorded_count() {
         let members: std::sync::Mutex<
-            std::collections::HashMap<
-                crate::TopicId,
-                std::collections::HashSet<iroh::EndpointId>,
-            >,
+            std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         > = std::sync::Mutex::new(std::collections::HashMap::new());
         let topic = crate::TopicId::from_bytes([202; 32]);
-        assert_eq!(members.lock().unwrap().get(&topic).map(|peers| peers.len()), None);
+        assert_eq!(
+            members.lock().unwrap().get(&topic).map(|peers| peers.len()),
+            None
+        );
     }
 
     #[test]
@@ -1658,19 +1704,21 @@ mod tests {
         .unwrap();
         let local_hash = *blake3::hash(&outgoing).as_bytes();
         let store = runtime.message_store();
-        assert!(store
-            .insert_chat_message(
-                &local_hash,
-                &conversation,
-                sender.public().as_bytes(),
-                1,
-                "text",
-                "local outgoing",
-                Some(&outgoing),
-                None,
-                &local_user,
-            )
-            .unwrap());
+        assert!(
+            store
+                .insert_chat_message(
+                    &local_hash,
+                    &conversation,
+                    sender.public().as_bytes(),
+                    1,
+                    "text",
+                    "local outgoing",
+                    Some(&outgoing),
+                    None,
+                    &local_user,
+                )
+                .unwrap()
+        );
         let local_row_id = store.find_message_by_hash(&local_hash).unwrap().unwrap().id;
         let mut events = runtime.ui_event_tx.subscribe();
         let wire_id = *blake3::hash(b"different remote id").as_bytes();
@@ -1780,37 +1828,84 @@ mod tests {
     #[tokio::test]
     async fn read_receipt_is_idempotent_uses_local_id_and_preserves_unread_count() {
         let dir = tempfile::tempdir().unwrap();
-        let mut runtime = DesktopRuntime::start(dir.path()).await.expect("runtime starts");
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
         let conversation = [81u8; 32];
         let sender_key = iroh::SecretKey::generate();
         let sender = *sender_key.public().as_bytes();
         let local = *runtime.endpoint().id().as_bytes();
         let signed = crate::chat_core::SignedMessage::sign_and_encode(
             &sender_key,
-            &crate::chat_core::Message::Message { text: "receipt target".into() },
-        ).unwrap();
+            &crate::chat_core::Message::Message {
+                text: "receipt target".into(),
+            },
+        )
+        .unwrap();
         let hash = *blake3::hash(&signed).as_bytes();
         let store = runtime.message_store();
-        store.insert_chat_message(&hash, &conversation, &sender, 10, "text", "receipt target", Some(&signed), None, &local).unwrap();
+        store
+            .insert_chat_message(
+                &hash,
+                &conversation,
+                &sender,
+                10,
+                "text",
+                "receipt target",
+                Some(&signed),
+                None,
+                &local,
+            )
+            .unwrap();
         let row = store.find_message_by_hash(&hash).unwrap().unwrap();
-        assert!(store.update_message_delivery_state_monotonic(&hash, "room_published").unwrap());
+        assert!(
+            store
+                .update_message_delivery_state_monotonic(&hash, "room_published")
+                .unwrap()
+        );
         let unread_before = store.total_unread_count().unwrap();
         let mut events = runtime.subscribe_ui_events();
         let receipt = crate::chat_core::Message::ReadReceiptExact {
             message_hash: hash,
             message_id: [0xabu8; 32],
         };
-        let receipt_bytes = crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
+        let receipt_bytes =
+            crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
+        assert!(
+            !runtime
+                .room_sender_session()
+                .ingest_room_frame_for_test(conversation, &receipt_bytes)
+                .unwrap()
+        );
         let first = events.try_recv().expect("first receipt emits an event");
-        assert!(matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id));
-        assert!(events.try_recv().is_err(), "one receipt emits exactly one delivery event");
-        assert_eq!(store.find_message_by_hash(&hash).unwrap().unwrap().delivery_state, "seen");
+        assert!(
+            matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id)
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "one receipt emits exactly one delivery event"
+        );
+        assert_eq!(
+            store
+                .find_message_by_hash(&hash)
+                .unwrap()
+                .unwrap()
+                .delivery_state,
+            "seen"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
-        assert!(events.try_recv().is_err(), "replaying receipt emits no additional delivery event");
+        assert!(
+            !runtime
+                .room_sender_session()
+                .ingest_room_frame_for_test(conversation, &receipt_bytes)
+                .unwrap()
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "replaying receipt emits no additional delivery event"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
         runtime.stop().await.unwrap();
     }
