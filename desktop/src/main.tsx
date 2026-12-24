@@ -148,6 +148,28 @@ function MediaPanel() {
 export function RoomView({ snapshot, initialConversationId = null, drafts = {}, onPersist }: { snapshot: AppSnapshotDto; initialConversationId?: string | null; drafts?: Record<string, string>; onPersist?: (changes: Partial<UiPreferences>) => void }) {
   const rooms = snapshot.rooms;
   const [selected, setSelected] = useState<RoomDto | null>(null);
+  const [roomAction, setRoomAction] = useState<"create" | "join" | "leave" | null>(null);
+  const [ticket, setTicket] = useState("");
+  const [roomActionError, setRoomActionError] = useState("");
+  async function mutateRoom(action: "create" | "join" | "leave", event?: React.FormEvent) {
+    event?.preventDefault();
+    if (roomAction) return;
+    setRoomAction(action); setRoomActionError("");
+    try {
+      if (action === "create") {
+        const result = await invoke<{ topic: number[]; ticket: string }>("create_room");
+        setTicket(result.ticket);
+      } else if (action === "join") {
+        await invoke("join_room", { request: { ticket: ticket.trim() } });
+        setTicket("");
+      } else if (selected) {
+        await invoke("leave_room", { topic: Array.from(selected.id.matchAll(/../g), match => Number.parseInt(match[0], 16)) });
+        setSelected(null); setMessages([]);
+      }
+      appSubscriptions.resync();
+    } catch (cause) { setRoomActionError(String(cause)); }
+    finally { setRoomAction(null); }
+  }
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -215,7 +237,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   }
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
-    <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
+    <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2><div className="room-actions"><button disabled={roomAction !== null} onClick={() => void mutateRoom("create")}>{roomAction === "create" ? "Creating…" : "Create room"}</button><form onSubmit={event => void mutateRoom("join", event)}><label htmlFor="room-ticket">Join with ticket</label><input id="room-ticket" value={ticket} onChange={event => setTicket(event.target.value)} placeholder="Paste room ticket" /><button disabled={roomAction !== null || !ticket.trim()}>{roomAction === "join" ? "Joining…" : "Join room"}</button></form>{selected && <button disabled={roomAction !== null} onClick={() => void mutateRoom("leave")}>{roomAction === "leave" ? "Leaving…" : "Leave room"}</button>}{roomActionError && <p role="alert" className="error">Room action failed: {roomActionError}</p>}</div>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
     <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
