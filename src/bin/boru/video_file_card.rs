@@ -2931,46 +2931,50 @@ mod tests {
 
     #[test]
     fn every_action_button_is_keyboard_focusable() {
-        // Task 17: buttons must be keyboard accessible. iced 0.14's stock
-        // Button has no `operation::Focusable` impl and no keyboard event
-        // handling, so every shared action-button helper wraps its button in
-        // `focusable_button` (Tab traversal + Enter/Space activation).
+        // Helpers that build a button directly must use the focus wrapper;
+        // primary and disabled buttons delegate to shared content builders.
         let src = include_str!("download_progress_view.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap();
-        for helper in [
-            "fn action_button",
-            "fn text_button",
-            "fn primary_button",
-            "fn secondary_button",
-            "fn disabled_button",
+        for (helper, expected) in [
+            ("fn action_button", "focusable_button::focusable_button("),
+            ("fn text_button", "focusable_button::focusable_button("),
+            ("fn primary_button", "primary_button_with_content("),
+            ("fn secondary_button", "focusable_button::focusable_button("),
+            ("fn disabled_button", "disabled_button_with_content("),
         ] {
             let body = prod
                 .split(helper)
                 .nth(1)
                 .unwrap_or_else(|| panic!("{helper} must exist"));
             let body = body.split("fn ").next().unwrap();
-            assert!(
-                body.contains("focusable_button::focusable_button("),
-                "{helper} must wrap its button in the focusable button wrapper"
-            );
+            assert!(body.contains(expected), "{helper} must use its shared button builder");
         }
+        let primary = prod
+            .split("fn primary_button_with_content(")
+            .nth(1)
+            .expect("primary_button_with_content must exist")
+            .split("fn ")
+            .next()
+            .unwrap();
+        assert!(
+            primary.contains("focusable_button::focusable_button("),
+            "primary button builder must wrap the actionable button"
+        );
     }
 
     #[test]
     fn disabled_button_does_not_join_focus_order() {
-        // A disabled/loading button has no action, so it must pass
-        // `None` to the focusable wrapper and stay out of the Tab order
-        // (the wrapper only registers `operation.focusable` when on_press
-        // is present).
+        // Disabled controls delegate to a builder that passes no activation
+        // message and never installs an on_press handler.
         let src = include_str!("download_progress_view.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap();
         let body = prod
-            .split("fn disabled_button")
+            .split("fn disabled_button_with_content")
             .nth(1)
-            .expect("disabled_button must exist");
+            .expect("disabled_button_with_content must exist");
         let body = body.split("fn ").next().unwrap();
         assert!(
-            body.contains("None,"),
+            body.contains("None,") && !body.contains(".on_press("),
             "disabled_button must not register an activation message"
         );
     }

@@ -5709,7 +5709,10 @@ impl IcedChat {
             .push(
                 Column::new()
                     .push(
-                        crate::fonts::type_role_text(crate::fonts::TypeRole::PageTitle, "File Sharing")
+                        crate::fonts::type_role_text(
+                            crate::fonts::TypeRole::PageTitle,
+                            crate::i18n::t("files.title"),
+                        )
                             .color(crate::design_tokens::text_primary(&theme)),
                     )
                     .push(

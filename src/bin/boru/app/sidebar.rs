@@ -153,6 +153,35 @@ fn t_static(key: &'static str) -> &'static str {
     })
 }
 
+fn primary_destination_button(
+    icon: Icon,
+    label: &'static str,
+    message: AppMessage,
+    active: bool,
+) -> iced::Element<'static, AppMessage> {
+    let button = ghost_icon_button(
+        icon,
+        IconSize::Md,
+        Some(label),
+        Some(message),
+        false,
+        false,
+        !active,
+    );
+    iced::widget::container(button)
+        .style(move |theme| iced::widget::container::Style {
+            background: active.then(|| {
+                iced::Background::Color(crate::design_tokens::surface_selected(theme))
+            }),
+            border: iced::Border {
+                radius: crate::design_tokens::RADIUS_MD.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 impl IcedChat {
     // ── Sidebar ────────────────────────────────────────────────────────
 
@@ -259,6 +288,39 @@ impl IcedChat {
             snap: false,
         });
 
+        let groups_view = matches!(self.screen, Screen::Groups);
+        let people_view = matches!(self.screen, Screen::FriendRequests);
+        let discover_view = matches!(self.screen, Screen::Discover);
+        let chats_view = !groups_view && !people_view && !discover_view;
+        let chats_active = matches!(self.screen, Screen::ChatList | Screen::Chat { .. });
+        let primary_navigation = Row::new()
+            .push(primary_destination_button(
+                Icon::Chat,
+                t_static("sidebar.section_chats"),
+                AppMessage::GoToChatList,
+                chats_active,
+            ))
+            .push(primary_destination_button(
+                Icon::Users,
+                t_static("sidebar.section_groups"),
+                AppMessage::OpenGroups,
+                groups_view,
+            ))
+            .push(primary_destination_button(
+                Icon::UserPlus,
+                t_static("sidebar.section_requests"),
+                AppMessage::OpenFriendRequests,
+                people_view,
+            ))
+            .push(primary_destination_button(
+                Icon::Search,
+                t_static("sidebar.section_discover"),
+                AppMessage::OpenDirectory,
+                discover_view,
+            ))
+            .spacing(SPACE_4)
+            .align_y(Alignment::Center);
+
         // ═══════════════════════════════════════════════════════════════
         // 4. SCROLLABLE SECTIONS (chats, groups, friends, discover, etc.)
         // ═══════════════════════════════════════════════════════════════
@@ -296,98 +358,101 @@ impl IcedChat {
         let public_rooms_collapsed = self.sidebar_section_collapsed[5] || public_room_count == 0;
         let requests_collapsed = self.sidebar_section_collapsed[4] || request_count == 0;
 
-        // CHATS section
-        sections = sections.push(
-            SidebarSectionHeader::new(t_static("sidebar.section_chats"))
-                .count(chat_count)
-                .collapsed(chats_collapsed)
-                .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(0))
-                .add_action(Icon::Plus, AppMessage::CreateNewRoom)
-                .build(&theme),
-        );
-        if !chats_collapsed {
-            sections = sections.push(section_fade(
-                self.sidebar_fade_frame[0],
-                self.view_sidebar_chats(),
-            ));
+        // Keep each destination's list scoped to the selected navigation tab.
+        if chats_view {
+            sections = sections.push(
+                SidebarSectionHeader::new(t_static("sidebar.section_chats"))
+                    .count(chat_count)
+                    .collapsed(chats_collapsed)
+                    .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(0))
+                    .add_action(Icon::Plus, AppMessage::CreateNewRoom)
+                    .build(&theme),
+            );
+            if !chats_collapsed {
+                sections = sections.push(section_fade(
+                    self.sidebar_fade_frame[0],
+                    self.view_sidebar_chats(),
+                ));
+            }
         }
 
-        // GROUPS section
-        sections = sections.push(
-            SidebarSectionHeader::new(t_static("sidebar.section_groups"))
-                .count(group_count)
-                .collapsed(groups_collapsed)
-                .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(1))
-                .add_action(Icon::Users, AppMessage::OpenGroups)
-                .build(&theme),
-        );
-        if !groups_collapsed {
-            sections = sections.push(section_fade(
-                self.sidebar_fade_frame[1],
-                self.view_sidebar_groups(),
-            ));
+        if groups_view {
+            sections = sections.push(
+                SidebarSectionHeader::new(t_static("sidebar.section_groups"))
+                    .count(group_count)
+                    .collapsed(groups_collapsed)
+                    .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(1))
+                    .add_action(Icon::Plus, AppMessage::ShowCreateGroupDialog)
+                    .build(&theme),
+            );
+            if !groups_collapsed {
+                sections = sections.push(section_fade(
+                    self.sidebar_fade_frame[1],
+                    self.view_sidebar_groups(),
+                ));
+            }
         }
 
-        // FRIENDS section
-        sections = sections.push(
-            SidebarSectionHeader::new(t_static("sidebar.section_friends"))
-                .count(friend_count)
-                .collapsed(friends_collapsed)
-                .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(2))
-                .add_action(Icon::UserPlus, AppMessage::OpenFriendRequests)
-                .build(&theme),
-        );
-        if !friends_collapsed {
-            sections = sections.push(section_fade(
-                self.sidebar_fade_frame[2],
-                self.view_sidebar_friends(),
-            ));
+        if people_view {
+            sections = sections.push(
+                SidebarSectionHeader::new(t_static("sidebar.section_friends"))
+                    .count(friend_count)
+                    .collapsed(friends_collapsed)
+                    .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(2))
+                    .add_action(Icon::UserPlus, AppMessage::OpenFriendRequests)
+                    .build(&theme),
+            );
+            if !friends_collapsed {
+                sections = sections.push(section_fade(
+                    self.sidebar_fade_frame[2],
+                    self.view_sidebar_friends(),
+                ));
+            }
+
+            sections = sections.push(
+                SidebarSectionHeader::new(t_static("sidebar.section_requests"))
+                    .count(request_count)
+                    .collapsed(requests_collapsed)
+                    .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(4))
+                    .build(&theme),
+            );
+            if !requests_collapsed {
+                sections = sections.push(section_fade(
+                    self.sidebar_fade_frame[4],
+                    self.view_sidebar_requests(),
+                ));
+            }
         }
 
-        // DISCOVER section
-        sections = sections.push(
-            SidebarSectionHeader::new(t_static("sidebar.section_discover"))
-                .count(discover_count)
-                .collapsed(discover_collapsed)
-                .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(3))
-                .build(&theme),
-        );
-        if !discover_collapsed {
-            sections = sections.push(section_fade(
-                self.sidebar_fade_frame[3],
-                self.view_sidebar_discovered_peers(),
-            ));
-        }
+        if discover_view {
+            sections = sections.push(
+                SidebarSectionHeader::new(t_static("sidebar.section_discover"))
+                    .count(discover_count)
+                    .collapsed(discover_collapsed)
+                    .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(3))
+                    .build(&theme),
+            );
+            if !discover_collapsed {
+                sections = sections.push(section_fade(
+                    self.sidebar_fade_frame[3],
+                    self.view_sidebar_discovered_peers(),
+                ));
+            }
 
-        // PUBLIC ROOMS section
-        sections = sections.push(
-            SidebarSectionHeader::new(t_static("sidebar.section_public_rooms"))
-                .count(public_room_count)
-                .collapsed(public_rooms_collapsed)
-                .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(5))
-                .add_action(Icon::Plus, AppMessage::CreateNewRoom)
-                .build(&theme),
-        );
-        if !public_rooms_collapsed {
-            sections = sections.push(section_fade(
-                self.sidebar_fade_frame[5],
-                self.view_sidebar_public_rooms(),
-            ));
-        }
-
-        // REQUESTS section
-        sections = sections.push(
-            SidebarSectionHeader::new(t_static("sidebar.section_requests"))
-                .count(request_count)
-                .collapsed(requests_collapsed)
-                .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(4))
-                .build(&theme),
-        );
-        if !requests_collapsed {
-            sections = sections.push(section_fade(
-                self.sidebar_fade_frame[4],
-                self.view_sidebar_requests(),
-            ));
+            sections = sections.push(
+                SidebarSectionHeader::new(t_static("sidebar.section_public_rooms"))
+                    .count(public_room_count)
+                    .collapsed(public_rooms_collapsed)
+                    .on_toggle(AppMessage::ToggleSidebarSectionCollapsed(5))
+                    .add_action(Icon::Plus, AppMessage::CreateNewRoom)
+                    .build(&theme),
+            );
+            if !public_rooms_collapsed {
+                sections = sections.push(section_fade(
+                    self.sidebar_fade_frame[5],
+                    self.view_sidebar_public_rooms(),
+                ));
+            }
         }
 
         let sections_scroll = crate::ui_components::gutter_scrollable(sections)
@@ -395,22 +460,9 @@ impl IcedChat {
             .height(Length::Fill);
 
         // ═══════════════════════════════════════════════════════════════
-        // 5. BOTTOM UTILITY ROW — new chat, search, mesh, notifications
-        // POLISH-05 / BORU-HOME-09: inactive toolbar icons are dimmed
-        // (text_muted) so the selected Home icon stays visually stronger.
-        // Section header chrome recedes behind chat/friend content.
+        // 5. BOTTOM UTILITY ROW — compose, search, files, network, settings
         // ═══════════════════════════════════════════════════════════════
         let utility_row = Row::new()
-            .push(ghost_icon_button(
-                Icon::Home,
-                IconSize::Md,
-                Some(t_static("common.home")),
-                Some(AppMessage::GoToChatList),
-                false,
-                false,
-                false,
-            ))
-            .push(Space::new().width(Length::Fixed(SPACE_4)))
             .push(ghost_icon_button(
                 Icon::Plus,
                 IconSize::Md,
@@ -492,6 +544,13 @@ impl IcedChat {
                 top: 0.0,
                 right: inset,
                 bottom: 0.0,
+                left: inset,
+            }))
+            // Pinned: primary destinations stay separate from their item lists.
+            .push(container(primary_navigation).padding(iced::Padding {
+                top: SPACE_8,
+                right: inset,
+                bottom: SPACE_8,
                 left: inset,
             }))
             // Scrollable: all sections
@@ -880,7 +939,7 @@ impl IcedChat {
     /// Static renderer for the full-screen Groups view, driven by the
     /// [`GroupsDependency`] snapshot so `iced::widget::lazy` can cache it.
     pub(crate) fn view_groups_screen_content(dep: &GroupsDependency) -> iced::Element<'static, AppMessage> {
-        use iced::widget::{button, Column, Row};
+        use iced::widget::{button, container, Column, Row, Space};
         use iced::{Alignment, Length};
 
         let header = Row::new()
@@ -913,18 +972,60 @@ impl IcedChat {
             .align_y(Alignment::Center)
             .spacing(SPACE_12);
 
+        let description = if dep.groups.is_empty() {
+            crate::i18n::t("sidebar.no_groups_hint")
+        } else {
+            crate::i18n::t("groups.select_from_sidebar")
+        };
+        let mut content = Column::new();
+        if dep.groups.is_empty() {
+            content = content.push(
+                Icon::Users
+                    .build()
+                    .size(IconSize::Md)
+                    .color_fn(crate::design_tokens::primary)
+                    .build(),
+            );
+        }
+        let content = content
+            .push(crate::fonts::type_role_text(
+                crate::fonts::TypeRole::SupportingText,
+                description,
+            ).style(text_muted_style))
+            .push(Space::new().height(Length::Fixed(SPACE_8)))
+            .push(
+                button(crate::fonts::type_role_text(
+                    crate::fonts::TypeRole::ButtonLabel,
+                    crate::i18n::t("groups.create_group"),
+                ))
+                .on_press(AppMessage::ShowCreateGroupDialog)
+                .padding([SPACE_8, SPACE_16])
+                .style(crate::ui_components::button_primary_style),
+            )
+            .spacing(SPACE_12)
+            .align_x(Alignment::Center)
+            .width(Length::Fill);
+
         Column::new()
             .push(header)
-            .push(Self::view_groups_section_content(dep))
+            .push(
+                container(content)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
             .padding(SPACE_16)
             .spacing(SPACE_12)
+            .width(Length::Fill)
+            .height(Length::Fill)
             .into()
     }
 
     /// Static renderer for the Groups section/screen, driven by the
     /// [`GroupsDependency`] snapshot so `iced::widget::lazy` can cache it.
     pub(crate) fn view_groups_section_content(dep: &GroupsDependency) -> iced::Element<'static, AppMessage> {
-        use iced::widget::{button, container, Column, Row, Space};
+        use iced::widget::{button, container, Column, Row};
         use iced::{Alignment, Length};
 
         let dark_mode = dep.dark_mode;
@@ -932,33 +1033,6 @@ impl IcedChat {
         let group_data = &dep.groups;
 
         let mut section = Column::new().spacing(SPACE_2);
-
-        // Compact action row: Create Group (secondary style)
-        let create_btn = button(
-            Row::new()
-                .push(
-                    Icon::Plus
-                        .build()
-                        .size(IconSize::Sm)
-                        .interactive(true)
-                        .build(),
-                )
-                .push(
-                    Space::new()
-                        .width(Length::Fixed(SPACE_6))
-                        .height(Length::Shrink),
-                )
-                .push(crate::fonts::type_role_text(
-                    crate::fonts::TypeRole::ButtonLabel,
-                    crate::i18n::t("groups.create_group"),
-                ))
-                .align_y(Alignment::Center),
-        )
-        .on_press(AppMessage::ShowCreateGroupDialog)
-        .width(Length::Fill)
-        .padding([SPACE_6, SPACE_12])
-        .style(crate::ui_components::button_secondary_style);
-        section = section.push(create_btn);
 
         // Group list — build all rows in a separate vec, then extend
         let mut rows: Vec<iced::Element<'_, AppMessage>> = Vec::new();

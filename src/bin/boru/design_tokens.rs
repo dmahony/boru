@@ -17,82 +17,30 @@
 use iced::widget::{button, container};
 use iced::{Background, Border, Color, Theme};
 
-// ── Color palette (phase 1 — Boru Modern redesign) ───────────────────
+// ── Semantic palette defaults ────────────────────────────────────────
 //
-// All hex values match the visual system spec from the Boru Modern UI
-// plan, section 4.  Semantic names chosen over component names so the
-// same token can be used across unrelated surfaces without coupling.
+// `theme::ColorTokens` is the source of truth for light and dark values.
+// These light aliases remain for tests and legacy helpers that predate the
+// active-theme accessors below.
 
-const CANVAS: Color = Color::from_rgb(
-    0xF7 as f32 / 255.0,
-    0xF9 as f32 / 255.0,
-    0xF8 as f32 / 255.0,
-);
-const SIDEBAR: Color = Color::from_rgb(
-    0xFC as f32 / 255.0,
-    0xFD as f32 / 255.0,
-    0xFC as f32 / 255.0,
-);
-const SURFACE: Color = Color::WHITE;
+const CANVAS: Color = crate::theme::ColorTokens::light().canvas;
+const SIDEBAR: Color = crate::theme::ColorTokens::light().sidebar;
+const SURFACE: Color = crate::theme::ColorTokens::light().surface;
 /// Selected surface — highlighted row/selection background.
-/// BORU-HOME-10: shifted from pale green (#EDF7F1) to a neutral cool-gray
-/// tint (#ECEFED) so selection state doesn't compete with primary green's
-/// semantic role for action/state accents. Still carries a faint green
-/// undertone (< 0.003 chroma) so it belongs to the palette.
-const SURFACE_SELECTED: Color = Color::from_rgb(
-    0xEC as f32 / 255.0,
-    0xEF as f32 / 255.0,
-    0xED as f32 / 255.0,
-);
+const SURFACE_SELECTED: Color = crate::theme::ColorTokens::light().surface_selected;
 
 /// Surface pressed state. BORU-HOME-10: slightly darker than hover for a
 /// clear three-tier interaction ramp (default → hover → pressed).
-const SURFACE_PRESSED: Color = Color::from_rgb(
-    0xE4 as f32 / 255.0,
-    0xE8 as f32 / 255.0,
-    0xE5 as f32 / 255.0,
-);
-const BORDER_COLOR: Color = Color::from_rgb(
-    0xE8 as f32 / 255.0,
-    0xF0 as f32 / 255.0,
-    0xEB as f32 / 255.0,
-);
-const BORDER_STRONG: Color = Color::from_rgb(
-    0xC8 as f32 / 255.0,
-    0xD7 as f32 / 255.0,
-    0xCE as f32 / 255.0,
-);
-const TEXT_PRIMARY: Color = Color::from_rgb(
-    0x17 as f32 / 255.0,
-    0x21 as f32 / 255.0,
-    0x1B as f32 / 255.0,
-);
-const TEXT_SECONDARY: Color = Color::from_rgb(
-    0x5F as f32 / 255.0,
-    0x6F as f32 / 255.0,
-    0x66 as f32 / 255.0,
-);
-const TEXT_MUTED: Color = Color::from_rgb(
-    0x62 as f32 / 255.0,
-    0x6E as f32 / 255.0,
-    0x68 as f32 / 255.0,
-);
-/// Accessible light-mode accent derived from the Home reference #8EC07C.
-const PRIMARY: Color = Color::from_rgb(
-    0x18 as f32 / 255.0,
-    0x7F as f32 / 255.0,
-    0x50 as f32 / 255.0,
-);
-const PRIMARY_HOVER: Color = Color::from_rgb(
-    0x80 as f32 / 255.0,
-    0xAD as f32 / 255.0,
-    0x70 as f32 / 255.0,
-);
-const PRIMARY_SOFT: Color = Color::from_rgb(
-    0xEA as f32 / 255.0,
-    0xF5 as f32 / 255.0,
-    0xE8 as f32 / 255.0,
-);
+const SURFACE_PRESSED: Color = crate::theme::ColorTokens::light().surface_pressed;
+const BORDER_COLOR: Color = crate::theme::ColorTokens::light().border_muted;
+const BORDER_STRONG: Color = crate::theme::ColorTokens::light().border_strong;
+const TEXT_PRIMARY: Color = crate::theme::ColorTokens::light().text_primary;
+const TEXT_SECONDARY: Color = crate::theme::ColorTokens::light().text_secondary;
+const TEXT_MUTED: Color = crate::theme::ColorTokens::light().text_muted;
+/// Light-mode primary action color.
+const PRIMARY: Color = crate::theme::ColorTokens::light().primary;
+const PRIMARY_HOVER: Color = crate::theme::ColorTokens::light().primary_hover;
+const PRIMARY_SOFT: Color = crate::theme::ColorTokens::light().primary_soft;
 const SUCCESS: Color = Color::from_rgb(
     0x1A as f32 / 255.0,
     0x7F as f32 / 255.0,
@@ -103,17 +51,13 @@ const DANGER: Color = Color::from_rgb(
     0x4E as f32 / 255.0,
     0x4E as f32 / 255.0,
 );
-const FOCUS: Color = Color::from_rgb(
-    0x2B as f32 / 255.0,
-    0x9B as f32 / 255.0,
-    0x67 as f32 / 255.0,
-);
+const FOCUS: Color = crate::theme::ColorTokens::light().focus;
 
 // ── Legacy palette constants (kept for gradual migration) ────────────
 // These match the pre-redesign palette used extensively in app.rs.
 // They will be replaced by the spec values above as screens are touched.
 
-#[deprecated(since = "0.109.0", note = "use `primary()` (reference accent #8EC07C)")]
+#[deprecated(since = "0.109.0", note = "use `primary()`")]
 pub const PRIMARY_LEGACY: Color = Color::from_rgb(
     0x2f as f32 / 255.0,
     0x6b as f32 / 255.0,
@@ -403,9 +347,13 @@ pub(crate) fn set_active_colors(dark_mode: bool, colors: crate::theme::ColorToke
 
 fn active_colors(theme: &Theme) -> Option<crate::theme::ColorTokens> {
     ACTIVE_COLORS
-        .get()
+        .with(|active| active.get())
         .filter(|(mode, _)| *mode == dark(theme))
         .map(|(_, colors)| colors)
+}
+
+fn color_tokens(theme: &Theme) -> crate::theme::ColorTokens {
+    active_colors(theme).unwrap_or_else(|| crate::theme::BoruTheme::for_theme(theme).colors)
 }
 
 fn dark(theme: &Theme) -> bool {
@@ -414,192 +362,97 @@ fn dark(theme: &Theme) -> bool {
 
 // ── Colour accessors (theme-aware) ────────────────────────────────────
 
-/// Canvas — main panel background. Spec: #F7F9F8.
+/// Main panel canvas, resolved from the active Boru theme.
 pub fn color_canvas(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.canvas;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.10, 0.10, 0.18)
-    } else {
-        CANVAS
-    }
+    color_tokens(theme).canvas
 }
 
-/// Sidebar background. Spec: #FCFDFC.
+/// Sidebar background, resolved from the active Boru theme.
 pub fn color_sidebar(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.sidebar;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.16, 0.16, 0.24)
-    } else {
-        SIDEBAR
-    }
+    color_tokens(theme).sidebar
 }
 
-/// Surface — card, dialog, white panel. Spec: #FFFFFF.
+/// Card, dialog, and panel surface.
 pub fn surface(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.surface;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.16, 0.16, 0.24)
-    } else {
-        SURFACE
-    }
+    color_tokens(theme).surface
+}
+
+/// Floating or nested surface, distinct from the base panel where supported.
+pub fn surface_elevated(theme: &Theme) -> Color {
+    color_tokens(theme).surface_elevated
 }
 
 /// Selected surface — highlighted row/selection background. BORU-HOME-10:
 /// shifted to a neutral cool-gray tint so selection state doesn't compete with
 /// primary green's semantic role for action/state accents.
 pub fn surface_selected(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.surface_selected;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.16, 0.23, 0.34)
-    } else {
-        SURFACE_SELECTED
-    }
+    color_tokens(theme).surface_selected
 }
 
 /// Surface pressed state. BORU-HOME-10: darker than hover, completing the
 /// three-tier interaction ramp (default → surface_hover → surface_pressed).
 pub fn surface_pressed(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.surface_pressed;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.18, 0.18, 0.26)
-    } else {
-        SURFACE_PRESSED
-    }
+    color_tokens(theme).surface_pressed
 }
 
 /// Surface hover state. Derived: slightly darker than canvas.
 pub fn surface_hover(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.surface_hover;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.20, 0.20, 0.30)
-    } else {
-        Color::from_rgb(
-            0xEF as f32 / 255.0,
-            0xF3 as f32 / 255.0,
-            0xF1 as f32 / 255.0,
-        )
-    }
+    color_tokens(theme).surface_hover
 }
 
 /// Standard border. Spec: #DCE5DF.
 pub fn border_muted(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.border_muted;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.22, 0.22, 0.32)
-    } else {
-        BORDER_COLOR
-    }
+    color_tokens(theme).border_muted
 }
 
 /// Stronger border for emphasis. Spec: #C8D7CE.
 pub fn border_strong(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.border_strong;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.28, 0.28, 0.38)
-    } else {
-        BORDER_STRONG
-    }
+    color_tokens(theme).border_strong
 }
 
 /// Primary body text. Spec: #17211B.  Contrast ≥ 12.5:1 on canvas.
 pub fn text_primary(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.80, 0.80, 0.80)
-    } else {
-        TEXT_PRIMARY
-    }
+    color_tokens(theme).text_primary
 }
 
 /// Secondary text for supporting labels. Spec: #5F6F66.
 pub fn text_secondary(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.60, 0.60, 0.60)
-    } else {
-        TEXT_SECONDARY
-    }
+    color_tokens(theme).text_secondary
 }
 
 /// Muted / tertiary text. Spec: #8A978F (darkened to #626E68 for WCAG AA).
 pub fn text_muted(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.60, 0.60, 0.60)
-    } else {
-        TEXT_MUTED
-    }
+    color_tokens(theme).text_muted
 }
 
 /// Primary brand accent, darkened from the Home reference for contrast.
 pub fn primary(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.29, 0.62, 1.0)
-    } else {
-        PRIMARY
-    }
+    color_tokens(theme).primary
 }
 
 /// Primary hover state, derived by reducing the reference accent intensity.
 pub fn primary_hover(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.36, 0.70, 1.0)
-    } else {
-        PRIMARY_HOVER
-    }
+    color_tokens(theme).primary_hover
 }
 
 /// Primary pressed state, derived darker than the hover state.
 pub fn primary_pressed(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.24, 0.52, 0.86)
-    } else {
-        Color::from_rgb(
-            0x10 as f32 / 255.0,
-            0x5F as f32 / 255.0,
-            0x38 as f32 / 255.0,
-        )
-    }
+    color_tokens(theme).primary_pressed
 }
 
 /// Primary soft background for subtle accents, preserving the reference hue.
 pub fn primary_soft(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgba(0.15, 0.30, 0.15, 0.40)
-    } else {
-        PRIMARY_SOFT
-    }
+    color_tokens(theme).primary_soft
 }
 
 /// Online / success green. Spec: #20A661 (darkened to #1A7F48 for WCAG AA).
 pub fn color_success(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.24, 0.86, 0.52)
-    } else {
-        SUCCESS
-    }
+    color_tokens(theme).success
 }
 
 /// Destructive / error red. Spec: #C84E4E.
 pub fn color_danger(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.90, 0.25, 0.25)
-    } else {
-        DANGER
-    }
+    color_tokens(theme).danger
 }
 
 /// Destructive soft background (8 % opacity on danger red).
@@ -629,51 +482,32 @@ pub fn warning_soft(theme: &Theme) -> Color {
     Color::from_rgba(w.r, w.g, w.b, a)
 }
 
-/// Keyboard focus ring color. Spec: #2B9B67.
+/// Keyboard focus ring color. Semantic Boru green with WCAG non-text contrast.
 pub fn color_focus(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.40, 0.70, 0.40)
-    } else {
-        FOCUS
-    }
+    color_tokens(theme).focus
 }
 
 /// Warning / amber colour for reconnecting states.
 pub fn color_warning(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.95, 0.65, 0.15)
-    } else {
-        WARNING
-    }
+    color_tokens(theme).warning
 }
 
 /// Input field background.
 pub fn bg_input(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.input_bg;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.13, 0.13, 0.22)
-    } else {
-        INPUT_BG
-    }
+    color_tokens(theme).input_bg
 }
 
 /// Modal dialog backdrop — dims the content behind a centred dialog.
 /// Matches the help-panel overlay spec (DESIGN_SYSTEM.md §4.9):
 /// light `rgba(0,0,0,0.35)`, dark `rgba(0,0,0,0.55)`.
 pub fn dialog_backdrop(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgba(0.0, 0.0, 0.0, 0.55)
-    } else {
-        Color::from_rgba(0.0, 0.0, 0.0, 0.35)
-    }
+    color_tokens(theme).dialog_backdrop
 }
 
 /// Dialog panel style — elevated surface with dialog shadow.
 pub fn dialog_style(theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(surface(theme))),
+        background: Some(Background::Color(surface_elevated(theme))),
         border: iced::Border {
             color: border_muted(theme),
             width: BORDER_WIDTH,
@@ -690,38 +524,22 @@ pub fn dialog_style(theme: &Theme) -> container::Style {
 
 /// Color for local (self) message label.
 pub fn text_local_label(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.2, 0.8, 0.2)
-    } else {
-        Color::from_rgb(0.0, 0.45, 0.0)
-    }
+    color_tokens(theme).text_local_label
 }
 
 /// Color for local message body text.
 pub fn text_local_body(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.3, 0.9, 0.3)
-    } else {
-        Color::from_rgb(0.0, 0.35, 0.0)
-    }
+    color_tokens(theme).text_local_body
 }
 
 /// Color for remote message label (nickname).
 pub fn text_remote_label(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.4, 0.65, 1.0)
-    } else {
-        Color::from_rgb(0.0, 0.33, 0.66)
-    }
+    color_tokens(theme).text_remote_label
 }
 
 /// Color for remote message body text.
 pub fn text_remote_body(theme: &Theme) -> Color {
-    if dark(theme) {
-        Color::from_rgb(0.8, 0.8, 0.8)
-    } else {
-        TEXT_PRIMARY
-    }
+    color_tokens(theme).text_remote_body
 }
 
 /// Background tint for message bubbles. System messages get no bubble.
@@ -810,18 +628,7 @@ pub fn selected_surface(theme: &Theme) -> Color {
 
 /// @deprecated use `surface_hover(theme)` instead (different hue).
 pub fn surface_secondary(theme: &Theme) -> Color {
-    if let Some(colors) = active_colors(theme) {
-        return colors.surface_secondary;
-    }
-    if dark(theme) {
-        Color::from_rgb(0.13, 0.13, 0.22)
-    } else {
-        Color::from_rgb(
-            0xEE as f32 / 255.0,
-            0xF1 as f32 / 255.0,
-            0xEE as f32 / 255.0,
-        )
-    }
+    color_tokens(theme).surface_secondary
 }
 
 // ── Style helpers ─────────────────────────────────────────────────────

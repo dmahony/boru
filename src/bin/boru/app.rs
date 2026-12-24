@@ -20884,12 +20884,12 @@ mod tests {
         let start = src
             .find(start_marker)
             .unwrap_or_else(|| panic!("{start_marker} must exist"));
-        let tests_start = src.find("#[cfg(test)]").unwrap_or(src.len());
-        let end = src[start..tests_start]
+        let body = &src[start..];
+        let test_boundary = body.find("#[cfg(test)]").unwrap_or(body.len());
+        let method_boundary = body
             .find(end_marker)
-            .map(|off| start + off)
-            .unwrap_or(tests_start);
-        &src[start..end]
+            .unwrap_or(test_boundary);
+        &body[..method_boundary.min(test_boundary)]
     }
 
     #[test]
@@ -21332,11 +21332,10 @@ mod tests {
 
     #[test]
     fn home_long_technical_text_wraps_at_glyph_level() {
-        // UI-HOME-10: long unbroken identifiers (peer keys, JetBrains Mono
-        // endpoints, status details) must wrap at word-or-glyph level inside
-        // their fill containers instead of overflowing their rows.
-        let src = include_str!("app.rs");
+        // UI-HOME-10: long unbroken identifiers (peer keys, endpoints, and
+        // status details) must wrap inside their available content widths.
         let home_src = include_str!("app/home.rs");
+        let status_src = include_str!("status_card.rs");
         let peers = method_source(
             home_src,
             "fn view_online_peers_card(",
@@ -21364,10 +21363,14 @@ mod tests {
             home.contains("Wrapping::WordOrGlyph"),
             "greeting / hero / mesh status / room text must glyph-wrap long values"
         );
+        let status_detail = method_source(
+            status_src,
+            "fn network_stats_footer(",
+            "fn network_stat_text(",
+        );
         assert!(
-            home.contains("status_detail")
-                && home[home.find("status_detail").unwrap()..].contains(".width(Length::Fill)"),
-            "mesh status detail must be width-Fill so it wraps instead of overflowing the row"
+            status_detail.contains(".width(Length::Fill)") && status_detail.contains(".wrap()"),
+            "mesh status details must wrap within the available content width"
         );
     }
 
@@ -21592,19 +21595,29 @@ mod tests {
 
     #[test]
     fn home_compact_headers_are_wired_to_content_width() {
-        // UI-HOME-15: the two-line compact header mode must be driven by the
-        // content width and reach every home card (mesh + the three rail
-        // cards), so narrow windows never squeeze card titles/badges/actions.
-        let src = include_str!("app.rs");
+        // UI-HOME-15: the status card resolves its responsive layout tier
+        // from available content width; the rail cards receive compact-header
+        // state from the same Home layout model.
         let home_src = include_str!("app/home.rs");
+        let status_src = include_str!("status_card.rs");
         let home = method_source(
             home_src,
             "fn view_chat_list_content(",
             "fn view_chat_panel(",
         );
         assert!(
-            home.contains(".compact_header(compact_header)"),
-            "mesh card must use the compact header flag"
+            home.contains("content_width: card_width")
+                && home.contains("view_status_card_with_location"),
+            "Home must pass the allocated card width to the status card"
+        );
+        let status_card = method_source(
+            status_src,
+            "pub(crate) fn view_status_card_with_location(",
+            "/// Responsive layout tier",
+        );
+        assert!(
+            status_card.contains("layout_tier(dep.content_width, dep.sizing)"),
+            "status card must resolve compact layout from content width"
         );
         let peers = method_source(
             home_src,
@@ -21657,8 +21670,9 @@ mod tests {
         let fs_heading =
             method_source(fs_src, "fn view_file_sharing_content(", "fn view_discover(");
         assert!(
-            fs_heading.contains("TypeRole::PageTitle, \"File Sharing\""),
-            "File Sharing heading must use TypeRole::PageTitle (Archivo SemiCondensed)"
+            fs_heading.contains("TypeRole::PageTitle")
+                && fs_heading.contains("i18n::t(\"files.title\")"),
+            "File Sharing heading must use the localized files.title PageTitle role"
         );
         assert!(
             fs_heading.contains("TypeRole::PageTitle.font()")

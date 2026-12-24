@@ -1,22 +1,19 @@
-//! Redesigned home connection status card (dark privacy panel).
+//! Theme-aware home connection status card.
 //!
-//! Replaces the old pale-green hero card on the Boru home screen with the
-//! approved dark status panel:
+//! The card follows the active semantic palette while keeping its live
+//! connection state and location information visible.
 //!
-//! - very dark green / near-black gradient background (`#10201C → #091714 →
-//!   #06100E`) with a thin low-contrast green border, 22 px radius, subtle
-//!   outer shadow;
+//! - a calm surface, subtle border, and shared card shadow;
 //! - outlined status indicator (circular outline + internal glow + glyph)
 //!   on the left;
-//! - two-tone heading (`Boru` in the accent green, the rest near-white),
+//! - a two-tone heading using semantic success and primary text colors,
 //!   a short accent divider, secondary copy, and a
 //!   `Secure • Decentralized • Private` pill;
 //! - a transparent monochrome world map on the right, kept subordinate to
 //!   the status content and contain-fitted at every responsive tier.
 //!
-//! The card is deliberately **theme-independent**: it is a dark panel in
-//! both light and dark app themes, so every colour used here is a
-//! `design_tokens::STATUS_*` constant rather than a theme accessor.
+//! Theme colors are supplied in [`StatusCardDependency`] so user theme
+//! overrides apply to the complete card.
 //!
 //! All connection-state inputs come from the caller's snapshot
 //! ([`StatusCardDependency`]); this module never reads live networking
@@ -25,7 +22,7 @@
 
 use crate::theme::ColorTokens;
 use iced::widget::{button, container, image, svg, Column, Row, Space};
-use iced::{Alignment, Background, Border, Color, Length, Radians};
+use iced::{Alignment, Background, Border, Color, Length};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -98,14 +95,6 @@ const STATUS_ICON_TEXT_GAP_MEDIUM: f32 = 20.0;
 const STATUS_TEXT_GRAPH_GAP_FULL: f32 = 24.0;
 const STATUS_TEXT_GRAPH_GAP_MEDIUM: f32 = 24.0;
 
-/// Amber accent for connecting / degraded states on the dark panel.
-/// Mirrors the `ColorTokens::status_warning` semantic token.
-const STATUS_WARNING: Color = ColorTokens::light().status_warning;
-
-/// Red accent for the offline state on the dark panel.
-/// Mirrors the `ColorTokens::status_danger` semantic token.
-const STATUS_DANGER: Color = ColorTokens::light().status_danger;
-
 /// All inputs the status card needs to render. Built by `app.rs` from the
 /// same live selectors the old hero card consumed — nothing here invents
 /// connection state.
@@ -155,7 +144,8 @@ pub(crate) struct StatusCardDependency {
     pub(crate) neighbor_count: usize,
     pub(crate) encryption_status: String,
     pub(crate) accent_color: Color,
-    pub(crate) dark_mode: bool,
+    /// The live merged palette so all card states follow user theme overrides.
+    pub(crate) colors: ColorTokens,
 }
 
 /// Render the full connection status card.
@@ -167,8 +157,8 @@ pub(crate) fn view_status_card_with_location(
     dep: &StatusCardDependency,
     info: Option<&crate::home_network_info::Snapshot>,
 ) -> iced::Element<'static, AppMessage> {
-    let accent = variant_accent(dep.variant);
-    let indicator = status_indicator(dep.variant, dep.dark_mode);
+    let accent = variant_accent(dep.variant, dep.colors);
+    let indicator = status_indicator(dep.variant, dep.colors);
     let tier = layout_tier(dep.content_width, dep.sizing);
 
     let (heading_size, _support_size) = heading_sizes(tier);
@@ -356,23 +346,15 @@ pub(crate) fn view_status_card_with_location(
     // stretch the card taller than its content. Pinning Shrink makes the
     // card's height always equal to its own content, never a taller
     // sibling, the right rail, or the outer Fill chain.
-    let dark_mode = dep.dark_mode;
+    let colors = dep.colors;
     container(body)
         .padding([design_tokens::SPACE_8, dep.sizing.status_card_padding_x])
         .width(Length::Fill)
         .height(Length::Shrink)
         .style(move |_t| container::Style {
-            background: Some(Background::Gradient(iced::Gradient::Linear(
-                iced::gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_4))
-                    .add_stop(0.0, with_alpha(status_card_bg_top(dark_mode), opacity))
-                    .add_stop(0.5, with_alpha(status_card_bg_mid(dark_mode), opacity))
-                    .add_stop(
-                        1.0,
-                        with_alpha(status_card_bg_bottom(dark_mode), opacity),
-                    ),
-            ))),
+            background: Some(Background::Color(with_alpha(colors.surface, opacity))),
             border: Border {
-                color: status_card_border(dark_mode),
+                color: with_alpha(colors.border_muted, opacity),
                 width: 1.0,
                 radius: card_radius.into(),
             },
@@ -411,13 +393,13 @@ fn mesh_rendered(content_width: f32, sizing: crate::layout::HomeCardSizing) -> b
 
 /// Accent colour for the current variant: green when connected, amber
 /// while connecting/degraded, red when offline.
-fn variant_accent(variant: HomeConnectionVariant) -> Color {
+fn variant_accent(variant: HomeConnectionVariant, colors: ColorTokens) -> Color {
     match variant {
-        HomeConnectionVariant::Ready => design_tokens::STATUS_CONNECTED,
+        HomeConnectionVariant::Ready => colors.success,
         HomeConnectionVariant::Starting
         | HomeConnectionVariant::Connecting
-        | HomeConnectionVariant::Degraded => STATUS_WARNING,
-        HomeConnectionVariant::Offline => STATUS_DANGER,
+        | HomeConnectionVariant::Degraded => colors.warning,
+        HomeConnectionVariant::Offline => colors.danger,
     }
 }
 
@@ -426,66 +408,19 @@ fn with_alpha(c: Color, a: f32) -> Color {
     Color::from_rgba(c.r, c.g, c.b, a.clamp(0.0, 1.0))
 }
 
-fn status_card_bg_top(dark_mode: bool) -> Color {
-    if dark_mode {
-        design_tokens::STATUS_CARD_BG_TOP
-    } else {
-        Color::from_rgb(0.96, 0.98, 0.97)
-    }
+fn status_primary_text(colors: ColorTokens) -> Color {
+    colors.text_primary
 }
 
-fn status_card_bg_mid(dark_mode: bool) -> Color {
-    if dark_mode {
-        design_tokens::STATUS_CARD_BG_MID
-    } else {
-        Color::from_rgb(0.93, 0.97, 0.95)
-    }
-}
-
-fn status_card_bg_bottom(dark_mode: bool) -> Color {
-    if dark_mode {
-        design_tokens::STATUS_CARD_BG_BOTTOM
-    } else {
-        Color::from_rgb(0.90, 0.95, 0.93)
-    }
-}
-
-fn status_card_border(dark_mode: bool) -> Color {
-    if dark_mode {
-        design_tokens::STATUS_CARD_BORDER
-    } else {
-        Color::from_rgba(0.25, 0.48, 0.39, 0.24)
-    }
-}
-
-fn status_primary_text(dark_mode: bool) -> Color {
-    if dark_mode {
-        design_tokens::STATUS_PRIMARY_TEXT
-    } else {
-        Color::from_rgb(0.10, 0.16, 0.14)
-    }
-}
-
-fn status_secondary_text(dark_mode: bool) -> Color {
-    if dark_mode {
-        design_tokens::STATUS_SECONDARY_TEXT
-    } else {
-        Color::from_rgb(0.28, 0.37, 0.34)
-    }
-}
 
 /// Outlined status indicator: a large circular outline, an inner ring with
 /// a faint internal glow, and the state glyph (white check when Ready).
-fn status_indicator(variant: HomeConnectionVariant, dark_mode: bool) -> iced::Element<'static, AppMessage> {
-    let accent = variant_accent(variant);
+fn status_indicator(variant: HomeConnectionVariant, colors: ColorTokens) -> iced::Element<'static, AppMessage> {
+    let accent = variant_accent(variant, colors);
     let (glyph, glyph_color) = match variant {
         HomeConnectionVariant::Ready => (
             crate::app::ICON_CHECK,
-            if dark_mode {
-                Color::WHITE
-            } else {
-                Color::from_rgb(0.10, 0.22, 0.18)
-            },
+            colors.surface_elevated,
         ),
         HomeConnectionVariant::Starting | HomeConnectionVariant::Connecting => {
             (crate::app::ICON_RETRY, accent)
@@ -574,10 +509,10 @@ fn status_heading(dep: &StatusCardDependency, size: f32) -> iced::Element<'stati
         Rich::with_spans([
             Span::<()>::new("Boru\u{00A0}")
                 .font(TypeRole::DisplayHeading.font())
-                .color(design_tokens::STATUS_CONNECTED),
+                .color(dep.colors.success),
             Span::<()>::new(crate::i18n::t("status.connected_tail"))
                 .font(TypeRole::DisplayHeading.font())
-                .color(status_primary_text(dep.dark_mode)),
+                .color(status_primary_text(dep.colors)),
         ])
         .size(size)
         .line_height(LineHeight::Relative(HEADING_LH))
@@ -587,7 +522,7 @@ fn status_heading(dep: &StatusCardDependency, size: f32) -> iced::Element<'stati
     } else {
         fonts::type_role_text_lh(TypeRole::DisplayHeading, dep.headline.clone(), HEADING_LH)
             .size(size)
-            .color(variant_accent(dep.variant))
+            .color(variant_accent(dep.variant, dep.colors))
             .width(Length::Fill)
             .wrapping(iced::widget::text::Wrapping::Word)
             .into()
@@ -632,13 +567,13 @@ fn status_divider(
 /// and can never be compressed into a vertical column. When the card is
 /// genuinely narrow the stacked layout (CONN-09) takes over instead of
 /// squeezing this pill.
-pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
+pub(crate) fn security_pill(colors: ColorTokens) -> iced::Element<'static, AppMessage> {
     container(
         Row::new()
             .push(
                 crate::app::icon_svg(crate::app::ICON_LOCK, 14.0).style(move |_t, _| {
                     iced::widget::svg::Style {
-                        color: Some(design_tokens::STATUS_CONNECTED),
+                        color: Some(colors.success),
                     }
                 }),
             )
@@ -648,7 +583,7 @@ pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
                     TypeRole::SupportingText,
                     crate::i18n::t("status.security_pill"),
                 )
-                .color(design_tokens::STATUS_CONNECTED)
+                .color(colors.success)
                 // Nowrap: the pill text must never wrap onto a second
                 // line or break into a vertical stack (spec §9).
                 .wrapping(iced::widget::text::Wrapping::None),
@@ -662,11 +597,11 @@ pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
     .width(Length::Shrink)
     .style(move |_t| container::Style {
         background: Some(Background::Color(with_alpha(
-            design_tokens::STATUS_CONNECTED,
+            colors.success,
             0.10,
         ))),
         border: Border {
-            color: with_alpha(design_tokens::STATUS_CONNECTED, 0.25),
+            color: with_alpha(colors.success, 0.25),
             width: 1.0,
             // BORU-UI-03: pill radius from `HomeTheme::security_pill_radius`.
             radius: crate::theme::BoruTheme::default()
@@ -684,7 +619,7 @@ pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
 fn network_stats_footer(dep: &StatusCardDependency) -> iced::Element<'static, AppMessage> {
 
     Row::new()
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("Mesh {}", dep.health_label)).color(variant_accent(dep.variant)))
+        .push(fonts::type_role_text(TypeRole::SupportingText, format!("Mesh {}", dep.health_label)).color(variant_accent(dep.variant, dep.colors)))
         .push(fonts::type_role_text(TypeRole::Metadata, "·"))
         .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} direct", dep.direct_peers)))
         .push(fonts::type_role_text(TypeRole::Metadata, "·"))
@@ -1300,14 +1235,14 @@ mod tests {
     #[test]
     fn variant_accent_covers_every_state() {
         use HomeConnectionVariant::*;
-        for variant in [Starting, Connecting, Ready, Degraded, Offline] {
-            let accent = variant_accent(variant);
-            assert!(accent.a > 0.9, "{variant:?} accent must be opaque");
+        for colors in [ColorTokens::light(), ColorTokens::dark()] {
+            for variant in [Starting, Connecting, Ready, Degraded, Offline] {
+                let accent = variant_accent(variant, colors);
+                assert!(accent.a > 0.9, "{variant:?} accent must be opaque");
+            }
+            assert_eq!(variant_accent(Ready, colors), colors.success);
+            assert_eq!(variant_accent(Connecting, colors), colors.warning);
+            assert_eq!(variant_accent(Offline, colors), colors.danger);
         }
-        assert_eq!(
-            variant_accent(Ready),
-            design_tokens::STATUS_CONNECTED,
-            "connected state must use the status green"
-        );
     }
 }

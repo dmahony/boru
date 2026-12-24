@@ -13,20 +13,12 @@ mod home_people_activity;
 #[path = "network_connection.rs"]
 mod network_connection;
 
-// Keep these card actions blue even when the light theme's primary is green.
+// Keep Home actions aligned with the shared semantic primary-button style.
 fn people_activity_button_style(
     theme: &iced::Theme,
     status: iced::widget::button::Status,
 ) -> iced::widget::button::Style {
-    let mut style = crate::ui_components::button_primary_style(theme, status);
-    let blue = match status {
-        iced::widget::button::Status::Active => Color::from_rgb8(0x25, 0x63, 0xEB),
-        iced::widget::button::Status::Hovered => Color::from_rgb8(0x1D, 0x4E, 0xD8),
-        iced::widget::button::Status::Pressed => Color::from_rgb8(0x1E, 0x40, 0xAF),
-        iced::widget::button::Status::Disabled => return style,
-    };
-    style.background = Some(iced::Background::Color(blue));
-    style
+    crate::ui_components::button_primary_style(theme, status)
 }
 
 /// Hash-compatible snapshot of [`MeshHealth`] for use inside screen
@@ -322,10 +314,13 @@ impl IcedChat {
         let mut rows: Vec<_> = self
             .friends
             .iter()
-            .filter_map(|(fid, _)| {
+            .filter_map(|(fid, relationship)| {
+                if !relationship.relationship.can_message() {
+                    return None;
+                }
                 let pk = fid.parse_public_key().ok()?;
                 let presence = self.peer_presence(&pk);
-                Some(OnlinePeerRow {
+                home_people_activity::counts_as_available(presence).then(|| OnlinePeerRow {
                     pk,
                     name: self.resolve_name(&pk),
                     presence,
@@ -1383,6 +1378,7 @@ impl IcedChat {
         window_height: f32,
         card_radius: f32,
         opacity: f32,
+        brand_accent: Color,
         greeting: iced::Element<'static, AppMessage>,
         welcome_line: iced::Element<'static, AppMessage>,
     ) -> iced::Element<'static, AppMessage> {
@@ -1399,15 +1395,16 @@ impl IcedChat {
             dep.relayed_peers,
         );
         let friends = dep.people_activity.online.total_friends.to_string();
+        let on_media = crate::theme::ColorTokens::dark();
 
-        let metric = |icon: &'static [u8], label: String, value: String| {
+        let metric = move |icon: &'static [u8], label: String, value: String| {
             row![
-                icon_svg(icon, TYPO_MD).style(|_, _| iced::widget::svg::Style {
-                    color: Some(Color::from_rgb8(0xA8, 0x87, 0xFF)),
+                icon_svg(icon, TYPO_MD).style(move |_, _| iced::widget::svg::Style {
+                    color: Some(brand_accent),
                 }),
                 Column::new()
-                    .push(crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, label).color(Color::WHITE))
-                    .push(crate::fonts::type_role_text(crate::fonts::TypeRole::SupportingText, value).color(Color::from_rgb8(0xD0, 0xD5, 0xE2)))
+                    .push(crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, label).color(on_media.text_primary))
+                    .push(crate::fonts::type_role_text(crate::fonts::TypeRole::SupportingText, value).color(on_media.text_secondary))
                     .spacing(2.0),
             ]
             .spacing(SPACE_8)
@@ -1616,6 +1613,7 @@ impl IcedChat {
             window_height,
             btheme.radii.card,
             home_menu_opacity,
+            btheme.colors.primary,
             greeting,
             welcome_line,
         );
@@ -1659,7 +1657,7 @@ impl IcedChat {
                     crate::i18n::t("status.idle")
                 },
                 accent_color: btheme.colors.primary,
-                dark_mode: dep.dark_mode,
+                colors: btheme.colors,
             }, Some(&dep.local_network_info));
         #[cfg(feature = "dev-ui")]
         let network_card = crate::designer::overlay(

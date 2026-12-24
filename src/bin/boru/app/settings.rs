@@ -751,7 +751,10 @@ impl IcedChat {
         let header = container(
             row![
                 back_btn,
-                crate::fonts::type_role_text(crate::fonts::TypeRole::SectionTitle, "Settings"),
+                crate::fonts::type_role_text(
+                    crate::fonts::TypeRole::SectionTitle,
+                    crate::i18n::t("settings.title"),
+                ),
                 Space::new().width(Length::Fill),
             ]
             .spacing(SPACE_8)

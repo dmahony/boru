@@ -2131,10 +2131,10 @@ impl IcedChat {
                 .on_press(msg.clone())
                 .width(Length::Fill)
                 .padding([SPACE_6, SPACE_8])
-                .style(move |_t, status| {
+                .style(move |theme, status| {
                     let bg = match status {
                         iced::widget::button::Status::Hovered => {
-                            iced::Color::from_rgba(0.3, 0.3, 0.3, 0.3)
+                            crate::design_tokens::surface_hover(theme)
                         }
                         _ => iced::Color::TRANSPARENT,
                     };

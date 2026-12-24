@@ -78,7 +78,7 @@ fn dep(variant: HomeConnectionVariant, width: f32) -> StatusCardDependency {
         neighbor_count: 0,
         encryption_status: "Encrypted".into(),
         accent_color: crate::theme::BoruTheme::default().colors.primary,
-        dark_mode: false,
+        colors: crate::theme::ColorTokens::light(),
     }
 }
 
@@ -153,7 +153,8 @@ fn measure_card_height(dep: &StatusCardDependency, w: f32) -> f32 {
 fn measure_pill(available_width: f32) -> (f32, f32) {
     let renderer =
         iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::default(), Pixels(16.0)));
-    let mut element: iced::Element<'_, AppMessage> = crate::status_card::security_pill();
+    let mut element: iced::Element<'_, AppMessage> =
+        crate::status_card::security_pill(crate::theme::ColorTokens::light());
     let mut tree = Tree::new(element.as_widget());
     let limits = layout::Limits::new(Size::ZERO, Size::new(available_width, 100.0));
     let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);

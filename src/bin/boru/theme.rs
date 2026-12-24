@@ -49,68 +49,67 @@ use iced::Color;
 // ── Colour tokens ─────────────────────────────────────────────────────
 //
 // One `ColorTokens` value = one mode (light or dark). `Default` is the
-// light palette — the current UI baseline. All values below match the
-// `design_tokens.rs` constants / accessors exactly (verified by tests).
+// light palette — the current UI baseline. `design_tokens.rs` resolves
+// semantic accessors from this palette; tests guard the shared contract.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorTokens {
     // ── Backgrounds ──
-    /// Main canvas / panel background. Light #F7F9F8; dark rgb(0.10,0.10,0.18).
+    /// Main canvas / panel background.
     pub canvas: Color,
-    /// Sidebar background. Light #FCFDFC; dark rgb(0.16,0.16,0.24).
+    /// Sidebar background.
     pub sidebar: Color,
-    /// Card / dialog / white panel surface. Light #FFFFFF; dark rgb(0.16,0.16,0.24).
+    /// Card and panel surface.
     pub surface: Color,
     /// Elevated surface — dialogs, popovers, dropdowns that float above
-    /// `surface`. Light #FFFFFF; dark rgb(0.16,0.16,0.24) (same as `surface`
-    /// today; the token exists so elevated panels can be tuned independently).
+    /// `surface`.
     pub surface_elevated: Color,
-    /// Selected row / selection background. Light #ECEFED; dark rgb(0.16,0.23,0.34).
+    /// Selected row / selection background.
     pub surface_selected: Color,
-    /// Hover background. Light #EFF3F1; dark rgb(0.20,0.20,0.30).
+    /// Hover background.
     pub surface_hover: Color,
-    /// Pressed background. Light #E4E8E5; dark rgb(0.18,0.18,0.26).
+    /// Pressed background.
     pub surface_pressed: Color,
-    /// Secondary surface (tabs, secondary panels). Light #EEF1EE; dark rgb(0.13,0.13,0.22).
+    /// Secondary surface (tabs, secondary panels).
     pub surface_secondary: Color,
-    /// Input field background. Light #F0F0F4; dark rgb(0.13,0.13,0.22).
+    /// Input field background.
     pub input_bg: Color,
     // ── Borders ──
-    /// Standard subtle border. Light #E8F0EB; dark rgb(0.22,0.22,0.32).
+    /// Standard subtle border.
     pub border_muted: Color,
-    /// Stronger border for emphasis. Light #C8D7CE; dark rgb(0.28,0.28,0.38).
+    /// Stronger border for emphasis.
     pub border_strong: Color,
     // ── Text ──
-    /// Primary body text. Light #17211B; dark rgb(0.80,0.80,0.80).
+    /// Primary body text.
     pub text_primary: Color,
-    /// Secondary / supporting text. Light #5F6F66; dark rgb(0.60,0.60,0.60).
+    /// Secondary / supporting text.
     pub text_secondary: Color,
-    /// Muted / tertiary text. Light #626E68; dark rgb(0.60,0.60,0.60).
+    /// Muted / tertiary text.
     pub text_muted: Color,
-    /// Local (self) message label. Light rgb(0.0,0.45,0.0); dark rgb(0.2,0.8,0.2).
+    /// Local (self) message label.
     pub text_local_label: Color,
-    /// Local (self) message body. Light rgb(0.0,0.35,0.0); dark rgb(0.3,0.9,0.3).
+    /// Local (self) message body.
     pub text_local_body: Color,
-    /// Remote message label (nickname). Light rgb(0.0,0.33,0.66); dark rgb(0.4,0.65,1.0).
+    /// Remote message label (nickname).
     pub text_remote_label: Color,
-    /// Remote message body. Light = text_primary; dark rgb(0.8,0.8,0.8).
+    /// Remote message body.
     pub text_remote_body: Color,
     // ── Accents ──
-    /// Primary brand accent. Light reference #8EC07C; dark rgb(0.29,0.62,1.0).
+    /// Primary brand accent.
     pub primary: Color,
-    /// Primary hover state. Light #80AD70; dark rgb(0.36,0.70,1.0).
+    /// Primary hover state.
     pub primary_hover: Color,
-    /// Primary pressed state. Light #729A63; dark rgb(0.24,0.52,0.86).
+    /// Primary pressed state.
     pub primary_pressed: Color,
-    /// Primary soft background tint. Light #EAF5E8; dark rgba(0.15,0.30,0.15,0.40).
+    /// Primary soft background tint.
     pub primary_soft: Color,
-    /// Success / online green. Light #1A7F48; dark rgb(0.24,0.86,0.52).
+    /// Success / online green.
     pub success: Color,
-    /// Destructive / error red. Light #C84E4E; dark rgb(0.90,0.25,0.25).
+    /// Destructive / error red.
     pub danger: Color,
-    /// Warning / amber. Light #704505; dark rgb(0.95,0.65,0.15).
+    /// Warning / amber.
     pub warning: Color,
-    /// Keyboard focus ring. Light #2B9B67; dark rgb(0.40,0.70,0.40).
+    /// Keyboard focus ring.
     pub focus: Color,
     // ── Soft status tints ──
     /// Alpha applied to `danger`/`success`/`warning` for soft backgrounds
@@ -214,68 +213,20 @@ impl ColorTokens {
     /// Light-mode palette — the current UI baseline.
     pub const fn light() -> Self {
         Self {
-            canvas: Color::from_rgb(
-                0xF7 as f32 / 255.0,
-                0xF9 as f32 / 255.0,
-                0xF8 as f32 / 255.0,
-            ),
-            sidebar: Color::from_rgb(
-                0xFC as f32 / 255.0,
-                0xFD as f32 / 255.0,
-                0xFC as f32 / 255.0,
-            ),
-            surface: Color::WHITE,
-            surface_elevated: Color::WHITE,
-            surface_selected: Color::from_rgb(
-                0xEC as f32 / 255.0,
-                0xEF as f32 / 255.0,
-                0xED as f32 / 255.0,
-            ),
-            surface_hover: Color::from_rgb(
-                0xEF as f32 / 255.0,
-                0xF3 as f32 / 255.0,
-                0xF1 as f32 / 255.0,
-            ),
-            surface_pressed: Color::from_rgb(
-                0xE4 as f32 / 255.0,
-                0xE8 as f32 / 255.0,
-                0xE5 as f32 / 255.0,
-            ),
-            surface_secondary: Color::from_rgb(
-                0xEE as f32 / 255.0,
-                0xF1 as f32 / 255.0,
-                0xEE as f32 / 255.0,
-            ),
-            input_bg: Color::from_rgb(
-                0xf0 as f32 / 255.0,
-                0xf0 as f32 / 255.0,
-                0xf4 as f32 / 255.0,
-            ),
-            border_muted: Color::from_rgb(
-                0xE8 as f32 / 255.0,
-                0xF0 as f32 / 255.0,
-                0xEB as f32 / 255.0,
-            ),
-            border_strong: Color::from_rgb(
-                0xC8 as f32 / 255.0,
-                0xD7 as f32 / 255.0,
-                0xCE as f32 / 255.0,
-            ),
-            text_primary: Color::from_rgb(
-                0x17 as f32 / 255.0,
-                0x21 as f32 / 255.0,
-                0x1B as f32 / 255.0,
-            ),
-            text_secondary: Color::from_rgb(
-                0x5F as f32 / 255.0,
-                0x6F as f32 / 255.0,
-                0x66 as f32 / 255.0,
-            ),
-            text_muted: Color::from_rgb(
-                0x62 as f32 / 255.0,
-                0x6E as f32 / 255.0,
-                0x68 as f32 / 255.0,
-            ),
+            canvas: Color::from_rgb(0xF6 as f32 / 255.0, 0xF8 as f32 / 255.0, 0xF5 as f32 / 255.0),
+            sidebar: Color::from_rgb(0xF0 as f32 / 255.0, 0xF4 as f32 / 255.0, 0xEF as f32 / 255.0),
+            surface: Color::from_rgb(0xFC as f32 / 255.0, 0xFD as f32 / 255.0, 0xFB as f32 / 255.0),
+            surface_elevated: Color::from_rgb(0xFE as f32 / 255.0, 0xFF as f32 / 255.0, 0xFC as f32 / 255.0),
+            surface_selected: Color::from_rgb(0xE3 as f32 / 255.0, 0xEC as f32 / 255.0, 0xE4 as f32 / 255.0),
+            surface_hover: Color::from_rgb(0xEB as f32 / 255.0, 0xF1 as f32 / 255.0, 0xEC as f32 / 255.0),
+            surface_pressed: Color::from_rgb(0xDD as f32 / 255.0, 0xE7 as f32 / 255.0, 0xDF as f32 / 255.0),
+            surface_secondary: Color::from_rgb(0xE8 as f32 / 255.0, 0xEE as f32 / 255.0, 0xE9 as f32 / 255.0),
+            input_bg: Color::from_rgb(0xF5 as f32 / 255.0, 0xF7 as f32 / 255.0, 0xF3 as f32 / 255.0),
+            border_muted: Color::from_rgb(0xDC as f32 / 255.0, 0xE6 as f32 / 255.0, 0xDD as f32 / 255.0),
+            border_strong: Color::from_rgb(0xBB as f32 / 255.0, 0xCD as f32 / 255.0, 0xBF as f32 / 255.0),
+            text_primary: Color::from_rgb(0x1A as f32 / 255.0, 0x26 as f32 / 255.0, 0x20 as f32 / 255.0),
+            text_secondary: Color::from_rgb(0x4F as f32 / 255.0, 0x61 as f32 / 255.0, 0x55 as f32 / 255.0),
+            text_muted: Color::from_rgb(0x59 as f32 / 255.0, 0x68 as f32 / 255.0, 0x5F as f32 / 255.0),
             text_local_label: Color::from_rgb(0.0, 0.45, 0.0),
             text_local_body: Color::from_rgb(0.0, 0.35, 0.0),
             text_remote_label: Color::from_rgb(0.0, 0.33, 0.66),
@@ -284,26 +235,10 @@ impl ColorTokens {
                 0x21 as f32 / 255.0,
                 0x1B as f32 / 255.0,
             ),
-            primary: Color::from_rgb(
-                0x18 as f32 / 255.0,
-                0x7F as f32 / 255.0,
-                0x50 as f32 / 255.0,
-            ),
-            primary_hover: Color::from_rgb(
-                0x80 as f32 / 255.0,
-                0xAD as f32 / 255.0,
-                0x70 as f32 / 255.0,
-            ),
-            primary_pressed: Color::from_rgb(
-                0x10 as f32 / 255.0,
-                0x5F as f32 / 255.0,
-                0x38 as f32 / 255.0,
-            ),
-            primary_soft: Color::from_rgb(
-                0xEA as f32 / 255.0,
-                0xF5 as f32 / 255.0,
-                0xE8 as f32 / 255.0,
-            ),
+            primary: Color::from_rgb(0x16 as f32 / 255.0, 0x73 as f32 / 255.0, 0x48 as f32 / 255.0),
+            primary_hover: Color::from_rgb(0x12 as f32 / 255.0, 0x5E as f32 / 255.0, 0x3B as f32 / 255.0),
+            primary_pressed: Color::from_rgb(0x0C as f32 / 255.0, 0x4A as f32 / 255.0, 0x30 as f32 / 255.0),
+            primary_soft: Color::from_rgb(0xE5 as f32 / 255.0, 0xF0 as f32 / 255.0, 0xE7 as f32 / 255.0),
             success: Color::from_rgb(
                 0x1A as f32 / 255.0,
                 0x7F as f32 / 255.0,
@@ -320,9 +255,9 @@ impl ColorTokens {
                 0x05 as f32 / 255.0,
             ),
             focus: Color::from_rgb(
-                0x2B as f32 / 255.0,
-                0x9B as f32 / 255.0,
-                0x67 as f32 / 255.0,
+                0x17 as f32 / 255.0,
+                0x6B as f32 / 255.0,
+                0x42 as f32 / 255.0,
             ),
             soft_tint_alpha: 0.08,
             dialog_backdrop: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
@@ -415,32 +350,31 @@ impl ColorTokens {
         }
     }
 
-    /// Dark-mode palette — mirrors the dark branches of the `design_tokens`
-    /// accessors.
+    /// Dark-mode palette — semantic token accessors resolve from this palette.
     pub const fn dark() -> Self {
         Self {
-            canvas: Color::from_rgb(0.10, 0.10, 0.18),
-            sidebar: Color::from_rgb(0.16, 0.16, 0.24),
-            surface: Color::from_rgb(0.16, 0.16, 0.24),
-            surface_elevated: Color::from_rgb(0.16, 0.16, 0.24),
-            surface_selected: Color::from_rgb(0.16, 0.23, 0.34),
-            surface_hover: Color::from_rgb(0.20, 0.20, 0.30),
-            surface_pressed: Color::from_rgb(0.18, 0.18, 0.26),
-            surface_secondary: Color::from_rgb(0.13, 0.13, 0.22),
-            input_bg: Color::from_rgb(0.13, 0.13, 0.22),
-            border_muted: Color::from_rgb(0.22, 0.22, 0.32),
-            border_strong: Color::from_rgb(0.28, 0.28, 0.38),
-            text_primary: Color::from_rgb(0.80, 0.80, 0.80),
-            text_secondary: Color::from_rgb(0.60, 0.60, 0.60),
-            text_muted: Color::from_rgb(0.60, 0.60, 0.60),
+            canvas: Color::from_rgb(0x12 as f32 / 255.0, 0x19 as f32 / 255.0, 0x15 as f32 / 255.0),
+            sidebar: Color::from_rgb(0x17 as f32 / 255.0, 0x1F as f32 / 255.0, 0x1A as f32 / 255.0),
+            surface: Color::from_rgb(0x1B as f32 / 255.0, 0x25 as f32 / 255.0, 0x1F as f32 / 255.0),
+            surface_elevated: Color::from_rgb(0x20 as f32 / 255.0, 0x2C as f32 / 255.0, 0x24 as f32 / 255.0),
+            surface_selected: Color::from_rgb(0x25 as f32 / 255.0, 0x38 as f32 / 255.0, 0x2C as f32 / 255.0),
+            surface_hover: Color::from_rgb(0x20 as f32 / 255.0, 0x2B as f32 / 255.0, 0x24 as f32 / 255.0),
+            surface_pressed: Color::from_rgb(0x26 as f32 / 255.0, 0x36 as f32 / 255.0, 0x2B as f32 / 255.0),
+            surface_secondary: Color::from_rgb(0x17 as f32 / 255.0, 0x1F as f32 / 255.0, 0x1A as f32 / 255.0),
+            input_bg: Color::from_rgb(0x15 as f32 / 255.0, 0x1D as f32 / 255.0, 0x18 as f32 / 255.0),
+            border_muted: Color::from_rgb(0x2B as f32 / 255.0, 0x3A as f32 / 255.0, 0x30 as f32 / 255.0),
+            border_strong: Color::from_rgb(0x40 as f32 / 255.0, 0x52 as f32 / 255.0, 0x47 as f32 / 255.0),
+            text_primary: Color::from_rgb(0xE6 as f32 / 255.0, 0xEE as f32 / 255.0, 0xE7 as f32 / 255.0),
+            text_secondary: Color::from_rgb(0xB0 as f32 / 255.0, 0xBE as f32 / 255.0, 0xB3 as f32 / 255.0),
+            text_muted: Color::from_rgb(0x9A as f32 / 255.0, 0xAA as f32 / 255.0, 0x9E as f32 / 255.0),
             text_local_label: Color::from_rgb(0.2, 0.8, 0.2),
             text_local_body: Color::from_rgb(0.3, 0.9, 0.3),
             text_remote_label: Color::from_rgb(0.4, 0.65, 1.0),
             text_remote_body: Color::from_rgb(0.8, 0.8, 0.8),
-            primary: Color::from_rgb(0.29, 0.62, 1.0),
-            primary_hover: Color::from_rgb(0.36, 0.70, 1.0),
-            primary_pressed: Color::from_rgb(0.24, 0.52, 0.86),
-            primary_soft: Color::from_rgba(0.15, 0.30, 0.15, 0.40),
+            primary: Color::from_rgb(0x23 as f32 / 255.0, 0x6A as f32 / 255.0, 0x44 as f32 / 255.0),
+            primary_hover: Color::from_rgb(0x2A as f32 / 255.0, 0x77 as f32 / 255.0, 0x50 as f32 / 255.0),
+            primary_pressed: Color::from_rgb(0x1B as f32 / 255.0, 0x5A as f32 / 255.0, 0x3A as f32 / 255.0),
+            primary_soft: Color::from_rgb(0x21 as f32 / 255.0, 0x32 as f32 / 255.0, 0x26 as f32 / 255.0),
             success: Color::from_rgb(0.24, 0.86, 0.52),
             danger: Color::from_rgb(0.90, 0.25, 0.25),
             warning: Color::from_rgb(0.95, 0.65, 0.15),
@@ -2016,7 +1950,7 @@ mod tests {
         assert_eq!(c.canvas, design_tokens::color_canvas(&t));
         assert_eq!(c.sidebar, design_tokens::color_sidebar(&t));
         assert_eq!(c.surface, design_tokens::surface(&t));
-        assert_eq!(c.surface_elevated, design_tokens::surface(&t));
+        assert_eq!(c.surface_elevated, design_tokens::surface_elevated(&t));
         assert_eq!(c.surface_selected, design_tokens::surface_selected(&t));
         assert_eq!(c.surface_hover, design_tokens::surface_hover(&t));
         assert_eq!(c.surface_pressed, design_tokens::surface_pressed(&t));
@@ -2052,7 +1986,7 @@ mod tests {
         assert_eq!(c.canvas, design_tokens::color_canvas(&t));
         assert_eq!(c.sidebar, design_tokens::color_sidebar(&t));
         assert_eq!(c.surface, design_tokens::surface(&t));
-        assert_eq!(c.surface_elevated, design_tokens::surface(&t));
+        assert_eq!(c.surface_elevated, design_tokens::surface_elevated(&t));
         assert_eq!(c.surface_selected, design_tokens::surface_selected(&t));
         assert_eq!(c.surface_hover, design_tokens::surface_hover(&t));
         assert_eq!(c.surface_pressed, design_tokens::surface_pressed(&t));
@@ -2103,9 +2037,9 @@ mod tests {
         let c = ColorTokens::light();
         assert_eq!(
             c.accent(),
-            Color::from_rgb(24.0 / 255.0, 127.0 / 255.0, 80.0 / 255.0)
+            Color::from_rgb(22.0 / 255.0, 115.0 / 255.0, 72.0 / 255.0)
         );
-        assert!(c.accent_hover().r > c.accent().r);
+        assert!(c.accent_hover().r < c.accent().r);
         assert!(c.primary_pressed.g < c.primary_hover.g);
         assert_eq!(c.primary_soft.a, 1.0);
     }

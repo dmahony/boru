@@ -96,12 +96,12 @@ impl IcedChat {
         let theme = Self::theme_from_dark(dep.dark_mode);
         let muted = text_muted(&theme);
 
-        let mut content = Column::new().spacing(SPACE_12).padding(SPACE_24);
+        let mut content = Column::new().spacing(SPACE_12).padding(SPACE_16);
 
         // ── Header ──
         let back_btn = button(crate::fonts::type_role_text(
             crate::fonts::TypeRole::ButtonLabel,
-            "← Back",
+            crate::i18n::t("common.back"),
         ))
         .on_press(AppMessage::CloseFriendRequests)
         .style(|t, _status| {
@@ -125,7 +125,10 @@ impl IcedChat {
 
         content = content.push(
             row![
-                crate::fonts::type_role_text(crate::fonts::TypeRole::SectionTitle, "Friend Requests")
+                crate::fonts::type_role_text(
+                    crate::fonts::TypeRole::SectionTitle,
+                    crate::i18n::t("contacts.friend_requests"),
+                )
                     .width(Length::Fill),
                 back_btn,
             ]
@@ -369,7 +372,13 @@ impl IcedChat {
             );
         }
 
-        crate::ui_components::gutter_scrollable(container(content).width(Length::Fill).padding(SPACE_16))
+        let content = content.width(Length::Fill).max_width(960.0);
+        crate::ui_components::gutter_scrollable(
+            container(content)
+                .width(Length::Fill)
+                .center_x(Length::Fill)
+                .padding(SPACE_16),
+        )
             .width(Length::Fill)
             .height(Length::Fill)
             .into()

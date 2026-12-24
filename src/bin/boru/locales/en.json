@@ -592,6 +592,7 @@
   "groups.not_found": "Group not found. Cannot send invite.",
   "groups.notifications": "Notifications",
   "groups.select_friend_required": "Select at least one friend to invite.",
+  "groups.select_from_sidebar": "Choose a group in the sidebar to open its conversation.",
   "groups.title": "Groups",
   "home.afternoon": "afternoon",
   "home.connecting": "Connecting — waiting for peers…",
