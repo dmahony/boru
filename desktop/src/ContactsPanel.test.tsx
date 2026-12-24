@@ -30,6 +30,14 @@ describe("ContactsPanel", () => {
     await waitFor(() => expect(onStartDm).toHaveBeenCalledWith("topic-a"));
   });
 
+  it("submits a peer invitation URI to the transactional pairing command", async () => {
+    render(<ContactsPanel ownProfile={null} onStartDm={() => {}} />);
+    await screen.findByText("Alice");
+    fireEvent.change(screen.getByLabelText("Peer invitation URI"), { target: { value: "boru-chat://pair/example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept invitation" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_peer_invitation", { uri: "boru-chat://pair/example" }));
+  });
+
   it("drives accept, decline, block, and rejects JS attempts to bypass blocked-peer policy", async () => {
     const acceptedRequest = { requestId: "accept-1", peerId: "peer-in", direction: "incoming", message: null, createdAtUnixMs: 1 };
     const declinedRequest = { requestId: "decline-1", peerId: "peer-out", direction: "incoming", message: null, createdAtUnixMs: 2 };
