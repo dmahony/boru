@@ -298,6 +298,11 @@ pub mod private_room_tracker;
 /// and is intended for reuse by other frontends (GUI, headless, etc.).
 #[cfg(feature = "net")]
 pub mod chat_core;
+/// Strict, identity-bound ingress for external managed-room invitations.
+#[cfg(feature = "net")]
+pub mod invitation_ingress;
+#[cfg(feature = "net")]
+pub use invitation_ingress::{parse_invitation_file, parse_invitation_uri, VerifiedInvitation};
 
 /// Deflate compression with a preshared dictionary for the gossip wire
 /// format.
