@@ -176,6 +176,40 @@ mod tests {
     }
 
     #[test]
+    fn copy_and_reference_rows_preserve_content_hash_and_storage_semantics() {
+        let storage = crate::storage::Storage::memory().unwrap();
+        let profile = "profile";
+        let bytes = b"content addressed bytes";
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        storage.put_file_object(&hash, bytes.len() as u64, "text/plain", "item.txt", bytes).unwrap();
+        let imported = FileLibraryRow {
+            id: "copy".into(), display_name: "copy".into(), description: None,
+            content_hash: hash.clone(), size_bytes: bytes.len() as u64, mime_type: "text/plain".into(),
+            storage_mode: StorageMode::Import, source_path: Some(hash.clone()),
+        };
+        let referenced_bytes = b"referenced content";
+        let referenced_hash = blake3::hash(referenced_bytes).to_hex().to_string();
+        storage.put_file_object(&referenced_hash, referenced_bytes.len() as u64, "text/plain", "original.txt", referenced_bytes).unwrap();
+        let referenced = FileLibraryRow {
+            id: "reference".into(), display_name: "reference".into(),
+            content_hash: referenced_hash.clone(), size_bytes: referenced_bytes.len() as u64,
+            storage_mode: StorageMode::Reference, source_path: Some("incoming/original.txt".into()),
+            ..imported.clone()
+        };
+        storage.put_file_library_row(profile, &imported).unwrap();
+        storage.put_file_library_row(profile, &referenced).unwrap();
+        let rows = storage.file_library_rows(profile, None).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].content_hash, hash);
+        assert_eq!(rows[0].storage_mode, StorageMode::Import);
+        assert_eq!(rows[0].source_path.as_deref(), Some(rows[0].content_hash.as_str()));
+        assert_eq!(rows[1].content_hash, referenced_hash);
+        assert_eq!(rows[1].storage_mode, StorageMode::Reference);
+        assert_eq!(rows[1].source_path.as_deref(), Some("incoming/original.txt"));
+        assert_eq!(blake3::hash(referenced_bytes).to_hex().as_str(), rows[1].content_hash);
+    }
+
+    #[test]
     fn duplicate_content_import_is_idempotent_and_delete_removes_listing() {
         let storage = crate::storage::Storage::memory().unwrap();
         let profile = "profile";
