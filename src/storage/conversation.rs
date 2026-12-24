@@ -367,9 +367,8 @@ impl super::Storage {
             }
             let mut id = [0; 32];
             id.copy_from_slice(&stored_id);
-            let envelope_bytes = stored_envelope.ok_or_else(|| {
-                anyhow!("durable outgoing dm is missing its stored envelope")
-            })?;
+            let envelope_bytes = stored_envelope
+                .ok_or_else(|| anyhow!("durable outgoing dm is missing its stored envelope"))?;
             let envelope = MailboxEnvelope::decode(&envelope_bytes)
                 .std_context("decode stored mailbox envelope")?;
             let sequence = postcard::from_bytes::<LogicalDm>(&stored_logical)
@@ -671,11 +670,7 @@ impl super::Storage {
         tx.execute(
             "UPDATE outbox SET status = ?1, lease_owner = NULL, locked_until_ms = NULL
              WHERE msg_id = ?2 AND recipient_device_id = ?3",
-            params![
-                DeliveryStatus::Acked as u8,
-                &logical_id,
-                &message_recipient,
-            ],
+            params![DeliveryStatus::Acked as u8, &logical_id, &message_recipient,],
         )
         .std_context("mark acknowledged delivery outbox")?;
         if fault == Some(AckProcessingFault::Database) {
@@ -748,7 +743,8 @@ impl super::Storage {
         }
         drop(rows);
         drop(stmt);
-        tx.commit().std_context("commit pending dm projection repair")?;
+        tx.commit()
+            .std_context("commit pending dm projection repair")?;
         Ok(repaired)
     }
     /// Query pending outbound envelopes addressed to a specific recipient,
@@ -952,16 +948,23 @@ impl super::Storage {
         now_ms: u64,
     ) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
-        let changed = conn.execute(
-            "UPDATE outbox SET next_attempt_at_ms = ?1, last_error_code = NULL
+        let changed = conn
+            .execute(
+                "UPDATE outbox SET next_attempt_at_ms = ?1, last_error_code = NULL
              WHERE msg_id = ?2 AND recipient_device_id = ?3
                AND status IN (?4, ?5)
                AND (locked_until_ms IS NULL OR locked_until_ms <= ?1)
                AND EXISTS (SELECT 1 FROM inbox WHERE inbox.msg_id = outbox.msg_id
                            AND inbox.expires_at_ms > ?1)",
-            params![now_ms as i64, msg_id.as_slice(), recipient_device_id.as_bytes(),
-                DeliveryStatus::Pending as u8, DeliveryStatus::Sent as u8],
-        ).std_context("retry outbox now")?;
+                params![
+                    now_ms as i64,
+                    msg_id.as_slice(),
+                    recipient_device_id.as_bytes(),
+                    DeliveryStatus::Pending as u8,
+                    DeliveryStatus::Sent as u8
+                ],
+            )
+            .std_context("retry outbox now")?;
         Ok(changed)
     }
     /// Make all non-terminal messages for a newly discovered peer due now.
@@ -1634,19 +1637,20 @@ impl super::Storage {
     /// Expire outbox messages past their message expiry.
     pub fn expire_outbox(&self, now_ms: u64) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
-        let changed = conn.execute(
-            "UPDATE outbox SET status = ?1, lease_owner = NULL, locked_until_ms = NULL,
+        let changed = conn
+            .execute(
+                "UPDATE outbox SET status = ?1, lease_owner = NULL, locked_until_ms = NULL,
                     last_error_code = 'message_expired'
              WHERE status != ?2 AND status != ?1 AND msg_id IN (
                  SELECT msg_id FROM inbox WHERE expires_at_ms <= ?3
              )",
-            params![
-                DeliveryStatus::Expired as u8,
-                DeliveryStatus::Acked as u8,
-                now_ms as i64
-            ],
-        )
-        .std_context("expire outbox")?;
+                params![
+                    DeliveryStatus::Expired as u8,
+                    DeliveryStatus::Acked as u8,
+                    now_ms as i64
+                ],
+            )
+            .std_context("expire outbox")?;
         Ok(changed)
     }
     /// Atomically remove chat-owned records for a conversation.
@@ -1806,7 +1810,11 @@ impl super::Storage {
             let computed = crate::chat_history::blake3_hex(&entry.signed_bytes);
             let valid_binding = computed == entry.hash;
             let state = format!("{:?}", entry.delivery_state).to_lowercase();
-            let live = valid_binding && matches!(entry.delivery_state, crate::chat_history::DeliveryState::Queued);
+            let live = valid_binding
+                && matches!(
+                    entry.delivery_state,
+                    crate::chat_history::DeliveryState::Queued
+                );
             if live {
                 tx.execute(
                     "INSERT OR IGNORE INTO outgoing_messages
@@ -1847,7 +1855,9 @@ impl super::Storage {
     pub fn count_delivery_quarantine(&self) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM delivery_quarantine", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM delivery_quarantine", [], |row| {
+                row.get(0)
+            })
             .std_context("count delivery quarantine")?;
         Ok(count as usize)
     }
@@ -1935,7 +1945,8 @@ impl super::Storage {
             params![command_key, request_hash.as_slice(), event_id, projection_payload],
         )
         .std_context("bind text send command")?;
-        tx.commit().std_context("commit outgoing message admission")?;
+        tx.commit()
+            .std_context("commit outgoing message admission")?;
         u64::try_from(event_id).map_err(|_| anyhow!("invalid allocated event id").into())
     }
 
@@ -1946,11 +1957,16 @@ impl super::Storage {
             .prepare("SELECT event_id, projection_payload FROM text_send_commands WHERE projection_complete=0 ORDER BY event_id")
             .std_context("prepare pending text projection query")?;
         let rows = statement
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)))
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
             .std_context("query pending text projections")?;
         rows.map(|row| {
             let (event_id, payload) = row.std_context("read pending text projection")?;
-            Ok((u64::try_from(event_id).map_err(|_| anyhow!("invalid event id"))?, payload))
+            Ok((
+                u64::try_from(event_id).map_err(|_| anyhow!("invalid event id"))?,
+                payload,
+            ))
         })
         .collect()
     }
@@ -1959,7 +1975,10 @@ impl super::Storage {
     pub fn mark_text_send_projection_complete(&self, event_id: u64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let changed = conn
-            .execute("UPDATE text_send_commands SET projection_complete=1 WHERE event_id=?1", [event_id as i64])
+            .execute(
+                "UPDATE text_send_commands SET projection_complete=1 WHERE event_id=?1",
+                [event_id as i64],
+            )
             .std_context("mark text projection complete")?;
         if changed != 1 {
             return Err(anyhow!("text send command not found for projection completion").into());
@@ -2168,7 +2187,9 @@ impl super::Storage {
             )
             .std_context("insert chat message")?;
         if rows > 0 {
-            if let Ok((_from, message, _sent_at)) = crate::chat_core::SignedMessage::verify_and_decode(signed_bytes) {
+            if let Ok((_from, message, _sent_at)) =
+                crate::chat_core::SignedMessage::verify_and_decode(signed_bytes)
+            {
                 let (kind, body, filename) = crate::storage::search::searchable_message(&message);
                 if !body.is_empty() || filename.is_some() {
                     let id = conn.last_insert_rowid();
@@ -2281,9 +2302,17 @@ impl super::Storage {
             .prepare(sql)
             .std_context("prepare list_chat_messages_page")?;
         let rows = stmt
-            .query_map(rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())), |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, Vec<u8>>(2)?, row.get::<_, Option<String>>(3)?))
-            })
+            .query_map(
+                rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Vec<u8>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
             .std_context("query list_chat_messages_page")?;
         let mut messages = Vec::new();
         for row in rows {

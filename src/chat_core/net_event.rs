@@ -17,7 +17,7 @@ use super::dedup::{get_signed_message, remember_signed_message};
 use super::protocol::{message_hash, Message, NetEvent, SignedMessage};
 use super::status::{ConnectionType, StatusContext};
 use super::{
-    prune_seen_messages, ChatCallbacks, DIAGNOSTICS, DEDUP_SWEEP_THRESHOLD,
+    prune_seen_messages, ChatCallbacks, DEDUP_SWEEP_THRESHOLD, DIAGNOSTICS,
     DIAGNOSTIC_SEEN_MESSAGES, SEEN_MESSAGES,
 };
 use crate::api::{Event, GossipReceiver};
@@ -38,7 +38,10 @@ pub fn direct_offer_history_allowed(
     from: &PublicKey,
     sent_at: u64,
 ) -> bool {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     *from != cb.local_public()
         && !cb.is_blocked(from)
         && (cb.is_friend(from) || cb.accepts_group_peer(topic, from))
@@ -253,7 +256,9 @@ pub fn handle_net_event_for_topic(
             // effect. Unknown or malformed events are rejected, which is the
             // compatibility-safe behavior for managed rooms.
             if let Message::RoomAuthorization { event } = message {
-                let event = match postcard::from_bytes::<crate::authorization::AuthorizationEvent>(&event) {
+                let event = match postcard::from_bytes::<crate::authorization::AuthorizationEvent>(
+                    &event,
+                ) {
                     Ok(event) => event,
                     Err(error) => {
                         tracing::debug!("dropping malformed room authorization event: {error}");
@@ -261,14 +266,21 @@ pub fn handle_net_event_for_topic(
                     }
                 };
                 if !cb.apply_room_authorization(topic, event) {
-                    tracing::debug!("dropping unauthorized, replayed, or out-of-order room authorization event");
+                    tracing::debug!(
+                        "dropping unauthorized, replayed, or out-of-order room authorization event"
+                    );
                 }
                 return Ok(());
             }
 
             let required_permission = required_room_permission(&message);
-            if required_permission.is_some_and(|permission| !cb.room_allows(topic, &from, permission)) {
-                tracing::debug!("dropping room message from unauthorized peer {}", from.fmt_short());
+            if required_permission
+                .is_some_and(|permission| !cb.room_allows(topic, &from, permission))
+            {
+                tracing::debug!(
+                    "dropping room message from unauthorized peer {}",
+                    from.fmt_short()
+                );
                 return Ok(());
             }
             let incoming_hash = message_hash(&message);
@@ -505,7 +517,13 @@ pub fn handle_net_event_for_topic(
                             Some(target),
                         );
                         let display_name = cb.resolve_name(&from);
-                        cb.push_remote(from, display_name, text, Some(incoming_hash), Some(sent_at));
+                        cb.push_remote(
+                            from,
+                            display_name,
+                            text,
+                            Some(incoming_hash),
+                            Some(sent_at),
+                        );
                     }
                 }
                 // Handled above before message deduplication and UI effects.
@@ -587,7 +605,14 @@ pub fn handle_net_event_for_topic(
                         cb.friend_mark_online(fid);
                         let sender_label = cb.resolve_name(&from);
                         if let Some(signed) = get_signed_message(from, incoming_hash, sent_at) {
-                            cb.persist_remote_file_share(topic, from, incoming_hash, sent_at, &name, Some(signed));
+                            cb.persist_remote_file_share(
+                                topic,
+                                from,
+                                incoming_hash,
+                                sent_at,
+                                &name,
+                                Some(signed),
+                            );
                         }
                         cb.set_pending_direct_offer(offer_id, name, size, from, Some(sender_label));
                     }
@@ -601,7 +626,14 @@ pub fn handle_net_event_for_topic(
                         && (cb.is_friend(&from) || cb.accepts_group_peer(topic, &from))
                     {
                         if let Some(signed) = get_signed_message(from, incoming_hash, sent_at) {
-                            cb.persist_remote_file_share(topic, from, incoming_hash, sent_at, "", Some(signed));
+                            cb.persist_remote_file_share(
+                                topic,
+                                from,
+                                incoming_hash,
+                                sent_at,
+                                "",
+                                Some(signed),
+                            );
                         }
                         let fid = FriendId::from_public_key(from);
                         cb.friend_mark_online(fid);
@@ -889,7 +921,6 @@ pub fn handle_net_event_for_topic(
 const METADATA_MARKER: u8 = 0xFE;
 const ROSTER_MARKER: u8 = 0xFF;
 
-
 /// Return the current Unix epoch time in seconds.
 pub fn now_secs() -> u64 {
     SystemTime::now()
@@ -1055,26 +1086,56 @@ mod tests {
     #[test]
     fn all_text_message_variants_require_send_messages() {
         let cases = [
-            Message::Message { text: "text".into() },
-            Message::Reply { text: "reply".into(), reply_to_message_id: [1; 32] },
-            Message::MessageWithMentions { text: "@peer".into(), mentions: Vec::new() },
-            Message::ThreadMessage { text: "thread".into(), target: ThreadTarget::root([2; 32]) },
+            Message::Message {
+                text: "text".into(),
+            },
+            Message::Reply {
+                text: "reply".into(),
+                reply_to_message_id: [1; 32],
+            },
+            Message::MessageWithMentions {
+                text: "@peer".into(),
+                mentions: Vec::new(),
+            },
+            Message::ThreadMessage {
+                text: "thread".into(),
+                target: ThreadTarget::root([2; 32]),
+            },
         ];
         for message in cases {
-            assert_eq!(required_room_permission(&message), Some(Permission::SendMessages));
+            assert_eq!(
+                required_room_permission(&message),
+                Some(Permission::SendMessages)
+            );
         }
     }
 
     #[test]
     fn attachment_variants_require_send_messages() {
         let cases = [
-            Message::FileOffer { offer_id: crate::chat_core::FileOfferId::generate(), name: "file.txt".into(), size: 12 },
-            Message::FileOfferReady { offer_id: crate::chat_core::FileOfferId::generate(), ticket: "ticket".into(), thumbnail_hash: None },
-            Message::ImageShare { name: "image.png".into(), hash: [3; 32] },
-            Message::SharedGif { gif: Default::default() },
+            Message::FileOffer {
+                offer_id: crate::chat_core::FileOfferId::generate(),
+                name: "file.txt".into(),
+                size: 12,
+            },
+            Message::FileOfferReady {
+                offer_id: crate::chat_core::FileOfferId::generate(),
+                ticket: "ticket".into(),
+                thumbnail_hash: None,
+            },
+            Message::ImageShare {
+                name: "image.png".into(),
+                hash: [3; 32],
+            },
+            Message::SharedGif {
+                gif: Default::default(),
+            },
         ];
         for message in cases {
-            assert_eq!(required_room_permission(&message), Some(Permission::SendMessages));
+            assert_eq!(
+                required_room_permission(&message),
+                Some(Permission::SendMessages)
+            );
         }
     }
 
@@ -1084,7 +1145,10 @@ mod tests {
             topic: crate::proto::TopicId::from_bytes([0; 32]),
             message_hash: [4; 32],
         };
-        assert_eq!(required_room_permission(&message), Some(Permission::PinMessages));
+        assert_eq!(
+            required_room_permission(&message),
+            Some(Permission::PinMessages)
+        );
     }
 }
 

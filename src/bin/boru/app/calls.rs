@@ -18,32 +18,36 @@
 //! `IcedChat` holds exactly one `calls_state: CallsState`; there is no mirror
 //! of this state anywhere else (PDF §14 "same state in both modules" stop
 //! condition).
-use super::{
-    bg_surface_secondary, now_ms, AppMessage, IcedChat, Screen, BUTTON_DANGER, SPACE_12,
-    SPACE_16, SPACE_24, SPACE_8,
-};
-#[cfg(feature = "screen-sharing")]
-use super::{audio_worker, decode_worker};
 #[cfg(feature = "screen-sharing")]
 use super::ScreenShareViewMode;
+#[cfg(feature = "screen-sharing")]
+use super::{audio_worker, decode_worker};
+use super::{
+    bg_surface_secondary, now_ms, AppMessage, IcedChat, Screen, BUTTON_DANGER, SPACE_12, SPACE_16,
+    SPACE_24, SPACE_8,
+};
 use boru_core::call::history::{event_text as call_history_text, CallHistoryOutcome};
 use boru_core::call::manager::CallEvent;
-use boru_core::call::{CallId, CallKind};
 use boru_core::call::session::{MediaTrack, RealtimeMediaSession, TrackState};
-use boru_core::chat_callbacks::ChatCallbacks;
-use boru_core::contact::direct_topic;
 #[cfg(feature = "video-calls")]
 use boru_core::call::video::layout::contain_fit_rect;
 #[cfg(feature = "video-calls")]
 use boru_core::call::video::VideoFrame;
+use boru_core::call::{CallId, CallKind};
+use boru_core::chat_callbacks::ChatCallbacks;
+use boru_core::contact::direct_topic;
 #[cfg(feature = "screen-sharing")]
 use boru_core::screen_share::{
-    composite_cursor_rgba, run_host_session, Capability, CaptureSource, CaptureSourceId, CapturedFrame,
-    ControlMessage, CursorSprite, HostCommand, InboundAudio, InboundMedia, InputEventKind,
-    OpenH264Decoder, PixelFormat, QualityPreset, RedactedText, ScreenShareMessage,
+    composite_cursor_rgba, run_host_session, Capability, CaptureSource, CaptureSourceId,
+    CapturedFrame, ControlMessage, CursorSprite, HostCommand, InboundAudio, InboundMedia,
+    InputEventKind, OpenH264Decoder, PixelFormat, QualityPreset, RedactedText, ScreenShareMessage,
     ScreenShareProtocol, ScreenShareSessionId, ScreenShareSessionMetrics, ScreenShareStatsSnapshot,
-    SessionEvent, SourcePoint, ViewerPipeline, ViewerResourceAction, DEFAULT_QUEUE_CAPACITY, MAX_CLIPBOARD_TEXT, MOD_ALT, MOD_CTRL, MOD_META, MOD_SHIFT,
-    SCREEN_SHARE_PROTOCOL_VERSION,
+    SessionEvent, SourcePoint, ViewerPipeline, ViewerResourceAction, DEFAULT_QUEUE_CAPACITY,
+    MAX_CLIPBOARD_TEXT, MOD_ALT, MOD_CTRL, MOD_META, MOD_SHIFT, SCREEN_SHARE_PROTOCOL_VERSION,
+};
+#[cfg(feature = "screen-sharing")]
+use boru_core::screen_share::{
+    UnmanagedRoomPermissionHook, ViewerChrome, ViewerConnectionState, ViewerRegistry,
 };
 use boru_core::store::MessageStore;
 use iroh::PublicKey;
@@ -52,10 +56,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc::Receiver, Mutex};
 use tracing::warn;
-#[cfg(feature = "screen-sharing")]
-use boru_core::screen_share::{
-    UnmanagedRoomPermissionHook, ViewerChrome, ViewerConnectionState, ViewerRegistry,
-};
 
 // ── Domain types (moved from app.rs, BORU-APP-008) ──────────────
 
@@ -1113,7 +1113,9 @@ impl IcedChat {
                                 self.record_call_history(peer, kind, outcome, duration);
                             }
                             self.calls_state.active_call_id = None;
-                            self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                            self.calls_state
+                                .realtime_media
+                                .stop_track(MediaTrack::Voice);
                             self.calls_state.outgoing_call_peer = None;
                             self.calls_state.outgoing_call_status = None;
                             self.calls_state.call_started_at = None;
@@ -1150,7 +1152,9 @@ impl IcedChat {
                                     }
                                 }
                                 self.calls_state.active_call_id = None;
-                                self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                                self.calls_state
+                                    .realtime_media
+                                    .stop_track(MediaTrack::Voice);
                                 self.calls_state.outgoing_call_status = Some(match reason {
                                     boru_core::call::manager::CallError::Rejected => {
                                         OutgoingCallStatus::Declined
@@ -1229,7 +1233,9 @@ impl IcedChat {
                         self.record_call_history(peer, kind, outcome, duration);
                     }
                     self.calls_state.active_call_id = None;
-                    self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                    self.calls_state
+                        .realtime_media
+                        .stop_track(MediaTrack::Voice);
                     self.calls_state.outgoing_call_peer = None;
                     self.calls_state.outgoing_call_status = None;
                     self.calls_state.call_started_at = None;
@@ -1820,9 +1826,7 @@ impl IcedChat {
             return iced::Task::none();
         };
         if self.calls_state.realtime_media.id().is_none() {
-            self.calls_state
-                .realtime_media
-                .begin(CallId::new(), peer);
+            self.calls_state.realtime_media.begin(CallId::new(), peer);
         }
         self.calls_state
             .realtime_media
@@ -2298,7 +2302,10 @@ impl IcedChat {
                 }
                 iced::Task::none()
             }
-            SessionEvent::Accepted { session_id, peer_id } => {
+            SessionEvent::Accepted {
+                session_id,
+                peer_id,
+            } => {
                 if self.calls_state.screen_share_host_state != ScreenShareHostState::Idle {
                     // Capture is active now — the persistent indicator stays on.
                     self.calls_state.screen_share_host_state = ScreenShareHostState::Streaming;
@@ -2306,7 +2313,8 @@ impl IcedChat {
                         .realtime_media
                         .set_track(MediaTrack::Screen, TrackState::Active);
                 }
-                let mut viewer = ViewerChrome::new(session_id, peer_id, peer_id.fmt_short().to_string());
+                let mut viewer =
+                    ViewerChrome::new(session_id, peer_id, peer_id.fmt_short().to_string());
                 viewer.connection = ViewerConnectionState::Streaming;
                 let _ = self.calls_state.screen_share_viewers.upsert(viewer);
                 self.apply_viewer_resource_policy();
@@ -2381,7 +2389,12 @@ impl IcedChat {
                         .realtime_media
                         .reconnect_track(MediaTrack::Screen);
                 }
-                if let Some(existing) = self.calls_state.screen_share_viewers.get(session_id).cloned() {
+                if let Some(existing) = self
+                    .calls_state
+                    .screen_share_viewers
+                    .get(session_id)
+                    .cloned()
+                {
                     let mut viewer = existing;
                     viewer.connection = ViewerConnectionState::Reconnecting;
                     let _ = self.calls_state.screen_share_viewers.upsert(viewer);
@@ -2396,7 +2409,12 @@ impl IcedChat {
                         .realtime_media
                         .set_track(MediaTrack::Screen, TrackState::Active);
                 }
-                if let Some(existing) = self.calls_state.screen_share_viewers.get(session_id).cloned() {
+                if let Some(existing) = self
+                    .calls_state
+                    .screen_share_viewers
+                    .get(session_id)
+                    .cloned()
+                {
                     let mut viewer = existing;
                     viewer.connection = ViewerConnectionState::Streaming;
                     let _ = self.calls_state.screen_share_viewers.upsert(viewer);

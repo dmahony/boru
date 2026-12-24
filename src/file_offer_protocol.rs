@@ -913,10 +913,7 @@ mod tests {
         let _router = iroh::protocol::Router::builder(sender.clone())
             .accept(
                 FILE_OFFER_ALPN,
-                FileOfferProtocolHandler::new(
-                    registry,
-                    Arc::new(TransferStateStore::new(8)),
-                ),
+                FileOfferProtocolHandler::new(registry, Arc::new(TransferStateStore::new(8))),
             )
             .spawn();
         sender.online().await;

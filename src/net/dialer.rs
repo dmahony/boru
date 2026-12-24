@@ -31,11 +31,20 @@ pub(super) enum DialOutcome {
 /// actionable; do not classify them by matching error text.
 pub(super) fn is_discovery_unavailable(err: &iroh::endpoint::ConnectError) -> bool {
     use iroh::endpoint::{ConnectError, ConnectWithOptsError, ConnectingError, ConnectionError};
-    matches!(err,
-        ConnectError::Connect { source: ConnectWithOptsError::NoAddress { .. }, .. }
-        | ConnectError::Connection { source: ConnectionError::TimedOut, .. }
-        | ConnectError::Connecting {
-            source: ConnectingError::ConnectionError { source: ConnectionError::TimedOut, .. }, ..
+    matches!(
+        err,
+        ConnectError::Connect {
+            source: ConnectWithOptsError::NoAddress { .. },
+            ..
+        } | ConnectError::Connection {
+            source: ConnectionError::TimedOut,
+            ..
+        } | ConnectError::Connecting {
+            source: ConnectingError::ConnectionError {
+                source: ConnectionError::TimedOut,
+                ..
+            },
+            ..
         }
     )
 }
@@ -230,13 +239,19 @@ async fn await_connect(
 #[cfg(test)]
 mod regression_tests {
     use super::*;
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
 
     struct PendingConnect(Arc<AtomicBool>);
 
     impl std::future::Future for PendingConnect {
         type Output = Result<Connection, iroh::endpoint::ConnectError>;
-        fn poll(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        fn poll(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Self::Output> {
             std::task::Poll::Pending
         }
     }
@@ -250,7 +265,12 @@ mod regression_tests {
     #[tokio::test]
     async fn timeout_drops_connect_future_instead_of_detaching() {
         let dropped = Arc::new(AtomicBool::new(false));
-        let outcome = await_connect(PendingConnect(dropped.clone()), &CancellationToken::new(), Duration::from_millis(1)).await;
+        let outcome = await_connect(
+            PendingConnect(dropped.clone()),
+            &CancellationToken::new(),
+            Duration::from_millis(1),
+        )
+        .await;
         assert!(matches!(outcome, DialOutcome::TimedOut));
         assert!(dropped.load(Ordering::SeqCst));
     }
@@ -260,7 +280,12 @@ mod regression_tests {
         let dropped = Arc::new(AtomicBool::new(false));
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let outcome = await_connect(PendingConnect(dropped.clone()), &cancel, Duration::from_secs(60)).await;
+        let outcome = await_connect(
+            PendingConnect(dropped.clone()),
+            &cancel,
+            Duration::from_secs(60),
+        )
+        .await;
         assert!(matches!(outcome, DialOutcome::Cancelled));
         assert!(dropped.load(Ordering::SeqCst));
     }
@@ -276,7 +301,10 @@ mod regression_tests {
 
     #[tokio::test]
     async fn cancellation_keeps_slot_until_completion_then_allows_new_dial() {
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.unwrap();
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .bind()
+            .await
+            .unwrap();
         let mut dialer = Dialer::new(endpoint.clone());
         let peer = iroh::SecretKey::generate().public();
         let addr = EndpointAddr::new(peer);
@@ -285,7 +313,9 @@ mod regression_tests {
         // A second request cannot replace state while an old completion exists.
         dialer.queue_dial(addr.clone(), Bytes::from_static(b"test"));
         assert_eq!(dialer.pending.len(), 1);
-        let (returned, outcome) = tokio::time::timeout(Duration::from_secs(2), dialer.next_conn()).await.unwrap();
+        let (returned, outcome) = tokio::time::timeout(Duration::from_secs(2), dialer.next_conn())
+            .await
+            .unwrap();
         assert_eq!(returned, addr);
         assert!(matches!(outcome, DialOutcome::Cancelled));
         assert!(!dialer.is_pending(peer));
@@ -298,13 +328,22 @@ mod regression_tests {
 
     #[tokio::test]
     async fn task_failure_recovers_address_without_reporting_disconnect() {
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.unwrap();
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .bind()
+            .await
+            .unwrap();
         let mut dialer = Dialer::new(endpoint.clone());
         let peer = iroh::SecretKey::generate().public();
         let addr = EndpointAddr::new(peer).with_ip_addr("127.0.0.1:12345".parse().unwrap());
-        dialer.pending_dials.insert(peer, (CancellationToken::new(), addr.clone()));
-        dialer.pending.spawn(async { panic!("injected dial task failure") });
-        let (returned, outcome) = tokio::time::timeout(Duration::from_secs(2), dialer.next_conn()).await.unwrap();
+        dialer
+            .pending_dials
+            .insert(peer, (CancellationToken::new(), addr.clone()));
+        dialer
+            .pending
+            .spawn(async { panic!("injected dial task failure") });
+        let (returned, outcome) = tokio::time::timeout(Duration::from_secs(2), dialer.next_conn())
+            .await
+            .unwrap();
         assert_eq!(returned, addr);
         assert!(matches!(outcome, DialOutcome::TaskFailed));
         assert!(!dialer.is_pending(peer));
@@ -313,15 +352,22 @@ mod regression_tests {
 
     #[tokio::test]
     async fn completion_preserves_retry_address_and_retires_pending() {
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.unwrap();
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .bind()
+            .await
+            .unwrap();
         let mut dialer = Dialer::new(endpoint.clone());
         let peer = iroh::SecretKey::generate().public();
         let addr = EndpointAddr::new(peer)
             .with_ip_addr("127.0.0.1:12345".parse().unwrap())
             .with_relay_url("https://relay.example.test".parse().unwrap());
-        dialer.pending_dials.insert(peer, (CancellationToken::new(), addr.clone()));
+        dialer
+            .pending_dials
+            .insert(peer, (CancellationToken::new(), addr.clone()));
         dialer.dial_start_times.insert(peer, Instant::now());
-        dialer.pending.spawn(async move { (peer, DialOutcome::TimedOut) });
+        dialer
+            .pending
+            .spawn(async move { (peer, DialOutcome::TimedOut) });
         let (returned, outcome) = dialer.next_conn().await;
         assert_eq!(returned, addr);
         assert!(matches!(outcome, DialOutcome::TimedOut));
@@ -332,15 +378,22 @@ mod regression_tests {
 
     #[tokio::test]
     async fn stale_cleanup_only_cancels_stale_peer_and_keeps_addresses() {
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.unwrap();
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .bind()
+            .await
+            .unwrap();
         let mut dialer = Dialer::new(endpoint.clone());
         let stale = iroh::SecretKey::generate().public();
         let fresh = iroh::SecretKey::generate().public();
         for peer in [stale, fresh] {
-            dialer.pending_dials.insert(peer, (CancellationToken::new(), EndpointAddr::new(peer)));
+            dialer
+                .pending_dials
+                .insert(peer, (CancellationToken::new(), EndpointAddr::new(peer)));
             dialer.dial_start_times.insert(peer, Instant::now());
         }
-        dialer.dial_start_times.insert(stale, Instant::now() - Duration::from_secs(31));
+        dialer
+            .dial_start_times
+            .insert(stale, Instant::now() - Duration::from_secs(31));
         dialer.cleanup_stale_dials();
         assert!(dialer.pending_dials[&stale].0.is_cancelled());
         assert!(!dialer.pending_dials[&fresh].0.is_cancelled());

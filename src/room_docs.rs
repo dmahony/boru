@@ -1173,9 +1173,7 @@ pub async fn forward_room_events_for_chat(
             // decodes (marker + wire version + complete decode). On decode
             // failure, fall through to SignedMessage decoding below.
             let decodes_as_metadata = match &event {
-                GossipEvent::Received(msg) => {
-                    decode_wire(&msg.content).is_ok_and(|r| r.is_some())
-                }
+                GossipEvent::Received(msg) => decode_wire(&msg.content).is_ok_and(|r| r.is_some()),
                 _ => false,
             };
             if decodes_as_metadata {
@@ -1280,25 +1278,45 @@ mod tests {
 
     #[test]
     fn room_forwarder_retains_signed_direct_offer_history() {
-        use crate::chat_core::{Message, SignedMessage, message_hash, get_signed_message};
+        use crate::chat_core::{get_signed_message, message_hash, Message, SignedMessage};
         let dir = tempfile::tempdir().unwrap();
         let store = crate::store::MessageStore::open(&dir.path().join("messages.db")).unwrap();
         let key = iroh::SecretKey::generate();
         let id = crate::chat_core::protocol::FileOfferId::generate();
         let topic = [17; 32];
-        let ticket = iroh_blobs::ticket::BlobTicket::new(iroh::EndpointAddr::new(key.public()),
-            iroh_blobs::Hash::new(b"video"), iroh_blobs::BlobFormat::Raw).to_string();
-        for message in [Message::file_offer(id, "forwarded.mp4".into(), 5).unwrap(),
-            Message::FileOfferReady { offer_id: id, ticket, thumbnail_hash: None }] {
+        let ticket = iroh_blobs::ticket::BlobTicket::new(
+            iroh::EndpointAddr::new(key.public()),
+            iroh_blobs::Hash::new(b"video"),
+            iroh_blobs::BlobFormat::Raw,
+        )
+        .to_string();
+        for message in [
+            Message::file_offer(id, "forwarded.mp4".into(), 5).unwrap(),
+            Message::FileOfferReady {
+                offer_id: id,
+                ticket,
+                thumbnail_hash: None,
+            },
+        ] {
             let signed = SignedMessage::sign_and_encode(&key, &message).unwrap();
             let (from, decoded, sent_at) = decode_room_chat_payload(&signed).unwrap();
             let cached = get_signed_message(from, message_hash(&decoded), sent_at)
                 .expect("the actual room decoder must retain authenticated bytes");
             assert_eq!(cached, signed);
-            store.persist_direct_offer(&topic, &cached, &[1; 32], None).unwrap();
+            store
+                .persist_direct_offer(&topic, &cached, &[1; 32], None)
+                .unwrap();
         }
-        assert_eq!(store.get_messages_for_topic(&topic, 100, 0).unwrap().len(), 1);
-        assert!(store.direct_offer_state(&topic, key.public().as_bytes(), id).unwrap().unwrap().ready.is_some());
+        assert_eq!(
+            store.get_messages_for_topic(&topic, 100, 0).unwrap().len(),
+            1
+        );
+        assert!(store
+            .direct_offer_state(&topic, key.public().as_bytes(), id)
+            .unwrap()
+            .unwrap()
+            .ready
+            .is_some());
         assert!(decode_room_chat_payload(b"unsigned garbage").is_err());
     }
 

@@ -138,7 +138,6 @@ impl Actor {
     pub(super) async fn run(mut self) {
         let mut addr_update_stream = self.setup().await;
 
-
         let mut i = 0;
         while self.event_loop(&mut addr_update_stream, i).await {
             i += 1;
@@ -331,7 +330,10 @@ impl Actor {
     async fn schedule_retry(&mut self, peer_id: EndpointId, addr: EndpointAddr) {
         if self.retry_schedule.contains_key(&peer_id)
             || matches!(self.peers.get(&peer_id), Some(PeerState::Active { .. }))
-            || self.cooldowns.get(&peer_id).is_some_and(|until| *until > Instant::now())
+            || self
+                .cooldowns
+                .get(&peer_id)
+                .is_some_and(|until| *until > Instant::now())
         {
             return;
         }
@@ -347,7 +349,8 @@ impl Actor {
                 "will retry dial in {delay}s (attempt {} / {MAX_DIAL_RETRIES})",
                 *attempts,
             );
-            self.retry_schedule.insert(peer_id, (Instant::now() + Duration::from_secs(delay), addr));
+            self.retry_schedule
+                .insert(peer_id, (Instant::now() + Duration::from_secs(delay), addr));
         } else {
             // Historical discovery candidates need a bounded burst, not an
             // endless cooldown timer. Fresh protocol demand may retry later.
@@ -357,13 +360,19 @@ impl Actor {
             );
             // Install before processing protocol outputs, which may themselves
             // request another dial for this candidate.
-            self.cooldowns.insert(peer_id, Instant::now() + Duration::from_secs(RETRY_COOLDOWN_S));
+            self.cooldowns.insert(
+                peer_id,
+                Instant::now() + Duration::from_secs(RETRY_COOLDOWN_S),
+            );
             self.handle_in_event(InEvent::PeerDisconnected(peer_id), Instant::now())
                 .await;
             self.retry_map.remove(&peer_id);
             self.retry_schedule.remove(&peer_id);
             self.peers.remove(&peer_id);
-            self.cooldowns.insert(peer_id, Instant::now() + Duration::from_secs(RETRY_COOLDOWN_S));
+            self.cooldowns.insert(
+                peer_id,
+                Instant::now() + Duration::from_secs(RETRY_COOLDOWN_S),
+            );
         }
     }
 
@@ -372,9 +381,12 @@ impl Actor {
         self.maintenance_due = now + Duration::from_secs(DIAL_MAINTENANCE_INTERVAL_S);
         self.dialer.cleanup_stale_dials();
         self.cooldowns.retain(|_, until| *until > now);
-        let due: Vec<_> = self.retry_schedule.iter()
+        let due: Vec<_> = self
+            .retry_schedule
+            .iter()
             .filter(|(_, (when, _))| *when <= now)
-            .map(|(peer, _)| *peer).collect();
+            .map(|(peer, _)| *peer)
+            .collect();
         for peer in due {
             let (_, addr) = self.retry_schedule.remove(&peer).unwrap();
             if matches!(self.peers.get(&peer), Some(PeerState::Pending { .. })) {
@@ -634,7 +646,11 @@ impl Actor {
                         debug!(peer = %peer_id.fmt_short(), "ignoring self peer in gossip dial");
                         continue;
                     }
-                    if self.cooldowns.get(&peer_id).is_some_and(|until| *until > now) {
+                    if self
+                        .cooldowns
+                        .get(&peer_id)
+                        .is_some_and(|until| *until > now)
+                    {
                         continue;
                     }
                     let state = self.peers.entry(peer_id).or_default();
@@ -908,8 +924,18 @@ mod regression_tests {
     use super::*;
 
     async fn actor() -> Actor {
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal).bind().await.unwrap();
-        Actor::new(endpoint, proto::Config::default(), Arc::new(Metrics::default()), None, GossipAddressLookup::new()).0
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .bind()
+            .await
+            .unwrap();
+        Actor::new(
+            endpoint,
+            proto::Config::default(),
+            Arc::new(Metrics::default()),
+            None,
+            GossipAddressLookup::new(),
+        )
+        .0
     }
 
     #[tokio::test]
@@ -932,7 +958,9 @@ mod regression_tests {
         let peer = iroh::SecretKey::generate().public();
         actor.peers.insert(peer, PeerState::default());
         actor.retry_map.insert(peer, 2);
-        actor.retry_schedule.insert(peer, (Instant::now(), EndpointAddr::new(peer)));
+        actor
+            .retry_schedule
+            .insert(peer, (Instant::now(), EndpointAddr::new(peer)));
         actor.cooldowns.insert(peer, Instant::now());
         actor.clear_dial_state(peer);
         actor.maintain_dials();
@@ -954,7 +982,9 @@ mod regression_tests {
         assert!(!actor.peers.contains_key(&peer));
         actor.schedule_retry(peer, EndpointAddr::new(peer)).await;
         assert!(actor.retry_schedule.is_empty());
-        actor.cooldowns.insert(peer, Instant::now() - Duration::from_secs(1));
+        actor
+            .cooldowns
+            .insert(peer, Instant::now() - Duration::from_secs(1));
         actor.maintain_dials();
         assert!(!actor.dialer.is_pending(peer));
         assert!(actor.cooldowns.is_empty());

@@ -243,8 +243,8 @@ use crate::connection_details::{
 };
 use crate::perf_tracker::PerfTracker;
 use crate::ui_components::{
-    chat_status_footer, ghost_icon_button, secondary_button, section_fade,
-    sidebar_empty_state, Avatar, SidebarSectionHeader,
+    chat_status_footer, ghost_icon_button, secondary_button, section_fade, sidebar_empty_state,
+    Avatar, SidebarSectionHeader,
 };
 use crate::{fmt_relay_mode, Message, NetEvent, SignedMessage, Ticket};
 use boru_core::chat_core::{
@@ -334,7 +334,6 @@ fn inline_video_controls_visibility_changed(previous: bool, current: bool) -> bo
     previous != current
 }
 
-
 /// Decode a home-screen background image handle from an on-disk path.
 /// Returns `None` when the path is missing, empty, or unreadable so a stale
 /// `settings.json` entry (e.g. the file was moved) degrades gracefully.
@@ -374,8 +373,6 @@ const CREATE_GROUP_NAME_INPUT: &str = "create-group-name-input";
 const CONNECTION_DETAILS_FIRST_VALUE_INPUT: &str = "connection-details-first-value";
 /// Stable widget ID used to restore focus to the settings-page details trigger.
 const CONNECTION_DETAILS_TRIGGER_INPUT: &str = "connection-details-trigger";
-
-
 
 // ── Typography scale (re-exported from typography system) ────────────
 pub(crate) use crate::fonts::{
@@ -604,8 +601,7 @@ fn blob_ticket_string(
 pub(crate) const SPACE_2: f32 = 2.0;
 pub(crate) use crate::design_tokens::{AVATAR_CHAT_HEADER, AVATAR_MSG};
 pub(crate) use crate::design_tokens::{
-    RADIUS_SM, SPACE_12, SPACE_16, SPACE_18,
-    SPACE_20, SPACE_24, SPACE_28, SPACE_4, SPACE_8,
+    RADIUS_SM, SPACE_12, SPACE_16, SPACE_18, SPACE_20, SPACE_24, SPACE_28, SPACE_4, SPACE_8,
 };
 pub(crate) use crate::icon_system::{Icon, IconSize};
 pub(crate) const SPACE_6: f32 = 6.0;
@@ -901,7 +897,8 @@ pub(crate) fn color_warning(theme: &iced::Theme) -> Color {
 
 // ── Lucide SVG icons (embedded as byte data at compile time) ───────
 // Source: https://github.com/lucide-icons/lucide (MIT licence)
-pub(crate) const ICON_CHAT: &[u8] = include_bytes!("../../../assets/icons/lucide/message-circle.svg");
+pub(crate) const ICON_CHAT: &[u8] =
+    include_bytes!("../../../assets/icons/lucide/message-circle.svg");
 pub(crate) const ICON_FRIEND: &[u8] = include_bytes!("../../../assets/icons/lucide/user-plus.svg");
 pub(crate) const ICON_FILES: &[u8] = include_bytes!("../../../assets/icons/lucide/files.svg");
 pub(crate) const ICON_RETRY: &[u8] = include_bytes!("../../../assets/icons/lucide/refresh-cw.svg");
@@ -912,13 +909,15 @@ pub(crate) const ICON_SEARCH: &[u8] = include_bytes!("../../../assets/icons/luci
 pub(crate) const ICON_MORE: &[u8] = include_bytes!("../../../assets/icons/lucide/ellipsis.svg");
 pub(crate) const ICON_ACTIVITY: &[u8] = include_bytes!("../../../assets/icons/lucide/activity.svg");
 pub(crate) const ICON_NOTIFICATION: &[u8] = include_bytes!("../../../assets/icons/lucide/bell.svg");
-pub(crate) const ICON_ONLINE: &[u8] = include_bytes!("../../../assets/icons/lucide/circle-filled.svg");
+pub(crate) const ICON_ONLINE: &[u8] =
+    include_bytes!("../../../assets/icons/lucide/circle-filled.svg");
 pub(crate) const ICON_OFFLINE: &[u8] = include_bytes!("../../../assets/icons/lucide/circle.svg");
 pub(crate) const ICON_CHECK: &[u8] = include_bytes!("../../../assets/icons/lucide/check.svg");
 pub(crate) const ICON_PLAY: &[u8] = include_bytes!("../../../assets/icons/lucide/play.svg");
 pub(crate) const ICON_FOLDER: &[u8] = include_bytes!("../../../assets/icons/lucide/folder.svg");
 pub(crate) const ICON_MESH: &[u8] = include_bytes!("../../../assets/icons/lucide/share-2.svg");
-pub(crate) const ICON_PAPERCLIP: &[u8] = include_bytes!("../../../assets/icons/lucide/paperclip.svg");
+pub(crate) const ICON_PAPERCLIP: &[u8] =
+    include_bytes!("../../../assets/icons/lucide/paperclip.svg");
 pub(crate) const ICON_SEND: &[u8] = include_bytes!("../../../assets/icons/lucide/send.svg");
 pub(crate) const ICON_EMOJI: &str = "😊";
 pub(crate) const ICON_UNREAD: &[u8] =
@@ -926,7 +925,8 @@ pub(crate) const ICON_UNREAD: &[u8] =
 pub(crate) const ICON_SWEEP: &[u8] = include_bytes!("../../../assets/icons/lucide/trash-2.svg");
 pub(crate) const ICON_LOCK: &[u8] = include_bytes!("../../../assets/icons/lucide/lock.svg");
 pub(crate) const ICON_COPY: &[u8] = include_bytes!("../../../assets/icons/lucide/copy.svg");
-pub(crate) const ICON_USER_PLUS: &[u8] = include_bytes!("../../../assets/icons/lucide/user-plus.svg");
+pub(crate) const ICON_USER_PLUS: &[u8] =
+    include_bytes!("../../../assets/icons/lucide/user-plus.svg");
 
 // ── SVG icon helper ──────────────────────────────────────────────────
 /// Create an SVG icon widget from embedded Lucide icon bytes.
@@ -1418,15 +1418,6 @@ fn peer_presence_from_connectivity(state: PeerConnectivityState) -> PeerPresence
     }
 }
 
-
-
-
-
-
-
-
-
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChatKind {
     System,
@@ -1623,8 +1614,13 @@ pub struct ChatEntry {
     parsed_segments: Option<Vec<link_preview::TextSegment>>,
 }
 
-pub(crate) fn attachment_entry_matches(entry: &ChatEntry, identity: &AttachmentOperationId) -> bool {
-    let Some(download) = entry.download.as_ref() else { return false };
+pub(crate) fn attachment_entry_matches(
+    entry: &ChatEntry,
+    identity: &AttachmentOperationId,
+) -> bool {
+    let Some(download) = entry.download.as_ref() else {
+        return false;
+    };
     if identity.event_id != 0 && entry.event_id != identity.event_id {
         return false;
     }
@@ -1683,7 +1679,6 @@ async fn fetch_gif_media_bytes(url: &str) -> Result<Vec<u8>, String> {
     }
     Ok(body)
 }
-
 
 /// Decode an animated GIF into iced-moving-picture `Frames` (raw RGBA
 /// handles + per-frame delays). Returns None if the image is not a GIF or has
@@ -2032,7 +2027,6 @@ pub enum Screen {
     Gallery,
 }
 
-
 // ── State-safety snapshots ─────────────────────────────────────────────
 
 /// Atomic snapshot of the room a join was initiated for, captured when the
@@ -2069,10 +2063,7 @@ pub(crate) struct DownloadTarget {
     pub(crate) generation: u64,
     pub(crate) entry_index: usize,
     pub(crate) transfer_id: Option<TransferId>,
-    pub(crate) direct_offer_key: Option<(
-        PublicKey,
-        boru_core::chat_core::protocol::FileOfferId,
-    )>,
+    pub(crate) direct_offer_key: Option<(PublicKey, boru_core::chat_core::protocol::FileOfferId)>,
     pub(crate) content_hash: Option<String>,
 }
 
@@ -2855,7 +2846,6 @@ pub struct IcedChat {
     event_id_to_index: HashMap<u64, usize>,
     message_hash_to_index: HashMap<MessageHash, usize>,
 
-
     /// Whether to auto-scroll to the latest message.
     follow_latest: bool,
     /// Estimated total content height of the chat log (set in view_chat_log).
@@ -2933,7 +2923,8 @@ pub struct IcedChat {
     /// presence model.
     pub(crate) connectivity_store: Option<Arc<StdMutex<PeerConnectivityStore>>>,
     /// Read-only live Network Status map projection supplied by discovery.
-    pub(crate) network_map_source: Option<Arc<dyn Fn(Instant) -> boru_core::network_map::NetworkMapState + Send + Sync>>,
+    pub(crate) network_map_source:
+        Option<Arc<dyn Fn(Instant) -> boru_core::network_map::NetworkMapState + Send + Sync>>,
     pub(crate) home_network_info: Option<Arc<StdMutex<crate::home_network_info::Snapshot>>>,
     /// Read handle to the BORU-CP-12 negotiated-capability view (PDF Task
     /// 4.3): answers "does this peer support feature X, and at which
@@ -3642,14 +3633,44 @@ impl std::hash::Hash for DiscoverRoomRow {
         // Precise time drives sorting/selection, not rendered content. Vector
         // order, selected identity and minute age hash those actual outputs.
         // Exhaustive destructuring forces new display fields to be considered.
-        let Self { room_id, room_name, short_description, tags,
-            room_protocol_version, owner_peer_id, member_count, last_seen,
-            last_seen_minutes, joining, compatibility, feature_compat,
-            local_join_state, offered_action, conflict } = self;
-        (room_id, room_name, short_description, tags, room_protocol_version,
-            owner_peer_id, member_count).hash(state);
-        (last_seen.is_some(), last_seen_minutes, joining, compatibility,
-            feature_compat, local_join_state, offered_action, conflict).hash(state);
+        let Self {
+            room_id,
+            room_name,
+            short_description,
+            tags,
+            room_protocol_version,
+            owner_peer_id,
+            member_count,
+            last_seen,
+            last_seen_minutes,
+            joining,
+            compatibility,
+            feature_compat,
+            local_join_state,
+            offered_action,
+            conflict,
+        } = self;
+        (
+            room_id,
+            room_name,
+            short_description,
+            tags,
+            room_protocol_version,
+            owner_peer_id,
+            member_count,
+        )
+            .hash(state);
+        (
+            last_seen.is_some(),
+            last_seen_minutes,
+            joining,
+            compatibility,
+            feature_compat,
+            local_join_state,
+            offered_action,
+            conflict,
+        )
+            .hash(state);
     }
 }
 
@@ -3837,7 +3858,6 @@ pub enum DirectoryRoomEvent {
     Advertisement(RoomAdvertisement, PublicKey),
     Withdrawal(TopicId, PublicKey),
 }
-
 
 /// Result of the "Receive from ticket" pre-flight check.
 ///
@@ -5318,7 +5338,6 @@ fn dashboard_tab_from_name(
     }
 }
 
-
 /// Map the semantic dark-mode test command to the same application message
 /// emitted by the visible settings toggle.
 fn gui_dark_mode_message(command: &GuiTestCommand) -> Option<AppMessage> {
@@ -5414,7 +5433,6 @@ pub struct PerfSnapshot {
 ///   stores only prefix sums of length total, with the final total omitted).
 /// - When `dirty_from` is `None`, the cache fully matches `entries`.
 /// - When `dirty_from` is `Some(i)`, entries index `i..` need recomputation.
-
 
 pub struct LayoutCache {
     heights: Vec<f32>,
@@ -5720,7 +5738,6 @@ struct SidebarIdentityCacheKey {
     has_profile_image: bool,
 }
 
-
 /// Renders the local-user profile block in the sidebar: avatar (profile image
 /// or generated initials circle), display name, online/away/offline status, and a settings gear button.
 ///
@@ -5729,11 +5746,6 @@ struct SidebarIdentityCacheKey {
 /// sidebar avatar, distinguishes the local-user identity block from
 /// list-row avatars (AVATAR_CHAT_LIST = 56 px).
 const PROFILE_HEADER_AVATAR_SIZE: f32 = crate::design_tokens::AVATAR_PROFILE;
-
-
-
-
-
 
 /// UI-30: generate a uniform thumbnail handle for one local shared file.
 ///
@@ -5807,10 +5819,6 @@ async fn generate_shared_by_me_thumbnail(
     let thumb = thumb?;
     Some(iced::widget::image::Handle::from_bytes(thumb))
 }
-
-
-
-
 
 impl IcedChat {
     /// Detect OS reduced-motion preference.
@@ -5978,17 +5986,20 @@ impl IcedChat {
         if let Some(stg) = storage.as_ref() {
             match boru_core::store::MessageStore::open(data_dir.join("message_store.db")) {
                 Ok(message_store) => {
-                    let service = boru_core::application_service::ConversationApplicationService::new(
-                        message_store,
-                        stg.clone(),
-                        secret_key.clone(),
-                        local_public,
-                    );
+                    let service =
+                        boru_core::application_service::ConversationApplicationService::new(
+                            message_store,
+                            stg.clone(),
+                            secret_key.clone(),
+                            local_public,
+                        );
                     if let Err(error) = service.repair_pending_text_projections() {
                         tracing::warn!(%error, "text-send projection startup recovery remains pending");
                     }
                 }
-                Err(error) => tracing::warn!(%error, "text-send projection recovery could not open message history"),
+                Err(error) => {
+                    tracing::warn!(%error, "text-send projection recovery could not open message history")
+                }
             }
         }
         // Run startup recovery synchronously at init (before the GUI
@@ -6038,14 +6049,17 @@ impl IcedChat {
                             Ok(None) => {}
                             Err(error) => {
                                 warn!(%topic, %error, "managed-room authorization failed to load; access remains denied");
-                                if let Err(mark_error) = stg.mark_room_authorization_failed(&topic) {
+                                if let Err(mark_error) = stg.mark_room_authorization_failed(&topic)
+                                {
                                     warn!(%topic, %mark_error, "failed to persist managed-room load failure");
                                 }
                             }
                         }
                     }
                 }
-                Err(error) => warn!(%error, "failed to list managed rooms; managed access remains denied"),
+                Err(error) => {
+                    warn!(%error, "failed to list managed rooms; managed access remains denied")
+                }
             }
         }
         // Hydrate friend profile images from stored tickets on startup.
@@ -6961,8 +6975,7 @@ impl IcedChat {
     /// failure only leaves the placeholder in place — it never fails the
     /// download card or the video itself.
     fn start_next_pending_thumbnail_fetch(&mut self) -> iced::Task<AppMessage> {
-        let Some((identity, thumbnail_hash, ticket_str)) =
-            self.pending_thumbnail_fetch.pop_front()
+        let Some((identity, thumbnail_hash, ticket_str)) = self.pending_thumbnail_fetch.pop_front()
         else {
             return iced::Task::none();
         };
@@ -7025,7 +7038,9 @@ impl IcedChat {
         // are played through the inline video player, GIF/WebP renditions
         // through the static-image path. For builds without the video
         // player, skip MP4 and fall back to a renderable image rendition.
-        let url = if gif.format == GifMediaFormat::Mp4 && cfg!(all(feature = "video-playback", not(target_os = "windows"))) {
+        let url = if gif.format == GifMediaFormat::Mp4
+            && cfg!(all(feature = "video-playback", not(target_os = "windows")))
+        {
             gif.first_renderable_url()
         } else {
             gif.first_image_renderable_url()
@@ -7072,7 +7087,12 @@ impl IcedChat {
     fn current_download_entry_index(&self, transfer_id: Option<TransferId>) -> Option<usize> {
         transfer_id
             .and_then(|id| self.transfer_id_to_index.get(&id).copied())
-            .or_else(|| transfer_id.is_none().then_some(self.download_entry_index).flatten())
+            .or_else(|| {
+                transfer_id
+                    .is_none()
+                    .then_some(self.download_entry_index)
+                    .flatten()
+            })
     }
 
     fn preserve_started_total(reported: Option<u64>, existing: Option<u64>) -> Option<u64> {
@@ -7165,9 +7185,12 @@ impl IcedChat {
                             }
                             // Compute transfer speed if we have a previous timestamp.
                             let now = std::time::Instant::now();
-                            let speed = if let Some(last_at) = self.files_state.last_download_progress_at {
+                            let speed = if let Some(last_at) =
+                                self.files_state.last_download_progress_at
+                            {
                                 let elapsed = now.duration_since(last_at).as_secs_f64().max(0.001);
-                                let delta = bytes.saturating_sub(self.files_state.last_download_progress_bytes);
+                                let delta = bytes
+                                    .saturating_sub(self.files_state.last_download_progress_bytes);
                                 (delta as f64 / elapsed) as u64
                             } else {
                                 0
@@ -7191,7 +7214,8 @@ impl IcedChat {
                     let now = std::time::Instant::now();
                     let speed = if let Some(last_at) = self.files_state.last_download_progress_at {
                         let elapsed = now.duration_since(last_at).as_secs_f64().max(0.001);
-                        let delta = bytes.saturating_sub(self.files_state.last_download_progress_bytes);
+                        let delta =
+                            bytes.saturating_sub(self.files_state.last_download_progress_bytes);
                         (delta as f64 / elapsed) as u64
                     } else {
                         0
@@ -7277,7 +7301,8 @@ impl IcedChat {
                         }
                     }
                 } else if let Some(content_hash) = self.catalogue_name_to_hash(&name) {
-                    self.files_state.catalogue_downloads
+                    self.files_state
+                        .catalogue_downloads
                         .insert(content_hash, CatalogueDownloadState::Failed(error));
                 }
                 clear_active_transfer = true;
@@ -7314,14 +7339,23 @@ impl IcedChat {
 
     fn open_downloaded_file(&self, path: &std::path::Path) -> Result<(), String> {
         let registered = self.entries.iter().any(|entry| {
-            entry.download.as_ref().is_some_and(|download| match &download.state {
-                DownloadState::Completed { saved_path: Some(saved), .. } => saved == path,
-                DownloadState::Shared { path: saved, .. } => saved == path,
-                _ => false,
-            })
+            entry
+                .download
+                .as_ref()
+                .is_some_and(|download| match &download.state {
+                    DownloadState::Completed {
+                        saved_path: Some(saved),
+                        ..
+                    } => saved == path,
+                    DownloadState::Shared { path: saved, .. } => saved == path,
+                    _ => false,
+                })
         });
         if !registered {
-            return Err(format!("Attachment path is not registered: {}", path.display()));
+            return Err(format!(
+                "Attachment path is not registered: {}",
+                path.display()
+            ));
         }
         if !path.exists() {
             return Err(format!("File not found: {}", path.display()));
@@ -7333,7 +7367,11 @@ impl IcedChat {
                 .args(["/C", "start", "", &path.to_string_lossy()])
                 .status()
                 .map_err(|e| format!("Open file: {e}"))?;
-            if status.success() { Ok(()) } else { Err(format!("Open file exited with {status}")) }
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("Open file exited with {status}"))
+            }
         }
         #[cfg(target_os = "macos")]
         {
@@ -7341,7 +7379,11 @@ impl IcedChat {
                 .arg(path)
                 .status()
                 .map_err(|e| format!("Open file: {e}"))?;
-            if status.success() { Ok(()) } else { Err(format!("Open file exited with {status}")) }
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("Open file exited with {status}"))
+            }
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -7349,7 +7391,11 @@ impl IcedChat {
                 .arg(path)
                 .status()
                 .map_err(|e| format!("Open file: {e}"))?;
-            if status.success() { Ok(()) } else { Err(format!("Open file exited with {status}")) }
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("Open file exited with {status}"))
+            }
         }
     }
 
@@ -7526,7 +7572,7 @@ impl IcedChat {
                 label: sanitize_single_line(&label),
                 body: sanitize_display_text(&hist.text_preview, DEFAULT_MAX_DISPLAY_LENGTH),
                 message_hash: None,
-            message_id: None,
+                message_id: None,
                 edited: false,
                 reactions: Vec::new(),
                 label_text: None,
@@ -7558,7 +7604,7 @@ impl IcedChat {
                 label: sanitize_single_line(&label),
                 body: sanitize_display_text(&hist.text_preview, DEFAULT_MAX_DISPLAY_LENGTH),
                 message_hash: None,
-            message_id: None,
+                message_id: None,
                 edited: false,
                 reactions: Vec::new(),
                 label_text: None,
@@ -7778,15 +7824,17 @@ impl IcedChat {
             "failed" => DeliveryState::Failed,
             _ => DeliveryState::Queued,
         };
-        let delivery_facts =
-            boru_core::chat_history::DeliveryFacts::from_legacy(&delivery_state);
+        let delivery_facts = boru_core::chat_history::DeliveryFacts::from_legacy(&delivery_state);
         let _is_image = row.kind == "image";
         Some(ChatEntry {
             kind,
             label: sanitize_single_line(&label),
             body: sanitize_display_text(&row.body, DEFAULT_MAX_DISPLAY_LENGTH),
             message_hash: Some(row.msg_hash),
-            message_id: row.signed_bytes.as_deref().map(boru_core::chat_core::signed_message_id),
+            message_id: row
+                .signed_bytes
+                .as_deref()
+                .map(boru_core::chat_core::signed_message_id),
             edited: false,
             reactions: Vec::new(),
             label_text: None,
@@ -7879,7 +7927,8 @@ impl IcedChat {
             return false;
         }
         let name = self.resolve_name(&peer);
-        self.notifications_state.push_activity(format!("New user {name} came online"), ActivityKind::Online);
+        self.notifications_state
+            .push_activity(format!("New user {name} came online"), ActivityKind::Online);
         // Persist in a background thread so the atomic write (fsync +
         // rename) never blocks the iced event loop. This fires only when a
         // genuinely new peer appears, so the cost is negligible.
@@ -8078,7 +8127,6 @@ impl IcedChat {
             let _ = fs::remove_file(path.with_extension("tmp"));
         }
     }
-
 
     /// Admit shared-service output to the durable retry owner before UI success.
     fn persist_prepared_outgoing_message(
@@ -8780,7 +8828,6 @@ impl IcedChat {
                     video.set_paused(true);
                 }
             }
-
         }
         self.inline_video = None;
         self.inline_video_resume = None;
@@ -8834,8 +8881,14 @@ impl IcedChat {
             ..
         } = &download.state
         {
-            if let DownloadState::Completed { saved_path: Some(path), .. } = &download.state {
-                return Some(iced::Task::done(AppMessage::OpenDownloadedFile(path.clone())));
+            if let DownloadState::Completed {
+                saved_path: Some(path),
+                ..
+            } = &download.state
+            {
+                return Some(iced::Task::done(AppMessage::OpenDownloadedFile(
+                    path.clone(),
+                )));
             }
         }
         let Some(content_hash) = download.expected_content_hash.clone() else {
@@ -9319,11 +9372,6 @@ fn chat_footer_status(
     }
 }
 
-
-
-
-
-
 /// Create a deterministic topic id from two peer public keys.
 ///
 /// Both peers derive the same topic by sorting their public keys
@@ -9787,7 +9835,8 @@ impl IcedChat {
         .to_string();
 
         // Shared by Me tab: files this node registered for sharing.
-        let shared_by_me_files: Vec<FileSummary> = self.files_state
+        let shared_by_me_files: Vec<FileSummary> = self
+            .files_state
             .shared_by_me_rows
             .iter()
             .map(|row| FileSummary {
@@ -9797,12 +9846,14 @@ impl IcedChat {
             .collect();
 
         // Downloading tab: in-progress inbound transfers with live progress.
-        let item_labels = self.files_state
+        let item_labels = self
+            .files_state
             .inbound_item_labels
             .lock()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        let mut downloading: Vec<TransferSummary> = self.files_state
+        let mut downloading: Vec<TransferSummary> = self
+            .files_state
             .inbound_active
             .values()
             .map(|record| {
@@ -9825,7 +9876,8 @@ impl IcedChat {
         downloading.sort_by(|a, b| b.bytes.cmp(&a.bytes));
 
         // Downloaded tab: completed downloads with source peer labels.
-        let downloaded: Vec<DownloadSummary> = self.files_state
+        let downloaded: Vec<DownloadSummary> = self
+            .files_state
             .downloaded_history
             .iter()
             .map(|item| DownloadSummary {
@@ -9836,7 +9888,8 @@ impl IcedChat {
             .collect();
 
         // Shared with Me tab: validated remote catalogue files.
-        let shared_with_me_files: Vec<FileSummary> = self.files_state
+        let shared_with_me_files: Vec<FileSummary> = self
+            .files_state
             .peer_catalogue_view
             .as_ref()
             .map(|(_peer, files)| {
@@ -9851,7 +9904,8 @@ impl IcedChat {
             .unwrap_or_default();
 
         // Activity tab: recent lifecycle events.
-        let activity: Vec<ActivitySummary> = self.files_state
+        let activity: Vec<ActivitySummary> = self
+            .files_state
             .activity_log_rows
             .iter()
             .take(50)
@@ -9888,9 +9942,12 @@ impl IcedChat {
                 iced::window::Mode::Windowed
             };
             // Cover decoder errors and cleanup as well as explicit exits.
-            return iced::Task::batch([task, iced::window::latest().then(move |id| {
-                id.map_or_else(iced::Task::none, |id| iced::window::set_mode(id, mode))
-            })]);
+            return iced::Task::batch([
+                task,
+                iced::window::latest().then(move |id| {
+                    id.map_or_else(iced::Task::none, |id| iced::window::set_mode(id, mode))
+                }),
+            ]);
         }
         task
     }
@@ -9911,9 +9968,8 @@ impl IcedChat {
                 })
             }
             AppMessage::WindowCloseRequested => iced::Task::none(),
-            AppMessage::Shortcut(Shortcut::Quit) => iced::window::latest().then(|id| {
-                id.map_or_else(iced::Task::none, |id| iced::window::close(id))
-            }),
+            AppMessage::Shortcut(Shortcut::Quit) => iced::window::latest()
+                .then(|id| id.map_or_else(iced::Task::none, |id| iced::window::close(id))),
             #[cfg(feature = "dev-ui")]
             AppMessage::Designer(designer_message) => {
                 let selection = match &designer_message {
@@ -9922,7 +9978,9 @@ impl IcedChat {
                     _ => None,
                 };
                 if matches!(designer_message, DesignerMessage::StartDrag { .. }) {
-                    self.settings_state.designer_history.begin(&self.active_layout);
+                    self.settings_state
+                        .designer_history
+                        .begin(&self.active_layout);
                 }
                 if let DesignerMessage::UpdateDrag(point) = designer_message {
                     // The whole-card overlay reports pointer movement. Route
@@ -9949,7 +10007,8 @@ impl IcedChat {
                     return iced::Task::none();
                 }
                 if let DesignerMessage::SetCustomWidth(value) = &designer_message {
-                    self.settings_state.designer
+                    self.settings_state
+                        .designer
                         .update(DesignerMessage::SetCustomWidth(value.clone()));
                     return iced::Task::none();
                 }
@@ -9958,12 +10017,20 @@ impl IcedChat {
                     // active gesture: a resize drag commits the resize
                     // transaction; otherwise commit the home reorder drag.
                     if self.settings_state.designer.resize_operation.is_some() {
-                        self.settings_state.designer_history.commit(&self.active_layout);
-                        self.settings_state.designer.update(DesignerMessage::CommitResize);
+                        self.settings_state
+                            .designer_history
+                            .commit(&self.active_layout);
+                        self.settings_state
+                            .designer
+                            .update(DesignerMessage::CommitResize);
                     } else {
                         self.commit_home_drag();
-                        self.settings_state.designer_history.commit(&self.active_layout);
-                        self.settings_state.designer.update(DesignerMessage::CommitDrag);
+                        self.settings_state
+                            .designer_history
+                            .commit(&self.active_layout);
+                        self.settings_state
+                            .designer
+                            .update(DesignerMessage::CommitDrag);
                     }
                     return iced::Task::none();
                 }
@@ -9971,22 +10038,33 @@ impl IcedChat {
                     self.settings_state.designer_history.cancel();
                 }
                 if let DesignerMessage::StartResize { component, .. } = designer_message {
-                    self.settings_state.designer_history.begin(&self.active_layout);
-                    self.settings_state.designer.update(DesignerMessage::StartResize {
-                        component,
-                        origin: iced::Point::ORIGIN,
-                    });
+                    self.settings_state
+                        .designer_history
+                        .begin(&self.active_layout);
+                    self.settings_state
+                        .designer
+                        .update(DesignerMessage::StartResize {
+                            component,
+                            origin: iced::Point::ORIGIN,
+                        });
                     self.settings_state.designer.selected_component = Some(component);
                     let inspector_component = component.inspector_component();
                     let section = inspector_component.section();
                     self.settings_state.inspect_selected = Some(inspector_component);
                     self.settings_state.inspect_hover = Some(inspector_component);
-                    self.settings_state.inspector_draft.collapsed_sections.remove(&section);
+                    self.settings_state
+                        .inspector_draft
+                        .collapsed_sections
+                        .remove(&section);
                     return iced::Task::none();
                 }
                 if matches!(designer_message, DesignerMessage::CommitResize) {
-                    self.settings_state.designer_history.commit(&self.active_layout);
-                    self.settings_state.designer.update(DesignerMessage::CommitResize);
+                    self.settings_state
+                        .designer_history
+                        .commit(&self.active_layout);
+                    self.settings_state
+                        .designer
+                        .update(DesignerMessage::CommitResize);
                     return iced::Task::none();
                 }
                 if matches!(designer_message, DesignerMessage::CancelResize) {
@@ -9994,7 +10072,9 @@ impl IcedChat {
                     // snapshot pending.  Otherwise a later unrelated resize
                     // could commit a stale history transaction.
                     self.settings_state.designer_history.cancel();
-                    self.settings_state.designer.update(DesignerMessage::CancelResize);
+                    self.settings_state
+                        .designer
+                        .update(DesignerMessage::CancelResize);
                     return iced::Task::none();
                 }
                 self.settings_state.designer.update(designer_message);
@@ -10003,7 +10083,10 @@ impl IcedChat {
                     let section = inspector_component.section();
                     self.settings_state.inspect_selected = Some(inspector_component);
                     self.settings_state.inspect_hover = Some(inspector_component);
-                    self.settings_state.inspector_draft.collapsed_sections.remove(&section);
+                    self.settings_state
+                        .inspector_draft
+                        .collapsed_sections
+                        .remove(&section);
                     let offset = crate::inspector::section_scroll_offset(
                         section,
                         &self.settings_state.inspector_draft.collapsed_sections,
@@ -10837,11 +10920,7 @@ impl IcedChat {
                             let store = MessageStore::open(&history_path)
                                 .map_err(|error| format!("open message history: {error}"))?;
                             let mut rows = store
-                                .get_messages_for_topic(
-                                    topic.as_bytes(),
-                                    ROOM_HISTORY_PAGE_SIZE,
-                                    0,
-                                )
+                                .get_messages_for_topic(topic.as_bytes(), ROOM_HISTORY_PAGE_SIZE, 0)
                                 .map_err(|error| format!("read message history: {error}"))?;
                             if rows.is_empty() && !legacy_entries.is_empty() {
                                 store
@@ -10883,35 +10962,35 @@ impl IcedChat {
                     },
                 ));
 
-                    // Overlay the durable event-id delivery state for locally
-                    // composed messages. The message-store row id is not the
-                    // outgoing_messages event id.
-                    if let Some(storage) = &self.storage {
-                        if let Ok(outgoing) = storage.list_outgoing_for_topic(&topic) {
-                            for row in outgoing {
-                                if let Some(index) = self.entries.iter().position(|entry| {
-                                    entry.message_hash
-                                        == hex::decode(&row.hash)
-                                            .ok()
-                                            .and_then(|bytes| bytes.try_into().ok())
-                                }) {
-                                    if let Some(entry) = self.entries.get_mut(index) {
-                                        entry.event_id = row.event_id;
-                                        let state = match row.delivery_state.as_str() {
-                                            "sent" => DeliveryState::Sent,
-                                            "delivered" => DeliveryState::Delivered,
-                                            "seen" => DeliveryState::Seen,
-                                            "failed" => DeliveryState::Failed,
-                                            _ => DeliveryState::Queued,
-                                        };
-                                        entry.set_delivery_state(state);
-                                        entry.bump_gen();
-                                    }
+                // Overlay the durable event-id delivery state for locally
+                // composed messages. The message-store row id is not the
+                // outgoing_messages event id.
+                if let Some(storage) = &self.storage {
+                    if let Ok(outgoing) = storage.list_outgoing_for_topic(&topic) {
+                        for row in outgoing {
+                            if let Some(index) = self.entries.iter().position(|entry| {
+                                entry.message_hash
+                                    == hex::decode(&row.hash)
+                                        .ok()
+                                        .and_then(|bytes| bytes.try_into().ok())
+                            }) {
+                                if let Some(entry) = self.entries.get_mut(index) {
+                                    entry.event_id = row.event_id;
+                                    let state = match row.delivery_state.as_str() {
+                                        "sent" => DeliveryState::Sent,
+                                        "delivered" => DeliveryState::Delivered,
+                                        "seen" => DeliveryState::Seen,
+                                        "failed" => DeliveryState::Failed,
+                                        _ => DeliveryState::Queued,
+                                    };
+                                    entry.set_delivery_state(state);
+                                    entry.bump_gen();
                                 }
                             }
-                            self.rebuild_entry_indexes();
                         }
+                        self.rebuild_entry_indexes();
                     }
+                }
 
                 // Overlay outgoing delivery states from SQLite onto the
                 // ChatEntries so the GUI shows delivery indicators from the
@@ -11075,11 +11154,13 @@ impl IcedChat {
                     return iced::Task::none();
                 }
                 let local_hex = self.local_public.to_string();
-                let offer_states: std::collections::HashMap<([u8; 32], [u8; 32]), DirectOfferState> =
-                    offer_states
-                        .into_iter()
-                        .map(|row| ((row.owner, row.offer_id), row.state))
-                        .collect();
+                let offer_states: std::collections::HashMap<
+                    ([u8; 32], [u8; 32]),
+                    DirectOfferState,
+                > = offer_states
+                    .into_iter()
+                    .map(|row| ((row.owner, row.offer_id), row.state))
+                    .collect();
                 for row in &rows {
                     let state = row.signed_bytes.as_deref().and_then(|signed| {
                         let (_, message, _) = SignedMessage::verify_and_decode(signed).ok()?;
@@ -11128,7 +11209,10 @@ impl IcedChat {
             AppMessage::RoomJoinFailed { error, generation } => {
                 let from_discover = self.finish_discover_ticket(
                     generation,
-                    Some(crate::i18n::t_args("discover.join_failed", &[("error", &error)])),
+                    Some(crate::i18n::t_args(
+                        "discover.join_failed",
+                        &[("error", &error)],
+                    )),
                 );
                 // A superseded completion must not change the newer room or
                 // leave the Discover ticket permanently pending.
@@ -11152,7 +11236,8 @@ impl IcedChat {
                 }
                 if self.rooms_state.create_room_submitting {
                     self.rooms_state.create_room_submitting = false;
-                    self.rooms_state.create_room_error = Some(format!("Room creation failed: {error}"));
+                    self.rooms_state.create_room_error =
+                        Some(format!("Room creation failed: {error}"));
                     return iced::Task::none();
                 }
                 // State-safety: a stale join failure for a superseded room
@@ -11178,7 +11263,8 @@ impl IcedChat {
                         .gui_action_history
                         .set_state(&action_id, GuiActionState::Failed);
                 }
-                self.chat_list_error = crate::i18n::t_args("discover.join_failed", &[("error", &error)]);
+                self.chat_list_error =
+                    crate::i18n::t_args("discover.join_failed", &[("error", &error)]);
                 if self.screen == Screen::Discover {
                     self.discover_room_error = self.chat_list_error.clone();
                     return iced::Task::none();
@@ -11200,24 +11286,39 @@ impl IcedChat {
                     self.ticket_join_validation_error(crate::i18n::t("discover.ticket_empty"));
                     return iced::Task::none();
                 }
-                let managed_invitation_v2 = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitationV2::PREFIX) {
-                    match boru_core::chat_core::protocol::ManagedRoomInvitationV2::parse(ticket_input) {
+                let managed_invitation_v2 = if ticket_input
+                    .starts_with(boru_core::chat_core::protocol::ManagedRoomInvitationV2::PREFIX)
+                {
+                    match boru_core::chat_core::protocol::ManagedRoomInvitationV2::parse(
+                        ticket_input,
+                    ) {
                         Ok(invitation) => Some(invitation),
                         Err(error) => {
-                            self.ticket_join_validation_error(format!("Invalid recipient-bound invitation: {error}"));
+                            self.ticket_join_validation_error(format!(
+                                "Invalid recipient-bound invitation: {error}"
+                            ));
                             return iced::Task::none();
                         }
                     }
-                } else { None };
-                let managed_invitation = if ticket_input.starts_with(boru_core::chat_core::protocol::ManagedRoomInvitation::PREFIX) {
-                    match boru_core::chat_core::protocol::ManagedRoomInvitation::parse(ticket_input) {
+                } else {
+                    None
+                };
+                let managed_invitation = if ticket_input
+                    .starts_with(boru_core::chat_core::protocol::ManagedRoomInvitation::PREFIX)
+                {
+                    match boru_core::chat_core::protocol::ManagedRoomInvitation::parse(ticket_input)
+                    {
                         Ok(invitation) => Some(invitation),
                         Err(error) => {
-                            self.ticket_join_validation_error(format!("Invalid owner-bound invitation: {error}"));
+                            self.ticket_join_validation_error(format!(
+                                "Invalid owner-bound invitation: {error}"
+                            ));
                             return iced::Task::none();
                         }
                     }
-                } else { None };
+                } else {
+                    None
+                };
                 let ticket = if let Some(invitation) = managed_invitation_v2.as_ref() {
                     invitation.ticket.clone()
                 } else if let Some(invitation) = managed_invitation.as_ref() {
@@ -11231,50 +11332,76 @@ impl IcedChat {
                         },
                         Ok(RoomInvitation::Legacy(ticket)) => ticket,
                         Err(e) => {
-                            self.ticket_join_validation_error(crate::i18n::t_args("discover.ticket_invalid", &[("error", &e.to_string())]));
+                            self.ticket_join_validation_error(crate::i18n::t_args(
+                                "discover.ticket_invalid",
+                                &[("error", &e.to_string())],
+                            ));
                             return iced::Task::none();
                         }
                     }
                 };
                 if let Some(invitation) = managed_invitation_v2.as_ref() {
                     let Some(storage) = self.storage.as_ref() else {
-                        self.ticket_join_validation_error("SQLite storage unavailable; managed room cannot be joined".into());
+                        self.ticket_join_validation_error(
+                            "SQLite storage unavailable; managed room cannot be joined".into(),
+                        );
                         return iced::Task::none();
                     };
-                    if let Err(error) = storage.accept_room_authorization_invitation_v2(invitation) {
-                        self.ticket_join_validation_error(format!("Could not accept recipient-bound invitation: {error}"));
+                    if let Err(error) = storage.accept_room_authorization_invitation_v2(invitation)
+                    {
+                        self.ticket_join_validation_error(format!(
+                            "Could not accept recipient-bound invitation: {error}"
+                        ));
                         return iced::Task::none();
                     }
                     match storage.load_room_authorization(&ticket.topic) {
-                        Ok(Some((state, _))) => { self.room_authorization.insert(ticket.topic, state); }
+                        Ok(Some((state, _))) => {
+                            self.room_authorization.insert(ticket.topic, state);
+                        }
                         Ok(None) => {
-                            self.ticket_join_validation_error("Managed-room policy is missing; access remains denied".into());
+                            self.ticket_join_validation_error(
+                                "Managed-room policy is missing; access remains denied".into(),
+                            );
                             return iced::Task::none();
                         }
                         Err(error) => {
-                            self.ticket_join_validation_error(format!("Managed-room policy failed validation: {error}"));
+                            self.ticket_join_validation_error(format!(
+                                "Managed-room policy failed validation: {error}"
+                            ));
                             return iced::Task::none();
                         }
                     }
                 } else if let Some(invitation) = managed_invitation.as_ref() {
                     let Some(storage) = self.storage.as_ref() else {
-                        self.ticket_join_validation_error("SQLite storage unavailable; managed room cannot be joined".into());
+                        self.ticket_join_validation_error(
+                            "SQLite storage unavailable; managed room cannot be joined".into(),
+                        );
                         return iced::Task::none();
                     };
                     if let Err(error) = storage.accept_room_authorization_bootstrap(
-                        &ticket.topic, &invitation.bootstrap, invitation.bootstrap.owner,
+                        &ticket.topic,
+                        &invitation.bootstrap,
+                        invitation.bootstrap.owner,
                     ) {
-                        self.ticket_join_validation_error(format!("Could not pin managed-room owner root: {error}"));
+                        self.ticket_join_validation_error(format!(
+                            "Could not pin managed-room owner root: {error}"
+                        ));
                         return iced::Task::none();
                     }
                     match storage.load_room_authorization(&ticket.topic) {
-                        Ok(Some((state, _))) => { self.room_authorization.insert(ticket.topic, state); }
+                        Ok(Some((state, _))) => {
+                            self.room_authorization.insert(ticket.topic, state);
+                        }
                         Ok(None) => {
-                            self.ticket_join_validation_error("Managed-room policy is missing; access remains denied".into());
+                            self.ticket_join_validation_error(
+                                "Managed-room policy is missing; access remains denied".into(),
+                            );
                             return iced::Task::none();
                         }
                         Err(error) => {
-                            self.ticket_join_validation_error(format!("Managed-room policy failed validation: {error}"));
+                            self.ticket_join_validation_error(format!(
+                                "Managed-room policy failed validation: {error}"
+                            ));
                             return iced::Task::none();
                         }
                     }
@@ -11701,8 +11828,14 @@ impl IcedChat {
                         Shortcut::DesignerNudgeDown | Shortcut::DesignerNudgeLeft => -1.0,
                         _ => unreachable!(),
                     };
-                    let step = if self.settings_state.designer.fine_adjust { 1.0 } else { 8.0 };
-                    if self.settings_state.designer
+                    let step = if self.settings_state.designer.fine_adjust {
+                        1.0
+                    } else {
+                        8.0
+                    };
+                    if self
+                        .settings_state
+                        .designer
                         .selected_component
                         .is_some_and(|component| component.home_section().is_some())
                     {
@@ -11735,7 +11868,9 @@ impl IcedChat {
                             if !hidden.contains(&section) {
                                 hidden.push(section);
                                 self.set_layout_overrides(overrides);
-                                self.settings_state.designer.update(DesignerMessage::MarkDirty);
+                                self.settings_state
+                                    .designer
+                                    .update(DesignerMessage::MarkDirty);
                             }
                         }
                     }
@@ -11749,9 +11884,15 @@ impl IcedChat {
                         || self.settings_state.designer.resize_operation.is_some()
                         || self.settings_state.designer.selected_component.is_some())
                 {
-                    self.settings_state.designer.update(DesignerMessage::CancelDrag);
-                    self.settings_state.designer.update(DesignerMessage::CancelResize);
-                    self.settings_state.designer.update(DesignerMessage::Select(None));
+                    self.settings_state
+                        .designer
+                        .update(DesignerMessage::CancelDrag);
+                    self.settings_state
+                        .designer
+                        .update(DesignerMessage::CancelResize);
+                    self.settings_state
+                        .designer
+                        .update(DesignerMessage::Select(None));
                     self.settings_state.inspect_selected = None;
                     self.settings_state.inspect_hover = None;
                     return iced::Task::none();
@@ -11869,9 +12010,15 @@ impl IcedChat {
             #[cfg(feature = "dev-ui")]
             AppMessage::Shortcut(Shortcut::DesignerUndo) => {
                 if self.settings_state.designer.enabled {
-                    if let Some(layout) = self.settings_state.designer_history.undo(&self.active_layout) {
+                    if let Some(layout) = self
+                        .settings_state
+                        .designer_history
+                        .undo(&self.active_layout)
+                    {
                         self.set_layout_config(layout);
-                        self.settings_state.designer.update(DesignerMessage::MarkDirty);
+                        self.settings_state
+                            .designer
+                            .update(DesignerMessage::MarkDirty);
                     }
                 }
                 iced::Task::none()
@@ -11879,9 +12026,15 @@ impl IcedChat {
             #[cfg(feature = "dev-ui")]
             AppMessage::Shortcut(Shortcut::DesignerRedo) => {
                 if self.settings_state.designer.enabled {
-                    if let Some(layout) = self.settings_state.designer_history.redo(&self.active_layout) {
+                    if let Some(layout) = self
+                        .settings_state
+                        .designer_history
+                        .redo(&self.active_layout)
+                    {
                         self.set_layout_config(layout);
-                        self.settings_state.designer.update(DesignerMessage::MarkDirty);
+                        self.settings_state
+                            .designer
+                            .update(DesignerMessage::MarkDirty);
                     }
                 }
                 iced::Task::none()
@@ -11976,7 +12129,8 @@ impl IcedChat {
                 // and row-popover state from a previous visit so no stale
                 // sub-screen state is left behind (matches the Escape-key
                 // reset behaviour for the dashboard).
-                self.files_state.dashboard_active_tab = crate::dashboard_view_model::DashboardTab::SharedByMe;
+                self.files_state.dashboard_active_tab =
+                    crate::dashboard_view_model::DashboardTab::SharedByMe;
                 self.files_state.dashboard_search_input.clear();
                 self.files_state.shared_by_me_ui.clear();
                 self.refresh_shared_by_me_filter();
@@ -12910,7 +13064,8 @@ impl IcedChat {
                             }
                         };
                         // Look up cached catalogue metadata if available
-                        let file = self.files_state
+                        let file = self
+                            .files_state
                             .peer_catalogue_view
                             .as_ref()
                             .and_then(|(cached_peer, files)| {
@@ -13697,7 +13852,9 @@ impl IcedChat {
                     }
                 }
 
-                let ready_offers: Vec<_> = self.files_state.offer_ready_queue
+                let ready_offers: Vec<_> = self
+                    .files_state
+                    .offer_ready_queue
                     .lock()
                     .map(|mut queue| queue.drain(..).collect())
                     .unwrap_or_default();
@@ -13708,7 +13865,11 @@ impl IcedChat {
                         })
                     }) {
                         self.set_pending_direct_offer_ready(
-                            offer_id, ticket, None, self.local_public, None,
+                            offer_id,
+                            ticket,
+                            None,
+                            self.local_public,
+                            None,
                         );
                     }
                 }
@@ -13973,9 +14134,7 @@ impl IcedChat {
                 // compact widths; otherwise it unexpectedly reopens later.
                 if self.details_panel_open && matches!(self.screen, Screen::Chat { .. }) {
                     let layout = self.boru_layout();
-                    let sidebar_width = layout
-                        .sidebar
-                        .width_for_window(width, &layout.responsive);
+                    let sidebar_width = layout.sidebar.width_for_window(width, &layout.responsive);
                     if width
                         < sidebar_width
                             + layout.chat.details_panel_width
@@ -14013,20 +14172,32 @@ impl IcedChat {
                     .set_title("Save redacted Boru support bundle")
                     .set_file_name("boru-support-bundle.json")
                     .save_file()
-                else { return iced::Task::none(); };
+                else {
+                    return iced::Task::none();
+                };
                 let input = boru_core::support_bundle::SupportBundleInput {
                     build_sha: option_env!("GIT_HASH").unwrap_or("unknown").into(),
-                    os: std::env::consts::OS.into(), arch: std::env::consts::ARCH.into(),
-                    enabled_features: vec!["net".into(), "gui".into()], endpoint_id: self.local_public.to_string(),
-                    relay_transport: format!("{:?}", self.relay_mode), dht_health: format!("mesh: {:?}", self.mesh_health),
-                    connection_paths: vec![format!("direct_peers={}", self.direct_peers), format!("relayed_peers={}", self.relayed_peers)],
-                    schema_version: "runtime diagnostics".into(), active_subscription_count: self.room_neighbor_counts.len(),
-                    active_task_count: self.background_subscriptions_in_flight.len(), diagnostics: Some(DIAGNOSTICS.clone()), journal: Some(self.iced_diagnostics.clone()),
+                    os: std::env::consts::OS.into(),
+                    arch: std::env::consts::ARCH.into(),
+                    enabled_features: vec!["net".into(), "gui".into()],
+                    endpoint_id: self.local_public.to_string(),
+                    relay_transport: format!("{:?}", self.relay_mode),
+                    dht_health: format!("mesh: {:?}", self.mesh_health),
+                    connection_paths: vec![
+                        format!("direct_peers={}", self.direct_peers),
+                        format!("relayed_peers={}", self.relayed_peers),
+                    ],
+                    schema_version: "runtime diagnostics".into(),
+                    active_subscription_count: self.room_neighbor_counts.len(),
+                    active_task_count: self.background_subscriptions_in_flight.len(),
+                    diagnostics: Some(DIAGNOSTICS.clone()),
+                    journal: Some(self.iced_diagnostics.clone()),
                 };
-                self.connection_details_announcement = match boru_core::support_bundle::export_json(&path, &input) {
-                    Ok(()) => Some(format!("Support bundle saved to {}", path.display())),
-                    Err(error) => Some(format!("Support bundle failed: {error}")),
-                };
+                self.connection_details_announcement =
+                    match boru_core::support_bundle::export_json(&path, &input) {
+                        Ok(()) => Some(format!("Support bundle saved to {}", path.display())),
+                        Err(error) => Some(format!("Support bundle failed: {error}")),
+                    };
                 iced::Task::none()
             }
 
@@ -14082,7 +14253,8 @@ impl IcedChat {
 
             #[cfg(feature = "dev-ui")]
             AppMessage::GalleryCustomWidth(width) => {
-                self.settings_state.gallery_state.preset = crate::component_gallery::GalleryWidthPreset::Custom;
+                self.settings_state.gallery_state.preset =
+                    crate::component_gallery::GalleryWidthPreset::Custom;
                 self.settings_state.gallery_state.custom_width = width;
                 iced::Task::none()
             }
@@ -14592,14 +14764,23 @@ impl IcedChat {
         // ── Auto ReadReceipt: when user is viewing the chat,
         // send ReadReceipt for incoming remote text messages ──
         let read_receipt_task = if self.follow_latest {
-            if let NetEvent::Message { from, message, sent_at, .. } = event {
+            if let NetEvent::Message {
+                from,
+                message,
+                sent_at,
+                ..
+            } = event
+            {
                 if *from != self.local_public {
                     if let crate::Message::Message { .. } = message {
                         let msg_hash = message_hash(message);
-                        let message_id = boru_core::chat_core::get_signed_message(*from, msg_hash, *sent_at)
-                            .as_deref()
-                            .and_then(|bytes| SignedMessage::verify_and_decode_with_id(bytes).ok())
-                            .map(|(_, _, _, id)| id);
+                        let message_id =
+                            boru_core::chat_core::get_signed_message(*from, msg_hash, *sent_at)
+                                .as_deref()
+                                .and_then(|bytes| {
+                                    SignedMessage::verify_and_decode_with_id(bytes).ok()
+                                })
+                                .map(|(_, _, _, id)| id);
                         if let Some(ref sender) = self.sender {
                             let sk = self.secret_key.clone();
                             let s = sender.clone();
@@ -14614,7 +14795,9 @@ impl IcedChat {
                                             message_hash: msg_hash,
                                         },
                                     };
-                                    if let Ok(encoded) = SignedMessage::sign_and_encode(&sk, &receipt) {
+                                    if let Ok(encoded) =
+                                        SignedMessage::sign_and_encode(&sk, &receipt)
+                                    {
                                         s.broadcast(encoded).await.ok();
                                     }
                                 },
@@ -14919,11 +15102,13 @@ impl IcedChat {
                 // plain came-online entry on reconnects.
                 if !self.note_peer_first_seen(*peer) {
                     let name = self.resolve_name(peer);
-                    self.notifications_state.push_activity(format!("{name} came online"), ActivityKind::Online);
+                    self.notifications_state
+                        .push_activity(format!("{name} came online"), ActivityKind::Online);
                 }
             } else {
                 let name = self.resolve_name(peer);
-                self.notifications_state.push_activity(format!("{name} went offline"), ActivityKind::Offline);
+                self.notifications_state
+                    .push_activity(format!("{name} went offline"), ActivityKind::Offline);
             }
         }
     }
@@ -15140,21 +15325,33 @@ impl ChatCallbacks for IcedChat {
         peer: &PublicKey,
         permission: Permission,
     ) -> bool {
-        let Some(topic) = topic else { return true; };
+        let Some(topic) = topic else {
+            return true;
+        };
         if let Some(state) = self.room_authorization.get(&topic) {
             return state.allows(peer, permission);
         }
         // An absent in-memory snapshot is not enough to infer a legacy room:
         // consult durable managed classification. Only an authoritative SQL
         // absence preserves legacy/direct behavior; read errors fail closed.
-        match self.storage.as_ref().map(|storage| storage.room_authorization_status(&topic)) {
+        match self
+            .storage
+            .as_ref()
+            .map(|storage| storage.room_authorization_status(&topic))
+        {
             Some(Ok(Some(_))) | Some(Err(_)) => false,
             Some(Ok(None)) | None => true,
         }
     }
 
-    fn apply_room_authorization(&mut self, topic: Option<TopicId>, event: AuthorizationEvent) -> bool {
-        let Some(topic) = topic else { return false; };
+    fn apply_room_authorization(
+        &mut self,
+        topic: Option<TopicId>,
+        event: AuthorizationEvent,
+    ) -> bool {
+        let Some(topic) = topic else {
+            return false;
+        };
         let Some(state) = self.room_authorization.get_mut(&topic) else {
             tracing::debug!(%topic, "rejecting authorization event for unmanaged room");
             return false;
@@ -15369,7 +15566,8 @@ impl ChatCallbacks for IcedChat {
                 && entry.delivery_state != DeliveryState::Seen
             {
                 entry.delivery_state = DeliveryState::Seen;
-                entry.delivery_facts = boru_core::chat_history::DeliveryFacts::from_legacy(&entry.delivery_state);
+                entry.delivery_facts =
+                    boru_core::chat_history::DeliveryFacts::from_legacy(&entry.delivery_state);
                 entry.widget_gen = entry.widget_gen.wrapping_add(1);
                 entry.update_cache();
                 visible_updated = true;
@@ -15488,11 +15686,9 @@ impl ChatCallbacks for IcedChat {
             return;
         }
         if let Some(bytes) = signed_bytes {
-            if let Err(error) = storage.record_thread_reply(
-                topic.as_bytes(),
-                &target.thread_root_id,
-                false,
-            ) {
+            if let Err(error) =
+                storage.record_thread_reply(topic.as_bytes(), &target.thread_root_id, false)
+            {
                 warn!(%error, "failed to update incoming thread unread state");
             }
             if let Err(error) = storage.insert_thread_message(
@@ -15607,15 +15803,19 @@ impl ChatCallbacks for IcedChat {
             // Queue the sender's poster blob for an off-thread fetch, same
             // as the initial-card path below.
             if let Some(hash) = thumbnail_hash {
-                let identity = self.entries[idx].download.as_ref().map(|download| AttachmentOperationId {
-                    topic: self.topic,
-                    event_id: self.entries[idx].event_id,
-                    content_hash: download.expected_content_hash.clone(),
-                    generation: self.conversation_generation,
-                });
+                let identity =
+                    self.entries[idx]
+                        .download
+                        .as_ref()
+                        .map(|download| AttachmentOperationId {
+                            topic: self.topic,
+                            event_id: self.entries[idx].event_id,
+                            content_hash: download.expected_content_hash.clone(),
+                            generation: self.conversation_generation,
+                        });
                 if let Some(identity) = identity {
-                self.pending_thumbnail_fetch
-                    .push_back((identity, hash, ticket.clone()));
+                    self.pending_thumbnail_fetch
+                        .push_back((identity, hash, ticket.clone()));
                 }
             }
             return;
@@ -15646,15 +15846,19 @@ impl ChatCallbacks for IcedChat {
         // shows the file-type placeholder while it is pending; on success
         // ThumbnailFetched populates the handle + dimensions.
         if let Some(hash) = thumbnail_hash {
-            let identity = self.entries[entry_index].download.as_ref().map(|download| AttachmentOperationId {
-                topic: self.topic,
-                event_id: self.entries[entry_index].event_id,
-                content_hash: download.expected_content_hash.clone(),
-                generation: self.conversation_generation,
-            });
+            let identity =
+                self.entries[entry_index]
+                    .download
+                    .as_ref()
+                    .map(|download| AttachmentOperationId {
+                        topic: self.topic,
+                        event_id: self.entries[entry_index].event_id,
+                        content_hash: download.expected_content_hash.clone(),
+                        generation: self.conversation_generation,
+                    });
             if let Some(identity) = identity {
-            self.pending_thumbnail_fetch
-                .push_back((identity, hash, ticket.clone()));
+                self.pending_thumbnail_fetch
+                    .push_back((identity, hash, ticket.clone()));
             }
         }
     }
@@ -15726,15 +15930,17 @@ impl ChatCallbacks for IcedChat {
             }
             if queue_thumbnail {
                 if let Some(hash) = thumbnail_hash {
-                    let identity = self.entries[index].download.as_ref().map(|download| AttachmentOperationId {
-                        topic: self.topic,
-                        event_id: self.entries[index].event_id,
-                        content_hash: download.expected_content_hash.clone(),
-                        generation: self.conversation_generation,
+                    let identity = self.entries[index].download.as_ref().map(|download| {
+                        AttachmentOperationId {
+                            topic: self.topic,
+                            event_id: self.entries[index].event_id,
+                            content_hash: download.expected_content_hash.clone(),
+                            generation: self.conversation_generation,
+                        }
                     });
                     if let Some(identity) = identity {
-                    self.pending_thumbnail_fetch
-                        .push_back((identity, hash, ticket));
+                        self.pending_thumbnail_fetch
+                            .push_back((identity, hash, ticket));
                     }
                 }
             }
@@ -15855,13 +16061,7 @@ impl ChatCallbacks for IcedChat {
         }
     }
 
-    fn pin_message(
-        &mut self,
-        topic: TopicId,
-        hash: MessageHash,
-        author: PublicKey,
-        sent_at: u64,
-    ) {
+    fn pin_message(&mut self, topic: TopicId, hash: MessageHash, author: PublicKey, sent_at: u64) {
         self.pinned_state
             .apply_authenticated(topic, hash, PinAction::Pin, author, sent_at);
         if let Some(storage) = &self.storage {
@@ -16398,7 +16598,8 @@ impl IcedChat {
             return;
         };
         let (Some(section), Some(target)) = (operation.section, operation.proposed_index) else {
-            self.settings_state.designer
+            self.settings_state
+                .designer
                 .reject("Drop rejected: no valid Home layout slot was selected");
             return;
         };
@@ -16409,7 +16610,8 @@ impl IcedChat {
             .iter()
             .position(|candidate| *candidate == section)
         else {
-            self.settings_state.designer
+            self.settings_state
+                .designer
                 .reject("Drop rejected: the selected section is not in the Home layout");
             return;
         };
@@ -16425,7 +16627,9 @@ impl IcedChat {
             .get_or_insert_with(Default::default)
             .section_order = Some(layout.home.section_order.clone());
         self.set_layout_overrides(overrides);
-        self.settings_state.designer.update(DesignerMessage::MarkDirty);
+        self.settings_state
+            .designer
+            .update(DesignerMessage::MarkDirty);
     }
 
     #[cfg(feature = "dev-ui")]
@@ -16448,8 +16652,12 @@ impl IcedChat {
             .get_or_insert_with(Default::default)
             .section_order = Some(layout.home.section_order.clone());
         self.set_layout_overrides(overrides);
-        self.settings_state.designer_history.record(&before, &self.active_layout);
-        self.settings_state.designer.update(DesignerMessage::MarkDirty);
+        self.settings_state
+            .designer_history
+            .record(&before, &self.active_layout);
+        self.settings_state
+            .designer
+            .update(DesignerMessage::MarkDirty);
     }
 
     /// Apply a resize gesture to the semantic layout field exposed by the
@@ -16514,7 +16722,8 @@ impl IcedChat {
                     self.settings_state.designer.fine_adjust,
                 );
                 if value < 1.0 || value > 1200.0 {
-                    self.settings_state.designer
+                    self.settings_state
+                        .designer
                         .reject("Resize rejected: composer width must stay between 1px and 1200px");
                     return;
                 }
@@ -16547,7 +16756,9 @@ impl IcedChat {
             _ => return,
         }
         self.set_layout_overrides(overrides);
-        self.settings_state.designer.update(DesignerMessage::MarkDirty);
+        self.settings_state
+            .designer
+            .update(DesignerMessage::MarkDirty);
         debug!(component = %component, value, "designer resize updated");
     }
 
@@ -16580,9 +16791,11 @@ impl IcedChat {
         let validation_errors = crate::layout_config::validate_layout_overrides(&overrides);
         if !validation_errors.is_empty() {
             #[cfg(feature = "dev-ui")]
-            self.settings_state.designer.update(DesignerMessage::SetValidationErrors(
-                validation_errors.clone(),
-            ));
+            self.settings_state
+                .designer
+                .update(DesignerMessage::SetValidationErrors(
+                    validation_errors.clone(),
+                ));
             tracing::warn!(issues = ?validation_errors, "layout override rejected by validation");
             return;
         }
@@ -16609,7 +16822,8 @@ impl IcedChat {
             if let Some(error) =
                 crate::layout_config::validate_layout_overrides(&round_tripped).first()
             {
-                self.settings_state.designer
+                self.settings_state
+                    .designer
                     .reject(format!("Layout rejected after serialization: {error}"));
                 return;
             }
@@ -16630,7 +16844,9 @@ impl IcedChat {
         }
         self.set_layout_config(merged);
         #[cfg(feature = "dev-ui")]
-        self.settings_state.designer.update(DesignerMessage::ClearValidationErrors);
+        self.settings_state
+            .designer
+            .update(DesignerMessage::ClearValidationErrors);
     }
 
     /// BORU-UI-07: recompute `active_theme` from the current dark-mode base
@@ -16974,9 +17190,9 @@ impl IcedChat {
     pub fn view(&self) -> iced::Element<'_, AppMessage> {
         crate::design_tokens::set_active_colors(self.dark_mode, self.active_theme.colors);
         let _timer = PerfTracker::timer("view", format!("{:?}", self.screen));
-        use iced::widget::{container, row};
         #[cfg(feature = "dev-ui")]
         use iced::widget::text;
+        use iced::widget::{container, row};
         use iced::Length;
 
         // The persistent primary-navigation rail stays visible on every screen.
@@ -17056,10 +17272,14 @@ impl IcedChat {
             self.settings_state.designer.enabled,
             self.settings_state.designer.hovered_component,
             self.settings_state.designer.selected_component,
-            self.settings_state.designer.resize_operation.as_ref().and_then(|op| {
-                (op.component == crate::designer::ComponentId::Sidebar)
-                    .then_some(self.boru_layout().sidebar.width)
-            }),
+            self.settings_state
+                .designer
+                .resize_operation
+                .as_ref()
+                .and_then(|op| {
+                    (op.component == crate::designer::ComponentId::Sidebar)
+                        .then_some(self.boru_layout().sidebar.width)
+                }),
         );
         #[cfg(feature = "dev-ui")]
         let main_panel = self.inspect_region(self.component_id_for_screen(), main_panel);
@@ -17163,9 +17383,7 @@ impl IcedChat {
                         .height(Length::Fill)
                         .style(move |_t| {
                             iced::widget::container::Style {
-                                background: Some(iced::Background::Color(
-                                    btheme.colors.surface,
-                                )),
+                                background: Some(iced::Background::Color(btheme.colors.surface)),
                                 ..Default::default()
                             }
                         }),
@@ -17186,7 +17404,8 @@ impl IcedChat {
         // stays fully interactive beside it; closing (Ctrl+Shift+D or the ×
         // button) returns to the exact layout. Compiled only with dev-ui.
         #[cfg(feature = "dev-ui")]
-        let base = if self.settings_state.inspector_visible || self.settings_state.designer.enabled {
+        let base = if self.settings_state.inspector_visible || self.settings_state.designer.enabled
+        {
             let inspector = self.view_inspector_panel();
             container(
                 row![
@@ -17251,7 +17470,9 @@ impl IcedChat {
         };
 
         #[cfg(feature = "dev-ui")]
-        let result = if self.settings_state.inspect_ui_enabled && self.settings_state.inspect_hover.is_some() {
+        let result = if self.settings_state.inspect_ui_enabled
+            && self.settings_state.inspect_hover.is_some()
+        {
             let hover = self.settings_state.inspect_hover.unwrap();
             let pill = container(
                 text(format!("🔍 {}", hover.label()))
@@ -17291,7 +17512,8 @@ impl IcedChat {
             let banner_text = if has_errors {
                 format!(
                     "DESIGNER ERROR: {}",
-                    self.settings_state.designer
+                    self.settings_state
+                        .designer
                         .validation_errors
                         .first()
                         .cloned()
@@ -17476,7 +17698,6 @@ pub fn keyboard_shortcuts_subscription() -> iced::Subscription<AppMessage> {
         }
     })
 }
-
 
 struct RxHandle(Arc<Mutex<Receiver<ConversationNetEvent>>>);
 
@@ -17788,7 +18009,6 @@ async fn audio_worker(
     }
 }
 
-
 fn subscription_stream(
     rx: &RxHandle,
     friend_rx: &FriendRxHandle,
@@ -17985,7 +18205,6 @@ fn subscription_stream(
     ))
 }
 
-
 impl IcedChat {
     pub fn subscription(
         rx: Arc<Mutex<Receiver<ConversationNetEvent>>>,
@@ -18181,7 +18400,8 @@ impl IcedChat {
         // FileSharing is only pre-warmed while the default Files tab is
         // active; owned tabs render entirely different trees (live path).
         if screen == Screen::FileSharing
-            && self.files_state.dashboard_active_tab != crate::dashboard_view_model::DashboardTab::SharedByMe
+            && self.files_state.dashboard_active_tab
+                != crate::dashboard_view_model::DashboardTab::SharedByMe
         {
             return;
         }
@@ -18557,7 +18777,10 @@ mod tests {
     #[test]
     fn started_without_total_preserves_attachment_size() {
         assert_eq!(IcedChat::preserve_started_total(None, Some(42)), Some(42));
-        assert_eq!(IcedChat::preserve_started_total(Some(99), Some(42)), Some(99));
+        assert_eq!(
+            IcedChat::preserve_started_total(Some(99), Some(42)),
+            Some(99)
+        );
         assert_eq!(IcedChat::preserve_started_total(None, None), None);
     }
 
@@ -18569,9 +18792,7 @@ mod tests {
             boru_core::directory::directory_topic(relay_url),
         );
         assert_ne!(
-            IcedChat::derive_directory_topic_from_relay(
-                "Default Relay (production) servers"
-            ),
+            IcedChat::derive_directory_topic_from_relay("Default Relay (production) servers"),
             boru_core::directory::directory_topic(relay_url),
             "human-readable relay labels must not identify the directory mesh"
         );
@@ -19435,8 +19656,14 @@ mod tests {
 
         // Clearing is performed synchronously so the durable store and the
         // in-memory view cannot diverge while a room switch is in flight.
-        assert!(!app.history_clear_pending, "clear operation completes in update");
-        assert!(!app.history_confirm_clear, "confirmation closes after success");
+        assert!(
+            !app.history_clear_pending,
+            "clear operation completes in update"
+        );
+        assert!(
+            !app.history_confirm_clear,
+            "confirmation closes after success"
+        );
 
         let topic = app.topic;
         let room_history = app.room_history.clone();
@@ -19561,7 +19788,10 @@ mod tests {
         let task = app.update(AppMessage::OpenConnectionDetails);
         drop(task); // focus task, not needed for state checks
 
-        assert!(!app.rooms_state.show_create_room_dialog, "create-room dialog cleared");
+        assert!(
+            !app.rooms_state.show_create_room_dialog,
+            "create-room dialog cleared"
+        );
         assert!(!app.history_confirm_clear, "history confirm cleared");
         assert!(!app.friend_remove_confirm, "remove confirm cleared");
         assert!(!app.friend_block_confirm, "block confirm cleared");
@@ -19721,7 +19951,10 @@ mod tests {
         let task = app.update(AppMessage::CancelCreateRoom);
         drop(task);
         assert!(!app.rooms_state.show_create_room_dialog);
-        assert!(app.rooms_state.create_room_error.is_none(), "inline error cleared");
+        assert!(
+            app.rooms_state.create_room_error.is_none(),
+            "inline error cleared"
+        );
 
         app.show_create_group_dialog = true;
         app.create_group_error = Some("boom".to_string());
@@ -19735,7 +19968,10 @@ mod tests {
         let task = app.update(AppMessage::CancelShareLocalService);
         drop(task);
         assert!(!app.tunnels_state.share_local_service_open);
-        assert!(app.tunnels_state.share_service_error.is_none(), "inline error cleared");
+        assert!(
+            app.tunnels_state.share_service_error.is_none(),
+            "inline error cleared"
+        );
 
         drop(runtime);
     }
@@ -19798,7 +20034,10 @@ mod tests {
             app.tunnels_state.share_local_service_open,
             "dialog stays open on invalid port"
         );
-        assert!(app.tunnels_state.share_service_error.is_some(), "inline port error set");
+        assert!(
+            app.tunnels_state.share_service_error.is_some(),
+            "inline port error set"
+        );
         assert!(!app.tunnels_state.share_service_submitting);
 
         drop(runtime);
@@ -20405,7 +20644,7 @@ mod tests {
                 label: "p".into(),
                 body: format!("img {i}"),
                 message_hash: None,
-            message_id: None,
+                message_id: None,
                 edited: false,
                 reactions: vec![],
                 image_handle: None,
@@ -20419,7 +20658,7 @@ mod tests {
                 timestamp: Some(i as i64),
                 event_id: 0,
                 delivery_state: DeliveryState::default(),
-            delivery_facts: boru_core::chat_history::DeliveryFacts::default(),
+                delivery_facts: boru_core::chat_history::DeliveryFacts::default(),
                 sender_key: None,
                 download: None,
                 widget_gen: 0,
@@ -21907,11 +22146,7 @@ mod tests {
             !profile.contains("TYPO_"),
             "local profile block must not use raw TYPO_ sizes"
         );
-        let identity = method_source(
-            settings_src,
-            "fn profile_identity_card(",
-            "#[cfg(test)]",
-        );
+        let identity = method_source(settings_src, "fn profile_identity_card(", "#[cfg(test)]");
         assert!(
             !identity.contains("TYPO_"),
             "profile identity card must not use raw TYPO_ sizes"
@@ -21935,11 +22170,7 @@ mod tests {
         let src = include_str!("app.rs");
         let chat_src = include_str!("app/chat.rs");
         let settings_src = include_str!("app/settings.rs");
-        let identity = method_source(
-            settings_src,
-            "fn profile_identity_card(",
-            "#[cfg(test)]",
-        );
+        let identity = method_source(settings_src, "fn profile_identity_card(", "#[cfg(test)]");
         assert!(
             identity.contains("TypeRole::TechnicalValue"),
             "friend ID (public key) must use TypeRole::TechnicalValue"
@@ -22932,7 +23163,8 @@ mod tests {
             "UI must explain why the action is unavailable"
         );
         assert!(app
-            .notifications_state.toast_message
+            .notifications_state
+            .toast_message
             .as_deref()
             .unwrap()
             .contains("does not support voice calls"));
@@ -22989,7 +23221,8 @@ mod tests {
             "UI must explain why the action is unavailable"
         );
         assert!(app
-            .notifications_state.toast_message
+            .notifications_state
+            .toast_message
             .as_deref()
             .unwrap()
             .contains("does not support file transfer"));
@@ -23014,7 +23247,8 @@ mod tests {
             "UI must explain why the action is unavailable"
         );
         assert!(app
-            .notifications_state.toast_message
+            .notifications_state
+            .toast_message
             .as_deref()
             .unwrap()
             .contains("does not support screen sharing"));
@@ -23170,7 +23404,8 @@ mod tests {
             "a fallback source keeps the share streaming"
         );
         assert!(
-            app.notifications_state.toast_message
+            app.notifications_state
+                .toast_message
                 .as_deref()
                 .unwrap_or_default()
                 .contains("Screen share paused"),
@@ -23442,7 +23677,10 @@ mod tests {
             expires_at_ms,
             preferred_local_port: None,
         };
-        assert_eq!(app.handle_received_tunnel_offer(peer, offer), Some(tunnel_id));
+        assert_eq!(
+            app.handle_received_tunnel_offer(peer, offer),
+            Some(tunnel_id)
+        );
         assert!(!app.tunnels_state.received_tunnels[&tunnel_id].connected);
 
         let local_addr = "127.0.0.1:43123".parse().unwrap();
@@ -23450,9 +23688,7 @@ mod tests {
             tunnel_id,
             local_addr,
             cancellation: tokio_util::sync::CancellationToken::new(),
-            live_info: std::sync::Arc::new(
-                boru_core::tunnel::service::TunnelLiveInfo::default(),
-            ),
+            live_info: std::sync::Arc::new(boru_core::tunnel::service::TunnelLiveInfo::default()),
             requested_port: None,
         });
         let received = &app.tunnels_state.received_tunnels[&tunnel_id];
@@ -23510,13 +23746,17 @@ mod tests {
             !app.tunnels_state.show_create_tunnel_dialog,
             "picker must close after a blocked attempt"
         );
-        assert!(!app.tunnels_state.share_local_service_open, "share form must not open");
+        assert!(
+            !app.tunnels_state.share_local_service_open,
+            "share form must not open"
+        );
         assert!(
             app.notifications_state.toast_message.is_some(),
             "UI must explain why the action is unavailable"
         );
         assert!(app
-            .notifications_state.toast_message
+            .notifications_state
+            .toast_message
             .as_deref()
             .unwrap()
             .contains("does not support secure tunnels"));
@@ -23533,7 +23773,8 @@ mod tests {
         app.tunnels_state.share_local_service_open = true;
         app.tunnels_state.share_service_name = "Dev Server".to_string();
         app.tunnels_state.share_service_port = "3000".to_string();
-        app.tunnels_state.share_service_expiry = boru_core::tunnel::service::TunnelDuration::OneHour;
+        app.tunnels_state.share_service_expiry =
+            boru_core::tunnel::service::TunnelDuration::OneHour;
         let tunnel_count_before = app.tunnels_state.shared_tunnels.len();
 
         app.update(AppMessage::ConfirmShareLocalService);
@@ -24510,11 +24751,8 @@ mod tests {
         let (runtime, mut app, local_public, _) = build_join_request_test_app();
         let topic = TopicId::from_bytes([0x9a; 32]);
         let storage = boru_core::storage::Storage::memory().unwrap();
-        let bootstrap = boru_core::authorization::AuthorizationBootstrap::sign(
-            &app.secret_key,
-            topic,
-        )
-        .unwrap();
+        let bootstrap =
+            boru_core::authorization::AuthorizationBootstrap::sign(&app.secret_key, topic).unwrap();
         let state = boru_core::authorization::AuthorizationState::new(topic, local_public);
         storage
             .initialize_room_authorization_root(&topic, &bootstrap, &state)
@@ -24547,12 +24785,14 @@ mod tests {
         });
 
         assert!(app.room_authorization.contains_key(&topic));
-        assert!(<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
-            &app,
-            Some(topic),
-            &local_public,
-            boru_core::authorization::Permission::SendMessages,
-        ));
+        assert!(
+            <IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
+                &app,
+                Some(topic),
+                &local_public,
+                boru_core::authorization::Permission::SendMessages,
+            )
+        );
     }
 
     #[test]
@@ -24562,11 +24802,9 @@ mod tests {
         let background = TopicId::from_bytes([0x72; 32]);
         let storage = boru_core::storage::Storage::memory().unwrap();
         for topic in [first, background] {
-            let bootstrap = boru_core::authorization::AuthorizationBootstrap::sign(
-                &app.secret_key,
-                topic,
-            )
-            .unwrap();
+            let bootstrap =
+                boru_core::authorization::AuthorizationBootstrap::sign(&app.secret_key, topic)
+                    .unwrap();
             let state = boru_core::authorization::AuthorizationState::new(topic, app.local_public);
             storage
                 .initialize_room_authorization_root(&topic, &bootstrap, &state)
@@ -24582,28 +24820,34 @@ mod tests {
 
         assert_eq!(app.topic, background);
         assert_eq!(app.screen, Screen::Chat { topic: background });
-        assert!(<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
-            &app,
-            Some(background),
-            &app.local_public,
-            boru_core::authorization::Permission::SendMessages,
-        ));
-        assert!(<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
-            &app,
-            Some(first),
-            &app.local_public,
-            boru_core::authorization::Permission::SendMessages,
-        ));
+        assert!(
+            <IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
+                &app,
+                Some(background),
+                &app.local_public,
+                boru_core::authorization::Permission::SendMessages,
+            )
+        );
+        assert!(
+            <IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
+                &app,
+                Some(first),
+                &app.local_public,
+                boru_core::authorization::Permission::SendMessages,
+            )
+        );
 
         drop(app.update(AppMessage::OpenRoom(first)));
         assert_eq!(app.topic, first);
         assert_eq!(app.screen, Screen::Chat { topic: first });
-        assert!(<IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
-            &app,
-            Some(background),
-            &app.local_public,
-            boru_core::authorization::Permission::SendMessages,
-        ));
+        assert!(
+            <IcedChat as boru_core::chat_callbacks::ChatCallbacks>::room_allows(
+                &app,
+                Some(background),
+                &app.local_public,
+                boru_core::authorization::Permission::SendMessages,
+            )
+        );
     }
 
     fn build_join_request_test_app() -> (tokio::runtime::Runtime, IcedChat, PublicKey, PublicKey) {
@@ -25316,7 +25560,12 @@ mod tests {
                         entry.download.as_ref().map(|d| d.transfer_id) == Some(Some(id))
                     })
                 })
-                .or_else(|| transfer_id.is_none().then_some(self.download_entry_index).flatten())
+                .or_else(|| {
+                    transfer_id
+                        .is_none()
+                        .then_some(self.download_entry_index)
+                        .flatten()
+                })
         }
 
         /// Replica of IcedChat::handle_download_progress (lines 1818–1923).
@@ -25867,9 +26116,7 @@ mod tests {
         };
         attachment.state = DownloadState::Completed {
             saved_name: "clip.mp4".into(),
-            saved_path: Some(
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/bin/boru/app.rs"),
-            ),
+            saved_path: Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/bin/boru/app.rs")),
             total_size,
         };
         assert_eq!(
@@ -25960,8 +26207,7 @@ mod tests {
         attachment.state = DownloadState::Completed {
             saved_name: "clip.mp4".into(),
             saved_path: Some(
-                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("src/bin/boru/app.rs"),
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/bin/boru/app.rs"),
             ),
             total_size: Some(20),
         };
@@ -27774,9 +28020,11 @@ mod tests {
             updated_at_ms: now_ms,
             error: None,
         };
-        app.files_state.inbound_active
+        app.files_state
+            .inbound_active
             .insert("dmgr-in-1".to_string(), inbound_record);
-        app.files_state.outbound_active
+        app.files_state
+            .outbound_active
             .insert("dmgr-out-1".to_string(), outbound_record);
         if let Ok(mut labels) = app.files_state.inbound_item_labels.lock() {
             labels.insert("hash-in-1".to_string(), "report.pdf".to_string());
@@ -27816,14 +28064,17 @@ mod tests {
             updated_at_ms: now_ms,
             error: None,
         };
-        app.files_state.outbound_active
+        app.files_state
+            .outbound_active
             .insert("dmgr-out-stop".to_string(), record);
 
         let task = app.update(AppMessage::DownloadingStop("dmgr-out-stop".to_string()));
         drop(task);
 
         assert!(
-            !app.files_state.outbound_active.contains_key("dmgr-out-stop"),
+            !app.files_state
+                .outbound_active
+                .contains_key("dmgr-out-stop"),
             "stopped upload must leave the active list"
         );
         // The authoritative projection now records the cancelled outbound row.
@@ -28555,10 +28806,8 @@ mod tests {
             .any(|entry| entry.body == "shared-path test message"));
         // Verify self_sent_events was populated
         assert!(!app.self_sent_events.is_empty());
-        let stored = boru_core::store::MessageStore::open(
-            &app.data_dir.join("message_store.db"),
-        )
-        .expect("open durable message store");
+        let stored = boru_core::store::MessageStore::open(&app.data_dir.join("message_store.db"))
+            .expect("open durable message store");
         let rows = stored
             .get_messages_for_topic(topic.as_bytes(), 10, 0)
             .expect("read durable messages");
@@ -28624,18 +28873,33 @@ mod tests {
         });
         drop(app.update(routed));
 
-        let owner = app.conversations.get(&topic_a).expect("origin remains live");
-        assert!(owner.entries.iter().any(|entry| entry.body == "delayed producer message"));
-        assert!(app.entries.is_empty(), "selected B cache must not receive A's message");
-        assert!(app.self_sent_events.is_empty(), "selected B tracking must remain untouched");
-        let stored = boru_core::store::MessageStore::open(
-            &app.data_dir.join("message_store.db"),
-        )
-        .expect("open durable message store");
-        let rows = stored.get_messages_for_topic(topic_a.as_bytes(), 10, 0).unwrap();
+        let owner = app
+            .conversations
+            .get(&topic_a)
+            .expect("origin remains live");
+        assert!(owner
+            .entries
+            .iter()
+            .any(|entry| entry.body == "delayed producer message"));
+        assert!(
+            app.entries.is_empty(),
+            "selected B cache must not receive A's message"
+        );
+        assert!(
+            app.self_sent_events.is_empty(),
+            "selected B tracking must remain untouched"
+        );
+        let stored = boru_core::store::MessageStore::open(&app.data_dir.join("message_store.db"))
+            .expect("open durable message store");
+        let rows = stored
+            .get_messages_for_topic(topic_a.as_bytes(), 10, 0)
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].body, "delayed producer message");
-        assert_eq!(stored.count_messages_for_topic(topic_b.as_bytes()).unwrap(), 0);
+        assert_eq!(
+            stored.count_messages_for_topic(topic_b.as_bytes()).unwrap(),
+            0
+        );
         drop(runtime);
     }
 
@@ -28658,7 +28922,10 @@ mod tests {
         drop(task);
 
         assert_eq!(app.composer_text, "newer draft");
-        assert!(!app.entries.iter().any(|entry| entry.body == "failed submission"));
+        assert!(!app
+            .entries
+            .iter()
+            .any(|entry| entry.body == "failed submission"));
 
         app.composer_text.clear();
         let task = app.update(AppMessage::TextSendPrepared {
@@ -28712,15 +28979,24 @@ mod tests {
         let other_topic = TopicId::from_bytes([11u8; 32]);
         let task = app.update(AppMessage::ComposerSendFinishedFor(other_topic, 7));
         drop(task);
-        assert!(app.composer_sending, "unrelated completion must preserve sending state");
+        assert!(
+            app.composer_sending,
+            "unrelated completion must preserve sending state"
+        );
 
         let task = app.update(AppMessage::ComposerSendFinishedFor(topic, 6));
         drop(task);
-        assert!(app.composer_sending, "stale same-topic operation must preserve newer sending state");
+        assert!(
+            app.composer_sending,
+            "stale same-topic operation must preserve newer sending state"
+        );
 
         let task = app.update(AppMessage::ComposerSendFinishedFor(topic, 7));
         drop(task);
-        assert!(!app.composer_sending, "owning completion should clear sending state");
+        assert!(
+            !app.composer_sending,
+            "owning completion should clear sending state"
+        );
 
         drop(runtime);
     }
@@ -28738,10 +29014,8 @@ mod tests {
         app.conversations
             .insert(topic_b, ConversationLive::new(topic_b));
 
-        let store = boru_core::store::MessageStore::open(
-            app.data_dir.join("message_store.db"),
-        )
-        .expect("message store for delayed send callback test");
+        let store = boru_core::store::MessageStore::open(app.data_dir.join("message_store.db"))
+            .expect("message store for delayed send callback test");
         let service = boru_core::application_service::ConversationApplicationService::new(
             store,
             app.storage.as_ref().unwrap().clone(),
@@ -28787,13 +29061,20 @@ mod tests {
         assert_eq!(owner.message_hash_to_index.len(), 1);
 
         assert!(app.entries.is_empty(), "B must not receive A's message");
-        assert!(app.self_sent_events.is_empty(), "B's send index must remain untouched");
-        let stored = boru_core::store::MessageStore::open(
-            &app.data_dir.join("message_store.db"),
-        )
-        .expect("open durable message store");
-        assert_eq!(stored.count_messages_for_topic(topic_a.as_bytes()).unwrap(), 1);
-        assert_eq!(stored.count_messages_for_topic(topic_b.as_bytes()).unwrap(), 0);
+        assert!(
+            app.self_sent_events.is_empty(),
+            "B's send index must remain untouched"
+        );
+        let stored = boru_core::store::MessageStore::open(&app.data_dir.join("message_store.db"))
+            .expect("open durable message store");
+        assert_eq!(
+            stored.count_messages_for_topic(topic_a.as_bytes()).unwrap(),
+            1
+        );
+        assert_eq!(
+            stored.count_messages_for_topic(topic_b.as_bytes()).unwrap(),
+            0
+        );
         drop(runtime);
     }
 
@@ -28814,7 +29095,10 @@ mod tests {
             result: Err("expected test failure".into()),
         });
         drop(task);
-        assert_eq!(app.composer_text, "newer draft", "failure must not replace later edits");
+        assert_eq!(
+            app.composer_text, "newer draft",
+            "failure must not replace later edits"
+        );
         assert_eq!(app.active_send_operations.get(&topic), Some(&12));
         assert!(app.entries.is_empty());
     }
@@ -28857,7 +29141,8 @@ mod tests {
         app.screen = Screen::Chat { topic };
         app.conversations
             .insert(background_topic, ConversationLive::new(background_topic));
-        app.conversations.insert(topic, ConversationLive::new(topic));
+        app.conversations
+            .insert(topic, ConversationLive::new(topic));
         app.room_history
             .upsert(background_topic, "Background room", false);
         // Exercise the actual background producer, then return to its owner
@@ -28866,21 +29151,28 @@ mod tests {
             conversation_topic: background_topic,
             content: "prepared while background".into(),
         });
-        let mut stream = iced_runtime::task::into_stream(preparation).expect("background preparation task");
+        let mut stream =
+            iced_runtime::task::into_stream(preparation).expect("background preparation task");
         let prepared = runtime.block_on(async {
             tokio::time::timeout(Duration::from_secs(20), async {
                 while let Some(action) = iced::futures::StreamExt::next(&mut stream).await {
-                    if let iced_runtime::Action::Output(message) = action { return message; }
+                    if let iced_runtime::Action::Output(message) = action {
+                        return message;
+                    }
                 }
                 panic!("background preparation produced no result");
-            }).await.expect("background preparation within timeout")
+            })
+            .await
+            .expect("background preparation within timeout")
         });
         assert!(
             matches!(&prepared, AppMessage::BackgroundTextSendPrepared { .. }),
             "background producer returned unexpected message: {prepared:?}"
         );
         app.topic = background_topic;
-        app.screen = Screen::Chat { topic: background_topic };
+        app.screen = Screen::Chat {
+            topic: background_topic,
+        };
         app.composer_text = "newer draft".into();
         app.active_send_operations.insert(background_topic, 9);
         let completion = app.update(prepared);
@@ -28902,24 +29194,40 @@ mod tests {
         assert_eq!(app.entries.len(), 1);
         assert_eq!(app.entries[0].body, "prepared while background");
         assert_eq!(app.self_sent_events.len(), 1);
-        assert_eq!(app.composer_text, "newer draft", "completion must preserve newer draft edits");
+        assert_eq!(
+            app.composer_text, "newer draft",
+            "completion must preserve newer draft edits"
+        );
         assert_eq!(app.active_send_operations.get(&background_topic), Some(&9));
-        assert!(app.conversations.get(&background_topic).unwrap().entries.is_empty());
-        assert!(app.room_history_dirty, "active projection must be persisted to room history");
+        assert!(app
+            .conversations
+            .get(&background_topic)
+            .unwrap()
+            .entries
+            .is_empty());
+        assert!(
+            app.room_history_dirty,
+            "active projection must be persisted to room history"
+        );
         assert!(
             app.chats_sidebar_revision > 0,
             "active projection must invalidate the chats sidebar cache"
         );
         assert_eq!(
-            app.room_history.find(&background_topic).map(|room| room.last_preview.as_str()),
+            app.room_history
+                .find(&background_topic)
+                .map(|room| room.last_preview.as_str()),
             Some("prepared while background"),
             "background preparation completed into its now-active room"
         );
-        let stored = boru_core::store::MessageStore::open(
-            &app.data_dir.join("message_store.db"),
-        )
-        .expect("open durable message store");
-        assert_eq!(stored.count_messages_for_topic(background_topic.as_bytes()).unwrap(), 1);
+        let stored = boru_core::store::MessageStore::open(&app.data_dir.join("message_store.db"))
+            .expect("open durable message store");
+        assert_eq!(
+            stored
+                .count_messages_for_topic(background_topic.as_bytes())
+                .unwrap(),
+            1
+        );
 
         drop(runtime);
     }
@@ -29613,13 +29921,15 @@ mod tests {
     #[test]
     fn activity_push_changes_only_activity_card_data() {
         let (_runtime, mut app, _local, _peer) = build_join_request_test_app();
-        app.notifications_state.push_activity("peer online", ActivityKind::Online);
+        app.notifications_state
+            .push_activity("peer online", ActivityKind::Online);
 
         let peers_before = app.online_peers_card_data();
         let activity_before = app.recent_activity_card_data();
         let tunnels_before = app.tunnels_card_data();
 
-        app.notifications_state.push_activity("file shared", ActivityKind::FileShared);
+        app.notifications_state
+            .push_activity("file shared", ActivityKind::FileShared);
 
         let peers_after = app.online_peers_card_data();
         let activity_after = app.recent_activity_card_data();
@@ -29729,7 +30039,8 @@ mod tests {
     #[test]
     fn activity_tick_refreshes_only_time_dependent_cards() {
         let (_runtime, mut app, _local, _peer) = build_join_request_test_app();
-        app.notifications_state.push_activity("hello", ActivityKind::Message);
+        app.notifications_state
+            .push_activity("hello", ActivityKind::Message);
 
         let peers_before = app.online_peers_card_data();
 
@@ -29911,11 +30222,16 @@ mod tests {
     fn recent_activity_card_renders_long_description_rows() {
         let (_runtime, mut app, _local, _peer) = build_join_request_test_app();
         let long = "a-very-long-display-name-for-truncation-test-peer-42 shared a large report archive across the mesh";
-        app.notifications_state.push_activity(long, ActivityKind::FileShared);
-        app.notifications_state.push_activity("Alice came online", ActivityKind::Online);
-        app.notifications_state.push_activity("Bob went offline", ActivityKind::Offline);
-        app.notifications_state.push_activity("hello", ActivityKind::Message);
-        app.notifications_state.push_activity("generic notice", ActivityKind::Generic);
+        app.notifications_state
+            .push_activity(long, ActivityKind::FileShared);
+        app.notifications_state
+            .push_activity("Alice came online", ActivityKind::Online);
+        app.notifications_state
+            .push_activity("Bob went offline", ActivityKind::Offline);
+        app.notifications_state
+            .push_activity("hello", ActivityKind::Message);
+        app.notifications_state
+            .push_activity("generic notice", ActivityKind::Generic);
 
         let data = app.recent_activity_card_data();
         assert_eq!(data.rows.len(), 5);
@@ -29959,9 +30275,14 @@ mod tests {
             attempt: 1,
         };
         app.apply_outbound_update(start.clone());
-        assert_eq!(app.files_state.outbound_active.len(), 1, "active row present");
+        assert_eq!(
+            app.files_state.outbound_active.len(),
+            1,
+            "active row present"
+        );
         let descs: Vec<&str> = app
-            .notifications_state.recent_activity
+            .notifications_state
+            .recent_activity
             .iter()
             .map(|e| e.description.as_str())
             .collect();
@@ -29978,7 +30299,8 @@ mod tests {
         progress.updated_at_ms = 2;
         app.apply_outbound_update(progress);
         let descs: Vec<&str> = app
-            .notifications_state.recent_activity
+            .notifications_state
+            .recent_activity
             .iter()
             .map(|e| e.description.as_str())
             .collect();
@@ -29994,7 +30316,8 @@ mod tests {
         done.updated_at_ms = 3;
         app.apply_outbound_update(done);
         let descs: Vec<&str> = app
-            .notifications_state.recent_activity
+            .notifications_state
+            .recent_activity
             .iter()
             .map(|e| e.description.as_str())
             .collect();
@@ -30013,7 +30336,11 @@ mod tests {
             app.files_state.outbound_active.is_empty(),
             "completed transfer leaves the active map"
         );
-        assert_eq!(app.files_state.outbound_history.len(), 1, "archived exactly once");
+        assert_eq!(
+            app.files_state.outbound_history.len(),
+            1,
+            "archived exactly once"
+        );
     }
 
     /// FS-08/DLMGR: re-applying the same terminal record must not emit a
@@ -30042,7 +30369,8 @@ mod tests {
         app.apply_outbound_update(record.clone());
         app.apply_outbound_update(record);
         let descs: Vec<&str> = app
-            .notifications_state.recent_activity
+            .notifications_state
+            .recent_activity
             .iter()
             .map(|e| e.description.as_str())
             .collect();
@@ -30840,23 +31168,54 @@ mod tests {
         use boru_core::room_directory::{LocalJoinState as J, RoomCompatibility as C};
         let now = Instant::now();
         let rows = vec![
-            (discover_test_row("Zulu", "Rust", &["tech"], C::Compatible, J::Joined), None),
-            (discover_test_row("Alpha", "Rust", &["music"], C::Compatible, J::Joined), Some(now)),
-            (discover_test_row("Stale", "Rust", &["tech"], C::Compatible, J::Joined), Some(now - DISCOVER_RECENTLY_SEEN_WINDOW - Duration::from_secs(1))),
-            (discover_test_row("Other", "Rust", &["tech"], C::Compatible, J::NotJoined), Some(now)),
-            (discover_test_row("Pending", "Rust", &["tech"], C::Compatible, J::JoinPending), Some(now)),
+            (
+                discover_test_row("Zulu", "Rust", &["tech"], C::Compatible, J::Joined),
+                None,
+            ),
+            (
+                discover_test_row("Alpha", "Rust", &["music"], C::Compatible, J::Joined),
+                Some(now),
+            ),
+            (
+                discover_test_row("Stale", "Rust", &["tech"], C::Compatible, J::Joined),
+                Some(now - DISCOVER_RECENTLY_SEEN_WINDOW - Duration::from_secs(1)),
+            ),
+            (
+                discover_test_row("Other", "Rust", &["tech"], C::Compatible, J::NotJoined),
+                Some(now),
+            ),
+            (
+                discover_test_row("Pending", "Rust", &["tech"], C::Compatible, J::JoinPending),
+                Some(now),
+            ),
         ];
         let tags = vec!["tech".into(), "music".into()];
-        for membership in [DiscoverMembership::All, DiscoverMembership::Joined, DiscoverMembership::NotJoined] {
-            let filtered = discover_filter_sort(rows.clone(), "RUST", DiscoverFilterState {
-                compatible: true, recently_seen: true, membership,
-            }, &tags, DiscoverSort::Name, now);
+        for membership in [
+            DiscoverMembership::All,
+            DiscoverMembership::Joined,
+            DiscoverMembership::NotJoined,
+        ] {
+            let filtered = discover_filter_sort(
+                rows.clone(),
+                "RUST",
+                DiscoverFilterState {
+                    compatible: true,
+                    recently_seen: true,
+                    membership,
+                },
+                &tags,
+                DiscoverSort::Name,
+                now,
+            );
             let names: Vec<_> = filtered.iter().map(|r| r.room_name.as_str()).collect();
-            assert_eq!(names, match membership {
-                DiscoverMembership::All => vec!["Alpha", "Other", "Pending", "Zulu"],
-                DiscoverMembership::Joined => vec!["Alpha", "Zulu"],
-                DiscoverMembership::NotJoined => vec!["Other"],
-            });
+            assert_eq!(
+                names,
+                match membership {
+                    DiscoverMembership::All => vec!["Alpha", "Other", "Pending", "Zulu"],
+                    DiscoverMembership::Joined => vec!["Alpha", "Zulu"],
+                    DiscoverMembership::NotJoined => vec!["Other"],
+                }
+            );
         }
     }
 
@@ -31538,12 +31897,20 @@ mod tests {
             (DiscoverFilter::NotJoined, DiscoverMembership::NotJoined),
             (DiscoverFilter::All, DiscoverMembership::All),
         ] {
-            assert_eq!(app.update(AppMessage::DiscoverFilterToggled(filter)).units(), 0);
+            assert_eq!(
+                app.update(AppMessage::DiscoverFilterToggled(filter))
+                    .units(),
+                0
+            );
             assert_eq!(app.discover_page.membership, membership);
             assert_eq!(app.discover_dependency().page.membership, membership);
         }
         for mode in [DiscoverViewMode::Grid, DiscoverViewMode::List] {
-            assert_eq!(app.update(AppMessage::DiscoverViewModeChanged(mode)).units(), 0);
+            assert_eq!(
+                app.update(AppMessage::DiscoverViewModeChanged(mode))
+                    .units(),
+                0
+            );
             assert_eq!(app.discover_page.view_mode, mode);
             assert_eq!(app.discover_search_query, "rust");
             assert_eq!(app.discover_ticket_input, "untouched ticket");
@@ -31562,9 +31929,10 @@ mod tests {
     fn discover_snapshot_keys_cover_presentation_changes() {
         let (_runtime, mut app) = build_prewarm_test_app();
         let topic = TopicId::from_bytes([0x72; 32]);
-        app.room_directory = Some(Arc::new(StdMutex::new(
-            directory_with_compatible_room(topic, "Snapshot room"),
-        )));
+        app.room_directory = Some(Arc::new(StdMutex::new(directory_with_compatible_room(
+            topic,
+            "Snapshot room",
+        ))));
         let dep = app.discover_dependency();
         let hash = fxhash_of(&dep);
         assert_eq!(hash, fxhash_of(&app.discover_dependency()));
@@ -31605,7 +31973,9 @@ mod tests {
             Box::new(|d| d.rooms[0].joining = true),
             Box::new(|d| d.rooms[0].last_seen = None),
             Box::new(|d| d.rooms[0].last_seen_minutes = Some(42)),
-            Box::new(|d| d.rooms[0].local_join_state = boru_core::room_directory::LocalJoinState::Joined),
+            Box::new(|d| {
+                d.rooms[0].local_join_state = boru_core::room_directory::LocalJoinState::Joined
+            }),
             Box::new(|d| d.rooms[0].offered_action = boru_core::room_directory::RoomAction::Open),
             Box::new(|d| d.rooms[0].conflict = true),
         ];
@@ -31638,10 +32008,21 @@ mod tests {
         app.window_width = 1920.0;
         // No user layout config is needed for the shipping three-column canvas.
         assert_eq!(app.discover_dependency().columns, 3);
-        assert_eq!(f32::from_bits(app.discover_dependency().max_content_width_bits), 1200.0);
+        assert_eq!(
+            f32::from_bits(app.discover_dependency().max_content_width_bits),
+            1200.0
+        );
         app.active_layout.screens.remove("discover");
-        assert_eq!(app.discover_dependency().columns, 3, "missing entry retains Discover fallback");
-        let screen = app.active_layout.screens.entry("discover".into()).or_default();
+        assert_eq!(
+            app.discover_dependency().columns,
+            3,
+            "missing entry retains Discover fallback"
+        );
+        let screen = app
+            .active_layout
+            .screens
+            .entry("discover".into())
+            .or_default();
         screen.columns = 3;
         // An explicit generic 720px canvas still fits only two cards.
         assert_eq!(app.discover_dependency().columns, 2);
@@ -31654,9 +32035,10 @@ mod tests {
         let (runtime, mut app) = build_prewarm_test_app();
         let _guard = runtime.enter();
         let topic = TopicId::from_bytes([0x73; 32]);
-        app.room_directory = Some(Arc::new(StdMutex::new(
-            directory_with_compatible_room(topic, "Selected room"),
-        )));
+        app.room_directory = Some(Arc::new(StdMutex::new(directory_with_compatible_room(
+            topic,
+            "Selected room",
+        ))));
         let generation = app.room_generation;
         let conversation_count = app.conversations.len();
         for message in [
@@ -31675,13 +32057,25 @@ mod tests {
         assert_eq!(app.conversations.len(), conversation_count);
         let _grid = IcedChat::discover_rooms(&dep);
         let _page = IcedChat::view_discover_content(&dep);
-        assert_eq!(app.update(AppMessage::DiscoverTicketInputChanged("draft".into())).units(), 0);
+        assert_eq!(
+            app.update(AppMessage::DiscoverTicketInputChanged("draft".into()))
+                .units(),
+            0
+        );
         assert_eq!(app.discover_dependency().ticket_input, "draft");
-        assert_eq!(app.update(AppMessage::DiscoverSearchChanged("no match".into())).units(), 0);
+        assert_eq!(
+            app.update(AppMessage::DiscoverSearchChanged("no match".into()))
+                .units(),
+            0
+        );
         let filtered = app.discover_dependency();
         assert_eq!(filtered.page.open_menu_room_id, None);
         assert_eq!(filtered.spotlight_room(), None);
-        assert_eq!(app.update(AppMessage::DiscoverViewModeChanged(DiscoverViewMode::List)).units(), 0);
+        assert_eq!(
+            app.update(AppMessage::DiscoverViewModeChanged(DiscoverViewMode::List))
+                .units(),
+            0
+        );
         assert_eq!(app.discover_page.open_menu_room_id, None);
         assert_eq!(app.update(AppMessage::CloseDiscover).units(), 0);
         assert_eq!(app.discover_page.open_menu_room_id, None);
@@ -31690,13 +32084,25 @@ mod tests {
     #[test]
     fn discover_snapshot_recency_is_real_optional_and_coarse() {
         use boru_core::room_directory::{LocalJoinState, RoomCompatibility};
-        let row = discover_test_row("Room", "", &[], RoomCompatibility::Compatible, LocalJoinState::NotJoined);
+        let row = discover_test_row(
+            "Room",
+            "",
+            &[],
+            RoomCompatibility::Compatible,
+            LocalJoinState::NotJoined,
+        );
         let now = Instant::now();
         let seen = now - Duration::from_secs(120);
-        let project = |at| discover_filter_sort(
-            vec![(row.clone(), Some(seen)), (row.clone(), None)],
-            "", DiscoverFilterState::default(), &[], DiscoverSort::RecentlySeen, at,
-        );
+        let project = |at| {
+            discover_filter_sort(
+                vec![(row.clone(), Some(seen)), (row.clone(), None)],
+                "",
+                DiscoverFilterState::default(),
+                &[],
+                DiscoverSort::RecentlySeen,
+                at,
+            )
+        };
         let rows = project(now);
         assert_eq!(rows[0].last_seen, Some(seen));
         assert_eq!(rows[0].last_seen_minutes, Some(2));
@@ -32670,8 +33076,8 @@ mod tests {
         let summary_before = app.sharing_summary_card_dependency();
         let activity_before = app.recent_activity_card_dependency();
 
-        app.files_state.dashboard_recent_activity
-            .push(crate::recent_activity_view_model::RecentActivityRow {
+        app.files_state.dashboard_recent_activity.push(
+            crate::recent_activity_view_model::RecentActivityRow {
                 id: "evt-1".to_string(),
                 occurred_at_ms: 1_000,
                 peer_label: "Alice".to_string(),
@@ -32680,7 +33086,8 @@ mod tests {
                 status: crate::recent_activity_view_model::ActivityStatus::Success,
                 detail: None,
                 bytes: Some(2048),
-            });
+            },
+        );
 
         let shared_after = app.shared_by_me_card_dependency();
         let peers_after = app.peers_card_dependency();
@@ -33712,20 +34119,40 @@ mod tests {
         let peer = key.public();
         vr_seed_friend(&mut app, peer, "Persistent sender");
         let topic = direct_topic(&app.local_public, &peer);
-        app.topic = TopicId::from_bytes([9;32]);
+        app.topic = TopicId::from_bytes([9; 32]);
         app.screen = Screen::ChatList;
         let id = FileOfferId::generate();
-        let ticket = BlobTicket::new(iroh::EndpointAddr::new(peer), iroh_blobs::Hash::new(b"video"), iroh_blobs::BlobFormat::Raw).to_string();
-        for message in [Message::file_offer(id, "inactive-history.mp4".into(), 5).unwrap(),
-            Message::FileOfferReady { offer_id: id, ticket: ticket.clone(), thumbnail_hash: None }] {
+        let ticket = BlobTicket::new(
+            iroh::EndpointAddr::new(peer),
+            iroh_blobs::Hash::new(b"video"),
+            iroh_blobs::BlobFormat::Raw,
+        )
+        .to_string();
+        for message in [
+            Message::file_offer(id, "inactive-history.mp4".into(), 5).unwrap(),
+            Message::FileOfferReady {
+                offer_id: id,
+                ticket: ticket.clone(),
+                thumbnail_hash: None,
+            },
+        ] {
             let signed = SignedMessage::sign_and_encode(&key, &message).unwrap();
             let (_, _, sent_at) = SignedMessage::verify_and_decode(&signed).unwrap();
             boru_core::chat_core::remember_signed_message(peer, &message, sent_at, &signed);
-            let _task = app.update(AppMessage::NetEvent(ConversationNetEvent::new(topic,
-                NetEvent::Message { from: peer, message, sent_at, backfilled: false })));
+            let _task = app.update(AppMessage::NetEvent(ConversationNetEvent::new(
+                topic,
+                NetEvent::Message {
+                    from: peer,
+                    message,
+                    sent_at,
+                    backfilled: false,
+                },
+            )));
         }
         let store = MessageStore::open(&app.data_dir.join("message_store.db")).unwrap();
-        let rows = store.get_messages_for_topic(topic.as_bytes(), 100, 0).unwrap();
+        let rows = store
+            .get_messages_for_topic(topic.as_bytes(), 100, 0)
+            .unwrap();
         assert_eq!(rows.len(), 1, "inactive offers must survive without replay");
         let state = store
             .direct_offer_state(topic.as_bytes(), peer.as_bytes(), id)
@@ -33960,7 +34387,10 @@ mod tests {
             app.rooms_state.show_create_room_dialog,
             "dialog opens (observable flag)"
         );
-        assert!(app.rooms_state.create_room_dht_enabled, "DHT discovery defaults on");
+        assert!(
+            app.rooms_state.create_room_dht_enabled,
+            "DHT discovery defaults on"
+        );
         let _ = app.view(); // renders without panic
 
         // Intentional state: name text and toggle switches; no observable
@@ -33976,7 +34406,10 @@ mod tests {
             RoomVisibility::PublicDiscoverable,
             "visibility picker accepted"
         );
-        assert!(!app.rooms_state.create_room_dht_enabled, "DHT toggle accepted");
+        assert!(
+            !app.rooms_state.create_room_dht_enabled,
+            "DHT toggle accepted"
+        );
         let _ = app.view();
     }
 
@@ -34154,7 +34587,10 @@ mod tests {
             RoomVisibility::PublicDiscoverable,
         ));
         let _ = app.update(AppMessage::ConfirmCreateNewRoom);
-        assert!(app.rooms_state.create_room_error.is_none(), "valid metadata passes");
+        assert!(
+            app.rooms_state.create_room_error.is_none(),
+            "valid metadata passes"
+        );
         assert!(
             app.conversation_store.iter().any(|e| e.name == "Valid Name"
                 && e.description == "A short description"
@@ -34386,9 +34822,15 @@ mod tests {
 
         // Open the room-settings dialog: pre-filled from the entry.
         let _ = app.update(AppMessage::OpenRoomSettings(topic));
-        assert!(app.rooms_state.show_room_settings_dialog, "owner opens room settings");
+        assert!(
+            app.rooms_state.show_room_settings_dialog,
+            "owner opens room settings"
+        );
         assert_eq!(app.rooms_state.room_settings_name, "Original Name");
-        assert_eq!(app.rooms_state.room_settings_description, "Original description");
+        assert_eq!(
+            app.rooms_state.room_settings_description,
+            "Original description"
+        );
         assert_eq!(
             app.rooms_state.room_settings_visibility,
             RoomVisibility::PublicDiscoverable
@@ -34505,7 +34947,10 @@ mod tests {
         // Observable: picking a friend routes to the share-local-service
         // form (dialog flags + screen transition).
         let _ = app.update(AppMessage::CreateTunnel(peer));
-        assert!(!app.tunnels_state.show_create_tunnel_dialog, "picker closes after pick");
+        assert!(
+            !app.tunnels_state.show_create_tunnel_dialog,
+            "picker closes after pick"
+        );
         assert!(
             app.tunnels_state.share_local_service_open,
             "share-local-service form opens (observable flag)"
@@ -34545,12 +34990,18 @@ mod tests {
         let _ = app.update(AppMessage::ShowCreateTunnelDialog);
         assert!(app.tunnels_state.show_create_tunnel_dialog, "picker opens");
         let _ = app.update(AppMessage::CancelCreateTunnel);
-        assert!(!app.tunnels_state.show_create_tunnel_dialog, "picker cancels");
+        assert!(
+            !app.tunnels_state.show_create_tunnel_dialog,
+            "picker cancels"
+        );
 
         // Observable: cancel closes the share-local-service form.
         let _ = app.update(AppMessage::ShowCreateTunnelDialog);
         let _ = app.update(AppMessage::CreateTunnel(peer));
-        assert!(app.tunnels_state.share_local_service_open, "form opens after friend pick");
+        assert!(
+            app.tunnels_state.share_local_service_open,
+            "form opens after friend pick"
+        );
         let _ = app.update(AppMessage::CancelShareLocalService);
         assert!(!app.tunnels_state.share_local_service_open, "form cancels");
 
@@ -34571,17 +35022,28 @@ mod tests {
             app.tunnels_state.share_local_service_open,
             "form stays open on invalid port"
         );
-        assert!(app.tunnels_state.shared_tunnels.is_empty(), "no tunnel registered");
+        assert!(
+            app.tunnels_state.shared_tunnels.is_empty(),
+            "no tunnel registered"
+        );
 
         // Observable: valid config closes the form and registers the
         // tunnel in shared_tunnels (store entry) with the service name.
         let _ = app.update(AppMessage::ShareLocalServiceNameChanged("Media".into()));
         let _ = app.update(AppMessage::ShareLocalServicePortChanged("3000".into()));
         let _ = app.update(AppMessage::ConfirmShareLocalService);
-        assert!(!app.tunnels_state.share_local_service_open, "form closes on valid config");
-        assert_eq!(app.tunnels_state.shared_tunnels.len(), 1, "one tunnel registered");
         assert!(
-            app.tunnels_state.shared_tunnels
+            !app.tunnels_state.share_local_service_open,
+            "form closes on valid config"
+        );
+        assert_eq!(
+            app.tunnels_state.shared_tunnels.len(),
+            1,
+            "one tunnel registered"
+        );
+        assert!(
+            app.tunnels_state
+                .shared_tunnels
                 .values()
                 .any(|t| t.service_name == "Media"),
             "tunnel store entry carries the configured service name"
@@ -34633,7 +35095,10 @@ mod tests {
         // rejected rather than silently binding an unintended listener.
         let _ = app.update(AppMessage::CreateTunnelPortChanged("0".into()));
         let _ = app.update(AppMessage::CreateTunnel(peer));
-        assert!(app.tunnels_state.show_create_tunnel_dialog, "picker stays open on port 0");
+        assert!(
+            app.tunnels_state.show_create_tunnel_dialog,
+            "picker stays open on port 0"
+        );
         assert!(
             app.tunnels_state.create_tunnel_port_error.is_some(),
             "inline error set for port 0"
@@ -35352,7 +35817,10 @@ mod tests {
         // still report Fill so the centred panel is not clipped.
         let _ = app.update(AppMessage::ShowCreateTunnelDialog);
         let _ = app.update(AppMessage::CreateTunnel(peer));
-        assert!(app.tunnels_state.share_local_service_open, "share form opens");
+        assert!(
+            app.tunnels_state.share_local_service_open,
+            "share form opens"
+        );
         let overlay_hint = {
             let with_overlay = app.view_friend_profile(peer);
             with_overlay.as_widget().size_hint()
@@ -35879,9 +36347,10 @@ mod tests {
         let (runtime, mut app) = build_prewarm_test_app();
         let _guard = runtime.enter();
         let topic = TopicId::from_bytes([0x75; 32]);
-        app.room_directory = Some(Arc::new(StdMutex::new(
-            directory_with_compatible_room(topic, "Layout room"),
-        )));
+        app.room_directory = Some(Arc::new(StdMutex::new(directory_with_compatible_room(
+            topic,
+            "Layout room",
+        ))));
         app.screen = Screen::Discover;
         app.discover_search_query = "Layout".into();
         app.discover_ticket_input = "unfinished ticket".into();
@@ -35909,21 +36378,32 @@ mod tests {
         assert_eq!(f32::from_bits(after.layout.padding_bits), 24.0);
         assert_eq!(f32::from_bits(after.layout.section_gap_bits), 20.0);
         assert_eq!(f32::from_bits(after.layout.card_gap_bits), 16.0);
-        assert!(!after.layout.show_ticket && !after.layout.show_controls && !after.layout.show_spotlight);
+        assert!(
+            !after.layout.show_ticket
+                && !after.layout.show_controls
+                && !after.layout.show_spotlight
+        );
         let _view = IcedChat::view_discover_content(&after);
         let good = app.active_layout.clone();
         let revision = app.layout_revision;
-        let bad = crate::layout_config::parse_layout_config("[screens.discover]\npadding='bad'").unwrap_err();
-        drop(app.update_layout_reloaded(2, Err(crate::layout_config::LayoutReloadError {
-            path: app.data_dir.join("boru-layout.toml"),
-            kind: crate::layout_config::LayoutReloadErrorKind::Parse,
-            message: bad.to_string(),
-            line: None,
-            column: None,
-        })));
+        let bad = crate::layout_config::parse_layout_config("[screens.discover]\npadding='bad'")
+            .unwrap_err();
+        drop(app.update_layout_reloaded(
+            2,
+            Err(crate::layout_config::LayoutReloadError {
+                path: app.data_dir.join("boru-layout.toml"),
+                kind: crate::layout_config::LayoutReloadErrorKind::Parse,
+                message: bad.to_string(),
+                line: None,
+                column: None,
+            }),
+        ));
         assert_eq!(app.active_layout, good);
         assert_eq!(app.layout_revision, revision);
-        let invalid = crate::layout_config::parse_layout_config("[screens.discover]\nhidden_sections=['rooms']").unwrap();
+        let invalid = crate::layout_config::parse_layout_config(
+            "[screens.discover]\nhidden_sections=['rooms']",
+        )
+        .unwrap();
         drop(app.update_layout_reloaded(3, Ok(invalid)));
         assert_eq!(app.active_layout, good);
         // File deletion follows this same empty-override path.
@@ -36551,12 +37031,18 @@ card_gap = 12.0
         let (_runtime, mut app, _local, _peer) = build_join_request_test_app();
 
         // Hidden by default; Ctrl+Shift+D toggles visibility.
-        assert!(!app.settings_state.inspector_visible, "inspector hidden by default");
+        assert!(
+            !app.settings_state.inspector_visible,
+            "inspector hidden by default"
+        );
         let task = app.update(AppMessage::Inspector(
             crate::inspector::InspectorMsg::ToggleVisible,
         ));
         drop(task);
-        assert!(app.settings_state.inspector_visible, "inspector shown after toggle");
+        assert!(
+            app.settings_state.inspector_visible,
+            "inspector shown after toggle"
+        );
 
         // A slider edit is a normal Iced message that replaces ONLY theme state.
         let revision_before = app.theme_revision;
@@ -36618,7 +37104,8 @@ card_gap = 12.0
             "inspector hidden after second toggle"
         );
         assert!(
-            app.settings_state.inspector_draft.float_text.is_empty() && app.settings_state.inspector_draft.color_text.is_empty(),
+            app.settings_state.inspector_draft.float_text.is_empty()
+                && app.settings_state.inspector_draft.color_text.is_empty(),
             "drafts cleared when the panel closes"
         );
     }
@@ -36754,7 +37241,8 @@ card_gap = 12.0
             "Reset All cleared every config group"
         );
         assert!(
-            app.settings_state.inspector_draft.float_text.is_empty() && app.settings_state.inspector_draft.color_text.is_empty(),
+            app.settings_state.inspector_draft.float_text.is_empty()
+                && app.settings_state.inspector_draft.color_text.is_empty(),
             "Reset All cleared all drafts"
         );
     }
@@ -36898,7 +37386,8 @@ card_gap = 12.0
             "invalid section list must not change the live layout"
         );
         assert!(
-            app.settings_state.inspector_draft
+            app.settings_state
+                .inspector_draft
                 .layout_sections_text
                 .contains_key(&crate::layout_inspector::LayoutField::HomeSectionOrder),
             "draft keeps the half-typed text"
@@ -37072,9 +37561,20 @@ card_gap = 12.0
             "Reset Layout All cleared every override group"
         );
         assert!(
-            app.settings_state.inspector_draft.layout_float_text.is_empty()
-                && app.settings_state.inspector_draft.layout_int_text.is_empty()
-                && app.settings_state.inspector_draft.layout_sections_text.is_empty(),
+            app.settings_state
+                .inspector_draft
+                .layout_float_text
+                .is_empty()
+                && app
+                    .settings_state
+                    .inspector_draft
+                    .layout_int_text
+                    .is_empty()
+                && app
+                    .settings_state
+                    .inspector_draft
+                    .layout_sections_text
+                    .is_empty(),
             "Reset Layout All cleared all layout drafts"
         );
     }
@@ -37113,7 +37613,10 @@ card_gap = 12.0
             "disk config applied after reload"
         );
         assert!(
-            app.settings_state.inspector_draft.layout_float_text.is_empty(),
+            app.settings_state
+                .inspector_draft
+                .layout_float_text
+                .is_empty(),
             "reload clears layout drafts"
         );
     }
@@ -37438,7 +37941,8 @@ card_gap = 12.0
         ));
         drop(task);
         assert!(
-            app.settings_state.inspector_draft
+            app.settings_state
+                .inspector_draft
                 .collapsed_sections
                 .contains(&crate::inspector::SectionId::Chat),
             "Chat section collapsed"
@@ -37451,7 +37955,8 @@ card_gap = 12.0
         ));
         drop(task);
         assert!(
-            !app.settings_state.inspector_draft
+            !app.settings_state
+                .inspector_draft
                 .collapsed_sections
                 .contains(&crate::inspector::SectionId::Chat),
             "Chat section re-expanded"
@@ -37470,7 +37975,10 @@ card_gap = 12.0
         // Inspection mode is OFF by default — no mouse wrappers, so normal
         // clicks are never intercepted unless the developer explicitly enables
         // the 'Inspect UI' toggle (BORU-UI-11).
-        assert!(!app.settings_state.inspect_ui_enabled, "inspection mode off by default");
+        assert!(
+            !app.settings_state.inspect_ui_enabled,
+            "inspection mode off by default"
+        );
         assert!(app.settings_state.inspect_hover.is_none());
         assert!(app.settings_state.inspect_selected.is_none());
 
@@ -37481,14 +37989,20 @@ card_gap = 12.0
             )),
         ));
         drop(task);
-        assert!(app.settings_state.inspect_hover.is_none(), "hover ignored while disabled");
+        assert!(
+            app.settings_state.inspect_hover.is_none(),
+            "hover ignored while disabled"
+        );
 
         // Enable via the panel toggle.
         let task = app.update(AppMessage::Inspector(
             crate::inspector::InspectorMsg::SetInspectUi(true),
         ));
         drop(task);
-        assert!(app.settings_state.inspect_ui_enabled, "inspection mode enabled");
+        assert!(
+            app.settings_state.inspect_ui_enabled,
+            "inspection mode enabled"
+        );
 
         // Hover now tracks the component under the cursor.
         let task = app.update(AppMessage::Inspector(
@@ -37515,7 +38029,8 @@ card_gap = 12.0
             "selection recorded"
         );
         assert!(
-            !app.settings_state.inspector_draft
+            !app.settings_state
+                .inspector_draft
                 .collapsed_sections
                 .contains(&crate::inspector::SectionId::Sidebar),
             "selecting Sidebar expanded the Sidebar section"
@@ -37528,7 +38043,10 @@ card_gap = 12.0
         ));
         drop(task);
         assert!(!app.settings_state.inspect_ui_enabled);
-        assert!(app.settings_state.inspect_hover.is_none(), "hover cleared on disable");
+        assert!(
+            app.settings_state.inspect_hover.is_none(),
+            "hover cleared on disable"
+        );
         assert!(
             app.settings_state.inspect_selected.is_none(),
             "selection cleared on disable"
@@ -37557,7 +38075,8 @@ card_gap = 12.0
             Some(crate::inspector::ComponentId::Chat)
         );
         assert!(
-            !app.settings_state.inspector_draft
+            !app.settings_state
+                .inspector_draft
                 .collapsed_sections
                 .contains(&crate::inspector::SectionId::Chat),
             "Chat section expanded on select"

@@ -312,7 +312,6 @@ pub(crate) fn truncate_activity_description(text: &str, max_chars: usize) -> Str
     // extension is mid-sentence, not at the very end.
     let mut ext_at: Option<usize> = None;
 
-
     // Walk backward to find `.ext` at word boundaries.
     let mut i = total;
     while i >= 3 {
@@ -490,7 +489,10 @@ mod tests {
 
         let mut facts = DeliveryFacts::default();
         assert_eq!(delivery_facts_label(&facts), "Queued");
-        assert_eq!(delivery_facts_detail(&facts).as_deref(), Some("Waiting to send"));
+        assert_eq!(
+            delivery_facts_detail(&facts).as_deref(),
+            Some("Waiting to send")
+        );
 
         facts.phase = DeliveryPhase::Sending;
         facts.awaiting_ack = true;
@@ -627,7 +629,10 @@ mod tests {
         let out = truncate_activity_description(desc, 50);
         assert!(out.chars().count() <= 50);
         assert!(out.contains('…'), "must contain ellipsis");
-        assert!(out.ends_with(".pdf"), "extension at end preserved: got '{out}'");
+        assert!(
+            out.ends_with(".pdf"),
+            "extension at end preserved: got '{out}'"
+        );
     }
 
     #[test]

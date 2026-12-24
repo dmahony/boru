@@ -12,10 +12,7 @@
 //! limit).  Per-peer ordering is preserved: at most one delivery is in flight
 //! for a given recipient at any time.
 
-use crate::{
-    storage::Storage,
-    store::OutboxRow,
-};
+use crate::{storage::Storage, store::OutboxRow};
 use iroh::PublicKey;
 use n0_error::Result;
 use std::{
@@ -621,14 +618,7 @@ impl<P: RecipientPolicy + 'static, T: DeliveryTransport + 'static> OutboxDeliver
                 let row = match run_db(&self.storage, "outbox.claim_due", {
                     let lease_owner = self.lease_owner.clone();
                     let lease_duration_ms = self.lease_duration_ms;
-                    move |s| {
-                        s.claim_due_outbox(
-                            now,
-                            &lease_owner,
-                            lease_duration_ms,
-                            1,
-                        )
-                    }
+                    move |s| s.claim_due_outbox(now, &lease_owner, lease_duration_ms, 1)
                 })
                 .await
                 {
@@ -660,14 +650,7 @@ impl<P: RecipientPolicy + 'static, T: DeliveryTransport + 'static> OutboxDeliver
             let batch = match run_db(&self.storage, "outbox.claim_due", {
                 let lease_owner = self.lease_owner.clone();
                 let lease_duration_ms = self.lease_duration_ms;
-                move |s| {
-                    s.claim_n_due_outbox(
-                        now,
-                        &lease_owner,
-                        lease_duration_ms,
-                        claim_size,
-                    )
-                }
+                move |s| s.claim_n_due_outbox(now, &lease_owner, lease_duration_ms, claim_size)
             })
             .await
             {
@@ -904,14 +887,7 @@ impl<P: RecipientPolicy + 'static, T: DeliveryTransport + 'static> OutboxDeliver
             let row = match run_db(&self.storage, "outbox.claim_for_peer", {
                 let lease_owner = self.lease_owner.clone();
                 let lease_duration_ms = self.lease_duration_ms;
-                move |s| {
-                    s.claim_due_outbox_for_peer(
-                        now,
-                        peer,
-                        &lease_owner,
-                        lease_duration_ms,
-                    )
-                }
+                move |s| s.claim_due_outbox_for_peer(now, peer, &lease_owner, lease_duration_ms)
             })
             .await
             {
@@ -1232,11 +1208,7 @@ mod tests {
             max_observed: Arc<AtomicUsize>,
         }
         impl DeliveryTransport for TrackedTransport {
-            fn deliver(
-                &self,
-                _recipient: PublicKey,
-                _row: OutboxRow,
-            ) -> BoxFuture<Result<()>> {
+            fn deliver(&self, _recipient: PublicKey, _row: OutboxRow) -> BoxFuture<Result<()>> {
                 let in_flight = self.in_flight.clone();
                 let max_observed = self.max_observed.clone();
                 Box::pin(async move {
@@ -1316,11 +1288,7 @@ mod tests {
             order: Arc<Mutex<Vec<u64>>>,
         }
         impl DeliveryTransport for RecordingTransport {
-            fn deliver(
-                &self,
-                _recipient: PublicKey,
-                _row: OutboxRow,
-            ) -> BoxFuture<Result<()>> {
+            fn deliver(&self, _recipient: PublicKey, _row: OutboxRow) -> BoxFuture<Result<()>> {
                 let order = self.order.clone();
                 Box::pin(async move {
                     {

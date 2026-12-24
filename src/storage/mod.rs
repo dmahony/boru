@@ -57,8 +57,8 @@ use crate::store::{DeliveryStatus, MessageId, OutboxRow, StoredEnvelope};
 /// Bump every time a new migration is added.
 pub const CURRENT_SCHEMA_VERSION: u32 = 29;
 
-mod search;
 mod pins;
+mod search;
 pub use search::{LocalSearchFilter, LocalSearchHit, LocalSearchPage};
 
 /// Maximum number of rows inspected by a single outbox claim query.
@@ -692,11 +692,14 @@ impl Storage {
         bootstrap: &crate::authorization::AuthorizationBootstrap,
         pinned_owner: iroh::PublicKey,
     ) -> Result<()> {
-        bootstrap.verify(*topic, pinned_owner)
+        bootstrap
+            .verify(*topic, pinned_owner)
             .map_err(|e| anyhow!("invalid managed-room bootstrap: {e}"))?;
-        let encoded = postcard::to_stdvec(bootstrap).std_context("encode room authorization bootstrap")?;
+        let encoded =
+            postcard::to_stdvec(bootstrap).std_context("encode room authorization bootstrap")?;
         let initial_state = crate::authorization::AuthorizationState::new(*topic, pinned_owner)
-            .to_bytes().std_context("encode initial invited-room policy")?;
+            .to_bytes()
+            .std_context("encode initial invited-room policy")?;
         self.with_conn(|conn| {
             let existing: Option<Vec<u8>> = conn.query_row(
                 "SELECT bootstrap FROM room_authorization_roots WHERE topic=?1",
@@ -731,24 +734,36 @@ impl Storage {
         &self,
         invitation: &crate::chat_core::protocol::ManagedRoomInvitationV2,
     ) -> Result<()> {
-        invitation.encode().std_context("validate managed invitation v2")?;
+        invitation
+            .encode()
+            .std_context("validate managed invitation v2")?;
         let topic = invitation.ticket.topic;
         let bootstrap = &invitation.bootstrap;
         let mut policy = crate::authorization::AuthorizationState::new(topic, bootstrap.owner);
         for event in &invitation.events {
-            policy.apply(event)
+            policy
+                .apply(event)
                 .map_err(|e| anyhow!("invalid managed invitation event: {e}"))?;
         }
         if policy.role_of(&invitation.recipient).is_none() {
             return Err(anyhow!("managed invitation recipient was not admitted").into());
         }
         let topic_bytes = topic.as_bytes().to_vec();
-        let root_bytes = postcard::to_stdvec(bootstrap).std_context("encode invitation bootstrap")?;
-        let state_bytes = policy.to_bytes().std_context("encode accepted invitation policy")?;
-        let events = invitation.events.iter().map(|event| {
-            Ok((event.sequence as i64, postcard::to_stdvec(event)
-                .std_context("encode accepted invitation event")?))
-        }).collect::<Result<Vec<_>>>()?;
+        let root_bytes =
+            postcard::to_stdvec(bootstrap).std_context("encode invitation bootstrap")?;
+        let state_bytes = policy
+            .to_bytes()
+            .std_context("encode accepted invitation policy")?;
+        let events = invitation
+            .events
+            .iter()
+            .map(|event| {
+                Ok((
+                    event.sequence as i64,
+                    postcard::to_stdvec(event).std_context("encode accepted invitation event")?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction().std_context("begin invitation acceptance transaction")?;
             let existing: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = tx.query_row(
@@ -807,13 +822,17 @@ impl Storage {
         bootstrap: &crate::authorization::AuthorizationBootstrap,
         state: &crate::authorization::AuthorizationState,
     ) -> Result<()> {
-        bootstrap.verify(*topic, bootstrap.owner)
+        bootstrap
+            .verify(*topic, bootstrap.owner)
             .map_err(|e| anyhow!("invalid creator managed-room bootstrap: {e}"))?;
         if state.group_id() != *topic || state.owner() != bootstrap.owner {
             return Err(anyhow!("creator policy does not match signed managed-room root").into());
         }
-        let root = postcard::to_stdvec(bootstrap).std_context("encode creator authorization root")?;
-        let policy = state.to_bytes().std_context("encode creator authorization state")?;
+        let root =
+            postcard::to_stdvec(bootstrap).std_context("encode creator authorization root")?;
+        let policy = state
+            .to_bytes()
+            .std_context("encode creator authorization state")?;
         let topic_bytes = topic.as_bytes().to_vec();
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction().std_context("begin creator managed-room transaction")?;
@@ -837,56 +856,94 @@ impl Storage {
         topic: &TopicId,
         expected: &crate::authorization::AuthorizationState,
         event: &crate::authorization::AuthorizationEvent,
-    ) -> Result<(crate::authorization::AuthorizationState, Vec<crate::authorization::AuthorizationEvent>)> {
-        if expected.group_id() != *topic || event.group_id != *topic || event.actor != expected.owner() {
+    ) -> Result<(
+        crate::authorization::AuthorizationState,
+        Vec<crate::authorization::AuthorizationEvent>,
+    )> {
+        if expected.group_id() != *topic
+            || event.group_id != *topic
+            || event.actor != expected.owner()
+        {
             return Err(anyhow!("invitation admission does not match managed owner policy").into());
         }
-        let expected_bytes = expected.to_bytes().std_context("encode expected invitation policy")?;
+        let expected_bytes = expected
+            .to_bytes()
+            .std_context("encode expected invitation policy")?;
         let event_bytes = postcard::to_stdvec(event).std_context("encode invitation admission")?;
         let topic_bytes = topic.as_bytes().to_vec();
         self.with_conn(|conn| {
-            let tx = conn.unchecked_transaction().std_context("begin invitation admission transaction")?;
-            let root: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = tx.query_row(
-                "SELECT owner,bootstrap FROM room_authorization_roots WHERE topic=?1",
-                params![topic_bytes.clone()], |row| Ok((row.get(0)?, row.get(1)?)),
-            ).optional().std_context("read invitation owner root")?;
+            let tx = conn
+                .unchecked_transaction()
+                .std_context("begin invitation admission transaction")?;
+            let root: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = tx
+                .query_row(
+                    "SELECT owner,bootstrap FROM room_authorization_roots WHERE topic=?1",
+                    params![topic_bytes.clone()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .std_context("read invitation owner root")?;
             let Some((Some(owner), Some(bootstrap))) = root else {
                 return Err(anyhow!("managed invitation owner root is missing").into());
             };
             if owner.as_slice() != expected.owner().as_bytes() {
                 return Err(anyhow!("invitation owner differs from pinned root").into());
             }
-            let current: Vec<u8> = tx.query_row(
-                "SELECT state FROM room_authorization_state WHERE topic=?1",
-                params![topic_bytes.clone()], |row| row.get(0),
-            ).std_context("read current invitation policy")?;
+            let current: Vec<u8> = tx
+                .query_row(
+                    "SELECT state FROM room_authorization_state WHERE topic=?1",
+                    params![topic_bytes.clone()],
+                    |row| row.get(0),
+                )
+                .std_context("read current invitation policy")?;
             if current != expected_bytes {
                 return Err(anyhow!("managed-room policy changed while issuing invitation").into());
             }
-            let bootstrap: crate::authorization::AuthorizationBootstrap = postcard::from_bytes(&bootstrap)
-                .map_err(|e| anyhow!("decode invitation owner root: {e}"))?;
-            bootstrap.verify(*topic, expected.owner()).map_err(|e| anyhow!("validate invitation owner root: {e}"))?;
+            let bootstrap: crate::authorization::AuthorizationBootstrap =
+                postcard::from_bytes(&bootstrap)
+                    .map_err(|e| anyhow!("decode invitation owner root: {e}"))?;
+            bootstrap
+                .verify(*topic, expected.owner())
+                .map_err(|e| anyhow!("validate invitation owner root: {e}"))?;
             let mut updated = expected.clone();
-            updated.apply(event).map_err(|e| anyhow!("invalid invitation admission event: {e}"))?;
+            updated
+                .apply(event)
+                .map_err(|e| anyhow!("invalid invitation admission event: {e}"))?;
             tx.execute(
                 "INSERT INTO room_authorization_events(topic,sequence,event) VALUES (?1,?2,?3)",
                 params![topic_bytes.clone(), event.sequence as i64, event_bytes],
-            ).std_context("append recipient invitation admission")?;
+            )
+            .std_context("append recipient invitation admission")?;
             tx.execute(
                 "UPDATE room_authorization_state SET state=?1,updated_at_ms=?2 WHERE topic=?3",
-                params![updated.to_bytes().std_context("encode updated invitation policy")?, crate::storage::now_ms() as i64, topic_bytes.clone()],
-            ).std_context("persist invitation policy")?;
-            let mut statement = tx.prepare("SELECT event FROM room_authorization_events WHERE topic=?1 ORDER BY sequence")
+                params![
+                    updated
+                        .to_bytes()
+                        .std_context("encode updated invitation policy")?,
+                    crate::storage::now_ms() as i64,
+                    topic_bytes.clone()
+                ],
+            )
+            .std_context("persist invitation policy")?;
+            let mut statement = tx
+                .prepare(
+                    "SELECT event FROM room_authorization_events WHERE topic=?1 ORDER BY sequence",
+                )
                 .std_context("prepare invitation event history")?;
-            let rows = statement.query_map(params![topic_bytes], |row| row.get::<_, Vec<u8>>(0))
+            let rows = statement
+                .query_map(params![topic_bytes], |row| row.get::<_, Vec<u8>>(0))
                 .std_context("query invitation event history")?;
             let mut events = Vec::new();
             for row in rows {
                 let bytes = row.std_context("read invitation event history")?;
-                events.push(postcard::from_bytes(&bytes).map_err(|e| anyhow!("decode invitation event history: {e}"))?);
+                events.push(
+                    postcard::from_bytes(&bytes)
+                        .map_err(|e| anyhow!("decode invitation event history: {e}"))?,
+                );
             }
             drop(statement);
-            tx.commit().std_context("commit recipient invitation admission")?;
+            tx.commit()
+                .std_context("commit recipient invitation admission")?;
             Ok((updated, events))
         })
     }
@@ -937,12 +994,18 @@ impl Storage {
                 "SELECT bootstrap FROM room_authorization_roots WHERE topic=?1",
                 params![topic.as_bytes().to_vec()],
                 |row| row.get(0),
-            ).optional().std_context("load pinned managed-room bootstrap").map_err(Into::into)
+            )
+            .optional()
+            .std_context("load pinned managed-room bootstrap")
+            .map_err(Into::into)
         })?;
-        let Some(bytes) = bytes else { return Ok(None); };
-        let bootstrap: crate::authorization::AuthorizationBootstrap =
-            postcard::from_bytes(&bytes).map_err(|e| anyhow!("decode pinned managed-room bootstrap: {e}"))?;
-        bootstrap.verify(*topic, bootstrap.owner)
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        let bootstrap: crate::authorization::AuthorizationBootstrap = postcard::from_bytes(&bytes)
+            .map_err(|e| anyhow!("decode pinned managed-room bootstrap: {e}"))?;
+        bootstrap
+            .verify(*topic, bootstrap.owner)
             .map_err(|e| anyhow!("validate pinned managed-room bootstrap: {e}"))?;
         Ok(Some(bootstrap))
     }
@@ -963,12 +1026,21 @@ impl Storage {
     pub fn delete_room_authorization(&self, topic: &TopicId) -> Result<()> {
         let topic = topic.as_bytes().to_vec();
         self.with_conn(|conn| {
-            conn.execute("DELETE FROM room_authorization_events WHERE topic=?1", params![topic.clone()])
-                .std_context("delete room authorization events")?;
-            conn.execute("DELETE FROM room_authorization_state WHERE topic=?1", params![topic.clone()])
-                .std_context("delete room authorization state")?;
-            conn.execute("DELETE FROM room_authorization_roots WHERE topic=?1", params![topic])
-                .std_context("delete managed-room root")?;
+            conn.execute(
+                "DELETE FROM room_authorization_events WHERE topic=?1",
+                params![topic.clone()],
+            )
+            .std_context("delete room authorization events")?;
+            conn.execute(
+                "DELETE FROM room_authorization_state WHERE topic=?1",
+                params![topic.clone()],
+            )
+            .std_context("delete room authorization state")?;
+            conn.execute(
+                "DELETE FROM room_authorization_roots WHERE topic=?1",
+                params![topic],
+            )
+            .std_context("delete managed-room root")?;
             Ok(())
         })
     }
@@ -990,12 +1062,17 @@ impl Storage {
         if event.group_id != state.group_id() {
             return Err(anyhow!("room authorization event topic mismatch").into());
         }
-        state.validate().map_err(|e| anyhow!("invalid room authorization state: {e}"))?;
+        state
+            .validate()
+            .map_err(|e| anyhow!("invalid room authorization state: {e}"))?;
         if state.last_sequence() != event.sequence || !state.has_applied_event(&event.event_id) {
             return Err(anyhow!("room authorization state does not include event").into());
         }
-        let state_bytes = state.to_bytes().std_context("encode room authorization state")?;
-        let event_bytes = postcard::to_stdvec(event).std_context("encode room authorization event")?;
+        let state_bytes = state
+            .to_bytes()
+            .std_context("encode room authorization state")?;
+        let event_bytes =
+            postcard::to_stdvec(event).std_context("encode room authorization event")?;
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()
                 .std_context("begin room authorization transaction")?;
@@ -1048,7 +1125,12 @@ impl Storage {
     pub fn load_room_authorization(
         &self,
         topic: &TopicId,
-    ) -> Result<Option<(crate::authorization::AuthorizationState, Vec<crate::authorization::AuthorizationEvent>)>> {
+    ) -> Result<
+        Option<(
+            crate::authorization::AuthorizationState,
+            Vec<crate::authorization::AuthorizationEvent>,
+        )>,
+    > {
         let topic_bytes = topic.as_bytes().to_vec();
         self.with_conn(|conn| {
             let state_bytes: Option<Vec<u8>> = conn

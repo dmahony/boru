@@ -359,14 +359,19 @@ async fn pump_room_events(
             next = receiver.next() => next,
         };
         let Some(Ok(event)) = next else { break };
-        if matches!(event, crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)) {
+        if matches!(
+            event,
+            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
+        ) {
             update_room_members(&members, topic, &event);
             continue;
         }
         let message = match event {
             crate::api::Event::Received(message) => message,
-            crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
-            | crate::api::Event::Lagged | crate::api::Event::MissingMessages { .. } => continue,
+            crate::api::Event::NeighborUp(_)
+            | crate::api::Event::NeighborDown(_)
+            | crate::api::Event::Lagged
+            | crate::api::Event::MissingMessages { .. } => continue,
         };
         let _ = ingest_room_frame(
             message.content.as_ref(),
@@ -1586,13 +1591,13 @@ mod tests {
     #[test]
     fn room_members_unknown_topic_has_no_recorded_count() {
         let members: std::sync::Mutex<
-            std::collections::HashMap<
-                crate::TopicId,
-                std::collections::HashSet<iroh::EndpointId>,
-            >,
+            std::collections::HashMap<crate::TopicId, std::collections::HashSet<iroh::EndpointId>>,
         > = std::sync::Mutex::new(std::collections::HashMap::new());
         let topic = crate::TopicId::from_bytes([202; 32]);
-        assert_eq!(members.lock().unwrap().get(&topic).map(|peers| peers.len()), None);
+        assert_eq!(
+            members.lock().unwrap().get(&topic).map(|peers| peers.len()),
+            None
+        );
     }
 
     #[test]
@@ -1780,37 +1785,78 @@ mod tests {
     #[tokio::test]
     async fn read_receipt_is_idempotent_uses_local_id_and_preserves_unread_count() {
         let dir = tempfile::tempdir().unwrap();
-        let mut runtime = DesktopRuntime::start(dir.path()).await.expect("runtime starts");
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
         let conversation = [81u8; 32];
         let sender_key = iroh::SecretKey::generate();
         let sender = *sender_key.public().as_bytes();
         let local = *runtime.endpoint().id().as_bytes();
         let signed = crate::chat_core::SignedMessage::sign_and_encode(
             &sender_key,
-            &crate::chat_core::Message::Message { text: "receipt target".into() },
-        ).unwrap();
+            &crate::chat_core::Message::Message {
+                text: "receipt target".into(),
+            },
+        )
+        .unwrap();
         let hash = *blake3::hash(&signed).as_bytes();
         let store = runtime.message_store();
-        store.insert_chat_message(&hash, &conversation, &sender, 10, "text", "receipt target", Some(&signed), None, &local).unwrap();
+        store
+            .insert_chat_message(
+                &hash,
+                &conversation,
+                &sender,
+                10,
+                "text",
+                "receipt target",
+                Some(&signed),
+                None,
+                &local,
+            )
+            .unwrap();
         let row = store.find_message_by_hash(&hash).unwrap().unwrap();
-        assert!(store.update_message_delivery_state_monotonic(&hash, "room_published").unwrap());
+        assert!(store
+            .update_message_delivery_state_monotonic(&hash, "room_published")
+            .unwrap());
         let unread_before = store.total_unread_count().unwrap();
         let mut events = runtime.subscribe_ui_events();
         let receipt = crate::chat_core::Message::ReadReceiptExact {
             message_hash: hash,
             message_id: [0xabu8; 32],
         };
-        let receipt_bytes = crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
+        let receipt_bytes =
+            crate::chat_core::SignedMessage::sign_and_encode(&sender_key, &receipt).unwrap();
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
+        assert!(!runtime
+            .room_sender_session()
+            .ingest_room_frame_for_test(conversation, &receipt_bytes)
+            .unwrap());
         let first = events.try_recv().expect("first receipt emits an event");
-        assert!(matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id));
-        assert!(events.try_recv().is_err(), "one receipt emits exactly one delivery event");
-        assert_eq!(store.find_message_by_hash(&hash).unwrap().unwrap().delivery_state, "seen");
+        assert!(
+            matches!(first, crate::ui_events::UiEvent::DeliveryStateChanged { message_id, state: crate::chat_history::DeliveryState::Seen } if message_id == row.id)
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "one receipt emits exactly one delivery event"
+        );
+        assert_eq!(
+            store
+                .find_message_by_hash(&hash)
+                .unwrap()
+                .unwrap()
+                .delivery_state,
+            "seen"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
 
-        assert!(!runtime.room_sender_session().ingest_room_frame_for_test(conversation, &receipt_bytes).unwrap());
-        assert!(events.try_recv().is_err(), "replaying receipt emits no additional delivery event");
+        assert!(!runtime
+            .room_sender_session()
+            .ingest_room_frame_for_test(conversation, &receipt_bytes)
+            .unwrap());
+        assert!(
+            events.try_recv().is_err(),
+            "replaying receipt emits no additional delivery event"
+        );
         assert_eq!(store.total_unread_count().unwrap(), unread_before);
         runtime.stop().await.unwrap();
     }

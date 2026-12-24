@@ -35,18 +35,16 @@
 use std::collections::BTreeMap;
 
 use crate::layout::{
-    ByTier, ByTierOverrides, ChatLayout, ChatOverrides, ComponentLayout,
-    ComponentOverrides, ComponentPlacement, ComponentPlacementOverrides,
-    ComposerLayout, ComposerOverrides, FileTableColumns, FileTableOverrides, GifPickerLayout,
-    GifPickerOverrides, HomeCardSizing, HomeCardSizingOverrides, HomeGaps, HomeGapsOverrides,
-    HomeGrid, HomeGridOverrides, HomeLayout, HomeOverrides, HomePadding,
-    HomePaddingOverrides, LayoutConfig, LayoutOverrides, MemberListLayout, MemberListOverrides,
-    PickerLayout, PickerOverrides, QuickActionsLayout, QuickActionsOverrides,
-    ResponsiveLayout, ResponsiveOverrides, ScreenLayout, ScreenOverrides, ScreenShareLayout,
-    ScreenShareOverrides, SharedTableColumns, SharedTableOverrides, SidebarLayout,
-    SidebarOverrides, SidebarPadding, SidebarPaddingOverrides, SidebarRowHeights,
-    SidebarRowHeightsOverrides, TablesLayout, TablesOverrides, VideoCardLayout,
-    VideoCardOverrides,
+    ByTier, ByTierOverrides, ChatLayout, ChatOverrides, ComponentLayout, ComponentOverrides,
+    ComponentPlacement, ComponentPlacementOverrides, ComposerLayout, ComposerOverrides,
+    FileTableColumns, FileTableOverrides, GifPickerLayout, GifPickerOverrides, HomeCardSizing,
+    HomeCardSizingOverrides, HomeGaps, HomeGapsOverrides, HomeGrid, HomeGridOverrides, HomeLayout,
+    HomeOverrides, HomePadding, HomePaddingOverrides, LayoutConfig, LayoutOverrides,
+    MemberListLayout, MemberListOverrides, PickerLayout, PickerOverrides, QuickActionsLayout,
+    QuickActionsOverrides, ResponsiveLayout, ResponsiveOverrides, ScreenLayout, ScreenOverrides,
+    ScreenShareLayout, ScreenShareOverrides, SharedTableColumns, SharedTableOverrides,
+    SidebarLayout, SidebarOverrides, SidebarPadding, SidebarPaddingOverrides, SidebarRowHeights,
+    SidebarRowHeightsOverrides, TablesLayout, TablesOverrides, VideoCardLayout, VideoCardOverrides,
 };
 
 // ── Validation bounds ─────────────────────────────────────────────────

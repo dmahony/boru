@@ -14,9 +14,9 @@ use super::*;
 use crate::chat_core::{Message, SignedMessage};
 use crate::contact::direct_topic;
 use crate::proto::TopicId;
-use crate::store::MessageStore;
 use crate::public_room::{public_lobby_topic, PublicNetwork};
 use crate::storage::{GroupEpochRow, GroupMemberRow, GroupRow, Storage};
+use crate::store::MessageStore;
 use bytes::Bytes;
 use iroh::{
     endpoint::Connection,
@@ -359,11 +359,7 @@ async fn spawn_responder_with_store(
         .bind()
         .await
         .expect("bind responder endpoint");
-    let handler = BackfillProtocolHandler::new(
-        message_store,
-        storage.clone(),
-        sk.public(),
-    );
+    let handler = BackfillProtocolHandler::new(message_store, storage.clone(), sk.public());
     let router = iroh::protocol::Router::builder(ep.clone())
         .accept(BACKFILL_ALPN, handler)
         .spawn();

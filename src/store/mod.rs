@@ -480,7 +480,10 @@ impl MessageStore {
         // Canonical signed-envelope identity is nullable for legacy rows that
         // authenticated/backfilled. Keep a non-unique index: imports may
         // contain duplicate projections, which receipt lookup must reject.
-        let _ = conn.execute("ALTER TABLE messages ADD COLUMN canonical_message_id BLOB", []);
+        let _ = conn.execute(
+            "ALTER TABLE messages ADD COLUMN canonical_message_id BLOB",
+            [],
+        );
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_messages_canonical_id
              ON messages(canonical_message_id) WHERE canonical_message_id IS NOT NULL;",
@@ -497,7 +500,10 @@ impl MessageStore {
             "kind TEXT NOT NULL DEFAULT 'message'",
             "tombstone INTEGER NOT NULL DEFAULT 0",
         ] {
-            let _ = conn.execute(&format!("ALTER TABLE change_references ADD COLUMN {column}"), []);
+            let _ = conn.execute(
+                &format!("ALTER TABLE change_references ADD COLUMN {column}"),
+                [],
+            );
         }
         conn.execute(
             "INSERT OR IGNORE INTO change_sequence(singleton, current) VALUES (1, 0)",

@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use boru_core::authorization::{AuthorizationState, Permission, Role};
 use boru_core::chat_callbacks::ChatCallbacks;
 use boru_core::chat_core::{
     forward_gossip_events, handle_net_event_for_topic, ChatEntry, Message, MessageHash, NetEvent,
     SignedMessage,
 };
-use boru_core::authorization::{Permission, AuthorizationState, Role};
 use boru_core::friends::FriendId;
 use boru_core::net::{Gossip, GOSSIP_ALPN};
 use boru_core::proto::TopicId;
@@ -38,9 +38,16 @@ struct TestChat {
 }
 
 impl ChatCallbacks for TestChat {
-    fn room_allows(&self, topic: Option<TopicId>, peer: &PublicKey, permission: Permission) -> bool {
+    fn room_allows(
+        &self,
+        topic: Option<TopicId>,
+        peer: &PublicKey,
+        permission: Permission,
+    ) -> bool {
         match (topic, self.managed_topic, self.managed_policy.as_ref()) {
-            (Some(topic), Some(managed), Some(policy)) if topic == managed => policy.allows(peer, permission),
+            (Some(topic), Some(managed), Some(policy)) if topic == managed => {
+                policy.allows(peer, permission)
+            }
             (Some(topic), Some(managed), _) if topic == managed => false,
             (None, _, _) => true,
             _ => false,
@@ -121,7 +128,11 @@ async fn spawn_peer(
     Ok((router, ep.clone(), ep.secret_key().clone(), gossip, pk))
 }
 
-fn drain_net(rx: &Arc<Mutex<tokio::sync::mpsc::Receiver<NetEvent>>>, sim: &mut TestChat, topic: Option<TopicId>) -> usize {
+fn drain_net(
+    rx: &Arc<Mutex<tokio::sync::mpsc::Receiver<NetEvent>>>,
+    sim: &mut TestChat,
+    topic: Option<TopicId>,
+) -> usize {
     let mut count = 0;
     while let Ok(event) = rx.try_lock().unwrap().try_recv() {
         count += 1;
@@ -297,37 +308,66 @@ async fn test_two_peers_transfer_messages_iced_style() -> Result<()> {
     sim_a.managed_policy = Some(AuthorizationState::new(topic, pk_a));
     let denied_text = "managed sender denied";
     sender_b
-        .broadcast(SignedMessage::sign_and_encode(
-            &sk_b,
-            &Message::Message { text: denied_text.into() },
-        ).unwrap())
+        .broadcast(
+            SignedMessage::sign_and_encode(
+                &sk_b,
+                &Message::Message {
+                    text: denied_text.into(),
+                },
+            )
+            .unwrap(),
+        )
         .await?;
     sleep(Duration::from_secs(2)).await;
     drain_net(&net_rx_a, &mut sim_a, Some(topic));
-    assert!(!sim_a.received_messages.iter().any(|m| m.contains(denied_text)));
+    assert!(!sim_a
+        .received_messages
+        .iter()
+        .any(|m| m.contains(denied_text)));
 
-    sim_a.managed_policy.as_mut().unwrap().admit_member(pk_b, Role::Member).unwrap();
+    sim_a
+        .managed_policy
+        .as_mut()
+        .unwrap()
+        .admit_member(pk_b, Role::Member)
+        .unwrap();
     let managed_allowed_text = "managed member allowed";
     sender_b
-        .broadcast(SignedMessage::sign_and_encode(
-            &sk_b,
-            &Message::Message { text: managed_allowed_text.into() },
-        ).unwrap())
+        .broadcast(
+            SignedMessage::sign_and_encode(
+                &sk_b,
+                &Message::Message {
+                    text: managed_allowed_text.into(),
+                },
+            )
+            .unwrap(),
+        )
         .await?;
     sleep(Duration::from_secs(2)).await;
     drain_net(&net_rx_a, &mut sim_a, Some(topic));
-    assert!(sim_a.received_messages.iter().any(|m| m.contains(managed_allowed_text)));
+    assert!(sim_a
+        .received_messages
+        .iter()
+        .any(|m| m.contains(managed_allowed_text)));
 
     let legacy_text = "legacy sender allowed";
     sender_b
-        .broadcast(SignedMessage::sign_and_encode(
-            &sk_b,
-            &Message::Message { text: legacy_text.into() },
-        ).unwrap())
+        .broadcast(
+            SignedMessage::sign_and_encode(
+                &sk_b,
+                &Message::Message {
+                    text: legacy_text.into(),
+                },
+            )
+            .unwrap(),
+        )
         .await?;
     sleep(Duration::from_secs(2)).await;
     drain_net(&net_rx_a, &mut sim_a, None);
-    assert!(sim_a.received_messages.iter().any(|m| m.contains(legacy_text)));
+    assert!(sim_a
+        .received_messages
+        .iter()
+        .any(|m| m.contains(legacy_text)));
 
     // Cleanup
     drop(sender_a);

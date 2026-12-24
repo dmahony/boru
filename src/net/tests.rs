@@ -130,9 +130,7 @@ use tracing::{info, instrument};
 use super::*;
 use std::{collections::HashSet, sync::Arc};
 
-use super::{
-    actor::*, address_lookup::GossipAddressLookup, connectivity::*, protocol::*,
-};
+use super::{actor::*, address_lookup::GossipAddressLookup, connectivity::*, protocol::*};
 use crate::{
     api::{ApiError, Event, GossipApi, GossipReceiver, GossipSender},
     metrics::Metrics,
@@ -546,7 +544,9 @@ async fn subscription_cleanup() -> Result {
         while !actor.topics.get(&topic).is_some_and(|state| state.joined()) {
             assert!(actor.step().await);
         }
-    }).await.std_context("wait for first subscription to join")?;
+    })
+    .await
+    .std_context("wait for first subscription to join")?;
     let state = actor.topics.get(&topic).expect("get registered topic");
     assert!(state.joined());
 
@@ -564,7 +564,9 @@ async fn subscription_cleanup() -> Result {
         while actor.topics.contains_key(&topic) {
             assert!(actor.step().await);
         }
-    }).await.std_context("wait for last subscription cleanup")?;
+    })
+    .await
+    .std_context("wait for last subscription cleanup")?;
     assert!(!actor.topics.contains_key(&topic));
 
     // cleanup and ensure everything went as expected

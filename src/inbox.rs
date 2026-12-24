@@ -438,10 +438,7 @@ pub static INBOX_EVENT_SEND_FAILURES: AtomicU64 = AtomicU64::new(0);
 /// can retry later) and a closed channel is surfaced as a channel-closed
 /// error.  Both increment [`INBOX_EVENT_SEND_FAILURES`] so overload is
 /// observable and deterministic.
-fn emit_inbox_event(
-    envelope_tx: &mpsc::Sender<InboxEvent>,
-    event: InboxEvent,
-) -> Result<()> {
+fn emit_inbox_event(envelope_tx: &mpsc::Sender<InboxEvent>, event: InboxEvent) -> Result<()> {
     match envelope_tx.try_send(event) {
         Ok(()) => Ok(()),
         Err(mpsc::error::TrySendError::Full(_)) => {
@@ -685,8 +682,7 @@ impl ProtocolHandler for InboxProtocol {
                                     recv.read_exact(&mut ack),
                                 )
                                 .await;
-                                if !matches!(ack_result, Ok(Ok(())))
-                                    || ack[0] != SYNC_RESPONSE_ACK
+                                if !matches!(ack_result, Ok(Ok(()))) || ack[0] != SYNC_RESPONSE_ACK
                                 {
                                     tracing::warn!(
                                         "inbox: SyncResponse acknowledgement missing or invalid from {}",
@@ -728,7 +724,6 @@ impl ProtocolHandler for InboxProtocol {
                             remote_id.fmt_short()
                         );
                     }
-
                 }
                 Ok(None) => {
                     // Non-SyncRequest messages get a minimal ack.
@@ -1077,9 +1072,11 @@ pub async fn send_sync_request(
             last_created_at_ms,
             has_more,
         },
-        other => return Err(n0_error::anyerr!(
-            "unexpected sync response payload: {other:?}"
-        )),
+        other => {
+            return Err(n0_error::anyerr!(
+                "unexpected sync response payload: {other:?}"
+            ))
+        }
     };
 
     // A response is acknowledged only after its signature and payload have
@@ -1534,7 +1531,10 @@ mod tests {
         assert_eq!(decoded.0, INBOX_MESSAGE_PROTOCOL);
         assert_eq!(decoded.1, INBOX_MESSAGE_VERSION);
         assert_eq!(decoded.2, 1_700_000_000);
-        assert!(matches!(decoded.3, InboxPayload::SyncRequest { since_ms: 42 }));
+        assert!(matches!(
+            decoded.3,
+            InboxPayload::SyncRequest { since_ms: 42 }
+        ));
         let _ = sk;
     }
 
@@ -1671,10 +1671,7 @@ mod tests {
 
         let inner = handle.inner();
         let guard = inner.lock().await;
-        let result = guard
-            .record_sync_served_fn
-            .as_ref()
-            .unwrap()(sk.public(), &[[7u8; 32]]);
+        let result = guard.record_sync_served_fn.as_ref().unwrap()(sk.public(), &[[7u8; 32]]);
         assert!(result.is_err(), "persistence failure must not be swallowed");
     }
 
@@ -1918,11 +1915,9 @@ mod tests {
         // Tombstone while the channel is full: explicit rejection.
         let msg_id = [7u8; 32];
         let proof = AuthorDeleteProof::sign(&author_sk, msg_id, [9u8; 32]);
-        let wire_ts = SignedInboxMessage::sign(
-            &sender_sk,
-            InboxPayload::DeleteTombstone(proof.clone()),
-        )
-        .unwrap();
+        let wire_ts =
+            SignedInboxMessage::sign(&sender_sk, InboxPayload::DeleteTombstone(proof.clone()))
+                .unwrap();
         let err = InboxProtocol::handle_request(&handle.inner(), sender_sk.public(), &wire_ts)
             .await
             .expect_err("full channel must reject tombstone");

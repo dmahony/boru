@@ -65,8 +65,9 @@ pub struct FocusableButton<'a, Message> {
     content: iced::Element<'a, Message, Theme, iced::Renderer>,
     on_press: Option<Message>,
     on_focus_change: Option<Box<dyn Fn(bool) -> Message + 'a>>,
-    on_key_press:
-        Option<Box<dyn Fn(&iced::keyboard::key::Key, iced::keyboard::Modifiers) -> Option<Message> + 'a>>,
+    on_key_press: Option<
+        Box<dyn Fn(&iced::keyboard::key::Key, iced::keyboard::Modifiers) -> Option<Message> + 'a>,
+    >,
     ring_radius: f32,
     high_contrast_ring: bool,
 }
@@ -274,9 +275,7 @@ where
 
         let state = tree.state.downcast_ref::<State>();
         if state.is_focused {
-            if let Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                key, modifiers, ..
-            }) = event
+            if let Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) = event
             {
                 if let Some(on_key_press) = &self.on_key_press {
                     if let Some(message) = on_key_press(key, *modifiers) {
@@ -322,14 +321,18 @@ where
                     bounds.y += inset;
                     bounds.width = (bounds.width - 2.0 * inset).max(0.0);
                     bounds.height = (bounds.height - 2.0 * inset).max(0.0);
-                    renderer.fill_quad(renderer::Quad {
-                        bounds,
-                        border: iced::Border {
-                            color, width: 2.0,
-                            radius: (self.ring_radius - inset).max(0.0).into(),
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: iced::Border {
+                                color,
+                                width: 2.0,
+                                radius: (self.ring_radius - inset).max(0.0).into(),
+                            },
+                            ..Default::default()
                         },
-                        ..Default::default()
-                    }, iced::Color::TRANSPARENT);
+                        iced::Color::TRANSPARENT,
+                    );
                 }
                 return;
             }

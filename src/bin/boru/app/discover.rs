@@ -9,13 +9,13 @@
 
 use super::*;
 
-mod visuals;
 mod keyboard;
+mod visuals;
 pub(super) use keyboard::reveal_focus;
 #[cfg(test)]
-mod shell_tests;
-#[cfg(test)]
 mod boundary_tests;
+#[cfg(test)]
+mod shell_tests;
 
 /// Local presentation mode; both modes share the filtered/sorted rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -134,8 +134,11 @@ impl Default for DiscoverLabels {
 
 impl DiscoverDependency {
     fn has_filters(&self) -> bool {
-        !self.search_query.is_empty() || self.filter_compatible || self.filter_recently_seen
-            || self.page.membership != DiscoverMembership::All || !self.selected_tags.is_empty()
+        !self.search_query.is_empty()
+            || self.filter_compatible
+            || self.filter_recently_seen
+            || self.page.membership != DiscoverMembership::All
+            || !self.selected_tags.is_empty()
     }
 
     fn empty_copy(&self) -> Option<(&str, &str)> {
@@ -153,14 +156,19 @@ impl DiscoverDependency {
         if !self.layout.show_spotlight {
             return None;
         }
-        self.page
-            .spotlight_room_id
-            .and_then(|id| self.rooms.iter().find(|room| room.room_id == id && discover_spotlight_eligible(room)))
+        self.page.spotlight_room_id.and_then(|id| {
+            self.rooms
+                .iter()
+                .find(|room| room.room_id == id && discover_spotlight_eligible(room))
+        })
     }
 
     fn result_rooms(&self) -> Vec<&DiscoverRoomRow> {
         let spotlight = self.spotlight_room().map(|room| room.room_id);
-        self.rooms.iter().filter(|room| Some(room.room_id) != spotlight).collect()
+        self.rooms
+            .iter()
+            .filter(|room| Some(room.room_id) != spotlight)
+            .collect()
     }
 }
 
@@ -169,7 +177,10 @@ fn discover_spotlight_eligible(room: &DiscoverRoomRow) -> bool {
     room.compatibility == RoomCompatibility::Compatible
         && !room.conflict
         && !room.joining
-        && matches!(room.local_join_state, LocalJoinState::NotJoined | LocalJoinState::Joined)
+        && matches!(
+            room.local_join_state,
+            LocalJoinState::NotJoined | LocalJoinState::Joined
+        )
         && matches!(room.offered_action, RoomAction::Join | RoomAction::Open)
 }
 
@@ -182,7 +193,11 @@ pub(crate) struct DiscoverSpotlightSelection {
 impl DiscoverSpotlightSelection {
     /// Retain identity through passive metadata/reordering updates, but never
     /// retain eligibility. Explicit browse changes start a new selection.
-    fn select(&mut self, dep: &DiscoverDependency, allowed: impl Fn(&DiscoverRoomRow) -> bool) -> Option<[u8; 32]> {
+    fn select(
+        &mut self,
+        dep: &DiscoverDependency,
+        allowed: impl Fn(&DiscoverRoomRow) -> bool,
+    ) -> Option<[u8; 32]> {
         let context = (
             dep.search_query.clone(),
             DiscoverFilterState {
@@ -190,7 +205,9 @@ impl DiscoverSpotlightSelection {
                 membership: dep.page.membership,
                 recently_seen: dep.filter_recently_seen,
             },
-            dep.selected_tags.clone(), dep.sort, dep.layout.show_spotlight,
+            dep.selected_tags.clone(),
+            dep.sort,
+            dep.layout.show_spotlight,
         );
         if self.context.as_ref() != Some(&context) {
             self.room_id = None;
@@ -198,15 +215,20 @@ impl DiscoverSpotlightSelection {
         self.context = Some(context);
         let eligible = |room: &&DiscoverRoomRow| discover_spotlight_eligible(room) && allowed(room);
         self.room_id = if dep.layout.show_spotlight {
-            dep.rooms.iter().find(|room| Some(room.room_id) == self.room_id && eligible(room))
-                .or_else(|| dep.rooms.iter().filter(eligible).min_by(|a, b| {
-                    let order = match dep.sort {
-                        DiscoverSort::RecentlySeen => b.last_seen.cmp(&a.last_seen),
-                        DiscoverSort::Compatibility | DiscoverSort::Name =>
-                            a.room_name.to_lowercase().cmp(&b.room_name.to_lowercase()),
-                    };
-                    order.then_with(|| a.room_id.cmp(&b.room_id))
-                }))
+            dep.rooms
+                .iter()
+                .find(|room| Some(room.room_id) == self.room_id && eligible(room))
+                .or_else(|| {
+                    dep.rooms.iter().filter(eligible).min_by(|a, b| {
+                        let order = match dep.sort {
+                            DiscoverSort::RecentlySeen => b.last_seen.cmp(&a.last_seen),
+                            DiscoverSort::Compatibility | DiscoverSort::Name => {
+                                a.room_name.to_lowercase().cmp(&b.room_name.to_lowercase())
+                            }
+                        };
+                        order.then_with(|| a.room_id.cmp(&b.room_id))
+                    })
+                })
                 .map(|room| room.room_id)
         } else {
             None
@@ -263,8 +285,12 @@ thread_local! {
 
 /// Presentation only: do not change advertised identity or join lookup keys.
 fn discover_room_name(name: &str) -> String {
-    let clean: String = name.chars().filter(|c| !c.is_control()
-        && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
+    let clean: String = name
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect();
     if clean.trim().is_empty() {
         crate::i18n::t("discover.unnamed_room")
     } else {
@@ -276,7 +302,9 @@ fn discover_last_seen_text(minutes: Option<u64>) -> String {
     match minutes {
         Some(0) => crate::i18n::t("discover.seen_now"),
         Some(1) => crate::i18n::t("discover.seen_one"),
-        Some(minutes) => crate::i18n::t_args("discover.seen_minutes", &[("count", &minutes.to_string())]),
+        Some(minutes) => {
+            crate::i18n::t_args("discover.seen_minutes", &[("count", &minutes.to_string())])
+        }
         None => crate::i18n::t("discover.seen_unknown"),
     }
 }
@@ -294,9 +322,7 @@ pub(crate) fn discover_elide(text: &str, max_chars: usize) -> String {
 
 /// The action-button label for a directory card (PDF Task 5.2: Join /
 /// Open). Join wiring itself is BORU-DIR-16; this only names the action.
-pub(crate) fn discover_action_label(
-    action: boru_core::room_directory::RoomAction,
-) -> String {
+pub(crate) fn discover_action_label(action: boru_core::room_directory::RoomAction) -> String {
     crate::i18n::t(match action {
         boru_core::room_directory::RoomAction::Join => "discover.join",
         boru_core::room_directory::RoomAction::Open => "discover.open",
@@ -313,7 +339,9 @@ pub(crate) fn discover_compat_label(
 ) -> String {
     crate::i18n::t(match compat {
         boru_core::room_directory::RoomCompatibility::Compatible => "discover.compatible",
-        boru_core::room_directory::RoomCompatibility::UpgradeRequired => "discover.upgrade_required",
+        boru_core::room_directory::RoomCompatibility::UpgradeRequired => {
+            "discover.upgrade_required"
+        }
         boru_core::room_directory::RoomCompatibility::Unsupported => "discover.unsupported",
         boru_core::room_directory::RoomCompatibility::Unknown => "discover.compat_unknown",
     })
@@ -334,7 +362,10 @@ pub(crate) fn discover_feature_hint(
             if missing.is_empty() {
                 None
             } else {
-                Some(crate::i18n::t_args("discover.features_missing", &[("features", &missing.join(", "))]))
+                Some(crate::i18n::t_args(
+                    "discover.features_missing",
+                    &[("features", &missing.join(", "))],
+                ))
             }
         }
     }
@@ -347,12 +378,16 @@ pub(crate) fn discover_feature_hint(
 /// authoritative, and never used for ranking (the Discover sort orders
 /// do not consult it).
 pub(crate) fn discover_member_count_text(count: Option<u32>) -> Option<String> {
-    count
-        .filter(|&c| c > 0)
-        .map(|c| {
-            crate::i18n::t_args(if c == 1 { "discover.member_one" } else { "discover.members" },
-                &[("count", &c.to_string())])
-        })
+    count.filter(|&c| c > 0).map(|c| {
+        crate::i18n::t_args(
+            if c == 1 {
+                "discover.member_one"
+            } else {
+                "discover.members"
+            },
+            &[("count", &c.to_string())],
+        )
+    })
 }
 
 // ── Search / filter / sort (PDF Task 5.3) ─────────────────────────────
@@ -422,14 +457,12 @@ pub(crate) const DISCOVER_RECENTLY_SEEN_WINDOW: Duration = Duration::from_secs(2
 
 /// The tag filter matches a room when ANY selected tag is present in its
 /// tags (OR semantics within the tag/category filter).
-fn discover_row_matches_selected_tags(
-    tags: &[String],
-    selected_tags: &[String],
-) -> bool {
+fn discover_row_matches_selected_tags(tags: &[String], selected_tags: &[String]) -> bool {
     if selected_tags.is_empty() {
         return true;
     }
-    tags.iter().any(|tag| selected_tags.iter().any(|s| s == tag))
+    tags.iter()
+        .any(|tag| selected_tags.iter().any(|s| s == tag))
 }
 
 /// Case-insensitive search across room name, description, and tags.
@@ -536,7 +569,11 @@ pub(crate) fn discover_filter_sort(
             });
         }
         DiscoverSort::Name => {
-            out.sort_by(|a, b| a.0.room_name.to_lowercase().cmp(&b.0.room_name.to_lowercase()));
+            out.sort_by(|a, b| {
+                a.0.room_name
+                    .to_lowercase()
+                    .cmp(&b.0.room_name.to_lowercase())
+            });
         }
     }
 
@@ -635,12 +672,10 @@ impl IcedChat {
                 button(
                     Row::new()
                         .push(Icon::Back.build().size(IconSize::Sm).build())
-                        .push(
-                            crate::fonts::type_role_text(
-                                crate::fonts::TypeRole::ButtonLabel,
-                                "Back",
-                            ),
-                        )
+                        .push(crate::fonts::type_role_text(
+                            crate::fonts::TypeRole::ButtonLabel,
+                            "Back",
+                        ))
                         .spacing(SPACE_4)
                         .align_y(Alignment::Center),
                 )
@@ -720,7 +755,8 @@ impl IcedChat {
     /// rich progress, and quick actions.
     /// Look up a content_hash by display_name in the current peer catalogue view.
     pub(crate) fn catalogue_name_to_hash(&self, name: &str) -> Option<String> {
-        self.files_state.peer_catalogue_view
+        self.files_state
+            .peer_catalogue_view
             .as_ref()
             .and_then(|(_, files)| files.iter().find(|f| f.display_name == name))
             .map(|f| f.content_hash.clone())
@@ -729,7 +765,10 @@ impl IcedChat {
     pub(crate) fn view_peer_catalogue(&self, peer: PublicKey) -> iced::Element<'_, AppMessage> {
         let dep = self.peer_catalogue_dependency(peer);
         let btheme = self.boru_theme();
-        iced::widget::lazy(dep, move |dep| Self::view_peer_catalogue_content(dep, peer, btheme)).into()
+        iced::widget::lazy(dep, move |dep| {
+            Self::view_peer_catalogue_content(dep, peer, btheme)
+        })
+        .into()
     }
 
     /// Build the Hash-compatible snapshot the Peer Catalogue renders from.
@@ -743,12 +782,14 @@ impl IcedChat {
             Some((pk, files)) if *pk == peer => files
                 .iter()
                 .map(|file| {
-                    let dl = self.files_state
+                    let dl = self
+                        .files_state
                         .catalogue_downloads
                         .get(&file.content_hash)
                         .map(CatalogueDownloadSnapshot::from)
                         .unwrap_or(CatalogueDownloadSnapshot::None);
-                    let is_pending = self.files_state
+                    let is_pending = self
+                        .files_state
                         .pending_downloads
                         .contains(&(file.content_hash.clone(), peer));
                     CatalogueRowSnapshot {
@@ -775,9 +816,10 @@ impl IcedChat {
             display_name,
             catalogue_loading: self.files_state.catalogue_loading,
             rows,
-            catalogue_scroll_offset_bits: (self.files_state.catalogue_scroll_offset.max(0.0) * 100.0) as u32,
-            catalogue_viewport_height_bits: (self.files_state.catalogue_viewport_height.max(0.0) * 100.0)
-                as u32,
+            catalogue_scroll_offset_bits: (self.files_state.catalogue_scroll_offset.max(0.0)
+                * 100.0) as u32,
+            catalogue_viewport_height_bits: (self.files_state.catalogue_viewport_height.max(0.0)
+                * 100.0) as u32,
         }
     }
 
@@ -809,12 +851,10 @@ impl IcedChat {
                 button(
                     Row::new()
                         .push(Icon::Back.build().size(IconSize::Sm).build())
-                        .push(
-                            crate::fonts::type_role_text(
-                                crate::fonts::TypeRole::ButtonLabel,
-                                "Back",
-                            ),
-                        )
+                        .push(crate::fonts::type_role_text(
+                            crate::fonts::TypeRole::ButtonLabel,
+                            "Back",
+                        ))
                         .spacing(SPACE_4)
                         .align_y(Alignment::Center),
                 )
@@ -859,18 +899,16 @@ impl IcedChat {
                             c.b *= 0.85;
                             c
                         }
-                        _ => {
-                            crate::theme::BoruTheme::for_theme(theme).colors.tag_text
-                        }
+                        _ => crate::theme::BoruTheme::for_theme(theme).colors.tag_text,
                     };
                     let b = crate::theme::BoruTheme::for_theme(theme);
                     let bg = match status {
-                        iced::widget::button::Status::Hovered => Some(iced::Background::Color(
-                            b.colors.tag_bg,
-                        )),
-                        iced::widget::button::Status::Pressed => Some(iced::Background::Color(
-                            b.colors.tag_bg_pressed,
-                        )),
+                        iced::widget::button::Status::Hovered => {
+                            Some(iced::Background::Color(b.colors.tag_bg))
+                        }
+                        iced::widget::button::Status::Pressed => {
+                            Some(iced::Background::Color(b.colors.tag_bg_pressed))
+                        }
                         _ => None,
                     };
                     iced::widget::button::Style {
@@ -892,8 +930,11 @@ impl IcedChat {
         if dep.catalogue_loading {
             file_rows = file_rows.push(
                 container(
-                    crate::fonts::type_role_text(crate::fonts::TypeRole::Body, "Loading catalogue…")
-                        .style(text_muted_style),
+                    crate::fonts::type_role_text(
+                        crate::fonts::TypeRole::Body,
+                        "Loading catalogue…",
+                    )
+                    .style(text_muted_style),
                 )
                 .width(Length::Fill)
                 .padding(SPACE_12)
@@ -904,8 +945,11 @@ impl IcedChat {
             if files.is_empty() {
                 file_rows = file_rows.push(
                     container(
-                        crate::fonts::type_role_text(crate::fonts::TypeRole::Body, "No shared files.")
-                            .style(text_muted_style),
+                        crate::fonts::type_role_text(
+                            crate::fonts::TypeRole::Body,
+                            "No shared files.",
+                        )
+                        .style(text_muted_style),
                     )
                     .width(Length::Fill)
                     .padding(SPACE_12)
@@ -950,7 +994,12 @@ impl IcedChat {
 
                     // Visible file rows
                     for row in &files[first_idx..=last_idx] {
-                        file_rows = file_rows.push(Self::render_catalogue_row(row, dep.dark_mode, peer, btheme));
+                        file_rows = file_rows.push(Self::render_catalogue_row(
+                            row,
+                            dep.dark_mode,
+                            peer,
+                            btheme,
+                        ));
                     }
 
                     // Bottom spacer
@@ -968,7 +1017,12 @@ impl IcedChat {
                     let bottom_h = (total_h - initial_count as f32 * catalogue_row_height).max(0.0);
 
                     for row in &files[..initial_count] {
-                        file_rows = file_rows.push(Self::render_catalogue_row(row, dep.dark_mode, peer, btheme));
+                        file_rows = file_rows.push(Self::render_catalogue_row(
+                            row,
+                            dep.dark_mode,
+                            peer,
+                            btheme,
+                        ));
                     }
                     if bottom_h > 0.0 {
                         file_rows = file_rows.push(
@@ -995,9 +1049,11 @@ impl IcedChat {
             .push(file_rows)
             .push(Space::new().height(Length::Fill));
 
-        container(crate::ui_components::gutter_scrollable(content).on_scroll(|v: scrollable::Viewport| {
-            AppMessage::CatalogueScrolled(v.absolute_offset().y, v.bounds().height)
-        }))
+        container(crate::ui_components::gutter_scrollable(content).on_scroll(
+            |v: scrollable::Viewport| {
+                AppMessage::CatalogueScrolled(v.absolute_offset().y, v.bounds().height)
+            },
+        ))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(container_primary)
@@ -1024,8 +1080,11 @@ impl IcedChat {
         // ── Build file info column ──
         let info_col = Column::new()
             .push(
-                crate::fonts::type_role_text(crate::fonts::TypeRole::Body, row.display_name.clone())
-                    .width(Length::Fill),
+                crate::fonts::type_role_text(
+                    crate::fonts::TypeRole::Body,
+                    row.display_name.clone(),
+                )
+                .width(Length::Fill),
             )
             .push(
                 crate::fonts::type_role_text(
@@ -1078,12 +1137,8 @@ impl IcedChat {
                         Row::new()
                             .push(
                                 iced::widget::progress_bar(0.0..=1.0, pct as f32 / 100.0)
-                                    .length(Length::Fixed(
-                                        btheme.rooms.progress_length,
-                                    ))
-                                    .girth(Length::Fixed(
-                                        btheme.rooms.progress_girth,
-                                    )),
+                                    .length(Length::Fixed(btheme.rooms.progress_length))
+                                    .girth(Length::Fixed(btheme.rooms.progress_girth)),
                             )
                             .push(
                                 crate::fonts::type_role_text(
@@ -1112,7 +1167,9 @@ impl IcedChat {
                         crate::fonts::TypeRole::ButtonLabel,
                         "Open",
                     ))
-                    .on_press(AppMessage::OpenDownloadedFileLegacy(row.display_name.clone()))
+                    .on_press(AppMessage::OpenDownloadedFileLegacy(
+                        row.display_name.clone(),
+                    ))
                     .padding([SPACE_2, SPACE_6]),
                 )
                 .push(
@@ -1227,77 +1284,95 @@ impl IcedChat {
 
         // Own snapshots before merging/projecting. Blocked entries still reserve
         // their identities: legacy data cannot bypass a canonical block/expiry.
-        let entries = self.room_directory.as_ref()
-            .map(|dir| dir.lock().unwrap().snapshot_all()).unwrap_or_default();
+        let entries = self
+            .room_directory
+            .as_ref()
+            .map(|dir| dir.lock().unwrap().snapshot_all())
+            .unwrap_or_default();
         let mut legacy = self.directory_store.lock().unwrap().list_active();
-        let mut known_topics: HashSet<[u8; 32]> = entries.iter()
-            .map(|entry| *entry.advert.room_id.as_bytes()).collect();
-        let mut rows: Vec<(DiscoverRoomRow, Option<Instant>)> = entries.into_iter()
-            .filter(|entry| entry.expires_at > now
-                && entry.local_join_state != boru_core::room_directory::LocalJoinState::Blocked)
+        let mut known_topics: HashSet<[u8; 32]> = entries
+            .iter()
+            .map(|entry| *entry.advert.room_id.as_bytes())
+            .collect();
+        let mut rows: Vec<(DiscoverRoomRow, Option<Instant>)> = entries
+            .into_iter()
+            .filter(|entry| {
+                entry.expires_at > now
+                    && entry.local_join_state != boru_core::room_directory::LocalJoinState::Blocked
+            })
             .map(|mut entry| {
-                    // Cache membership may lag a local join/leave until a tick.
-                    // Keep trust/compatibility but use current local membership.
-                    entry.local_join_state = boru_core::room_directory::derive_local_state(
-                        entry.compatibility,
-                        self.conversation_store.find(&entry.advert.room_id).is_some(),
-                        false,
-                        false,
-                    );
-                    let row = DiscoverRoomRow {
-                        room_id: *entry.advert.room_id.as_bytes(),
-                        room_name: entry.advert.room_name.clone(),
-                        short_description: entry.advert.short_description.clone(),
-                        tags: entry.advert.tags.clone(),
-                        room_protocol_version: entry.advert.room_protocol_version,
-                        owner_peer_id: entry.advert.owner_peer_id,
-                        member_count: entry.advert.approximate_member_count,
-                        last_seen: Some(entry.last_seen),
-                        last_seen_minutes: None,
-                        joining: self.room_loading
-                            && self.pending_topic
-                                == Some(TopicId::from_bytes(*entry.advert.room_id.as_bytes())),
-                        compatibility: entry.compatibility,
-                        feature_compat: entry.feature_compat.clone(),
-                        local_join_state: entry.local_join_state,
-                        offered_action: entry.offered_action(),
-                        conflict: entry.conflict,
-                    };
-                    (row, Some(entry.last_seen))
-                })
-                .collect();
+                // Cache membership may lag a local join/leave until a tick.
+                // Keep trust/compatibility but use current local membership.
+                entry.local_join_state = boru_core::room_directory::derive_local_state(
+                    entry.compatibility,
+                    self.conversation_store
+                        .find(&entry.advert.room_id)
+                        .is_some(),
+                    false,
+                    false,
+                );
+                let row = DiscoverRoomRow {
+                    room_id: *entry.advert.room_id.as_bytes(),
+                    room_name: entry.advert.room_name.clone(),
+                    short_description: entry.advert.short_description.clone(),
+                    tags: entry.advert.tags.clone(),
+                    room_protocol_version: entry.advert.room_protocol_version,
+                    owner_peer_id: entry.advert.owner_peer_id,
+                    member_count: entry.advert.approximate_member_count,
+                    last_seen: Some(entry.last_seen),
+                    last_seen_minutes: None,
+                    joining: self.room_loading
+                        && self.pending_topic
+                            == Some(TopicId::from_bytes(*entry.advert.room_id.as_bytes())),
+                    compatibility: entry.compatibility,
+                    feature_compat: entry.feature_compat.clone(),
+                    local_join_state: entry.local_join_state,
+                    offered_action: entry.offered_action(),
+                    conflict: entry.conflict,
+                };
+                (row, Some(entry.last_seen))
+            })
+            .collect();
 
         // Stable author tie-break for legacy publishers, not an authority
         // verdict or activity ranking. Missing legacy fields remain unknown.
-        legacy.sort_by(|(a, author_a), (b, author_b)| a.topic.as_bytes().cmp(b.topic.as_bytes())
-            .then_with(|| author_a.as_bytes().cmp(author_b.as_bytes())));
+        legacy.sort_by(|(a, author_a), (b, author_b)| {
+            a.topic
+                .as_bytes()
+                .cmp(b.topic.as_bytes())
+                .then_with(|| author_a.as_bytes().cmp(author_b.as_bytes()))
+        });
         for (ad, _author) in legacy {
-                if !known_topics.insert(*ad.topic.as_bytes()) {
-                    continue;
-                }
-                let row = DiscoverRoomRow {
-                    room_id: *ad.topic.as_bytes(),
-                    room_name: ad.room_name,
-                    last_seen: None,
-                    last_seen_minutes: None,
-                    joining: self.room_loading && self.pending_topic == Some(ad.topic),
-                    short_description: ad.description,
-                    tags: Vec::new(),
-                    room_protocol_version: 0,
-                    owner_peer_id: [0u8; 32],
-                    member_count: Some(ad.member_count),
-                    compatibility: boru_core::room_directory::RoomCompatibility::Compatible,
-                    feature_compat: boru_core::room_directory::RoomFeatureCompatibility::None,
-                    local_join_state: boru_core::room_directory::LocalJoinState::NotJoined,
-                    offered_action: boru_core::room_directory::RoomAction::Join,
-                    conflict: false,
-                };
-                rows.push((row, None));
+            if !known_topics.insert(*ad.topic.as_bytes()) {
+                continue;
+            }
+            let row = DiscoverRoomRow {
+                room_id: *ad.topic.as_bytes(),
+                room_name: ad.room_name,
+                last_seen: None,
+                last_seen_minutes: None,
+                joining: self.room_loading && self.pending_topic == Some(ad.topic),
+                short_description: ad.description,
+                tags: Vec::new(),
+                room_protocol_version: 0,
+                owner_peer_id: [0u8; 32],
+                member_count: Some(ad.member_count),
+                compatibility: boru_core::room_directory::RoomCompatibility::Compatible,
+                feature_compat: boru_core::room_directory::RoomFeatureCompatibility::None,
+                local_join_state: boru_core::room_directory::LocalJoinState::NotJoined,
+                offered_action: boru_core::room_directory::RoomAction::Join,
+                conflict: false,
+            };
+            rows.push((row, None));
         }
 
         // Local Hide applies equally to legacy and control-plane cards. Never
         // mutate advertisements or membership to implement a browse preference.
-        let hidden = self.storage.as_ref().map(|storage| storage.room_hidden_ids()).transpose();
+        let hidden = self
+            .storage
+            .as_ref()
+            .map(|storage| storage.room_hidden_ids())
+            .transpose();
         if let Ok(Some(hidden)) = &hidden {
             rows.retain(|(row, _)| !hidden.contains(&row.room_id));
         }
@@ -1307,7 +1382,10 @@ impl IcedChat {
             // Legacy advertisements have no local membership verdict. Consult
             // the same authoritative conversation store as cache reconciliation.
             if row.last_seen.is_none()
-                && self.conversation_store.find(&TopicId::from_bytes(row.room_id)).is_some()
+                && self
+                    .conversation_store
+                    .find(&TopicId::from_bytes(row.room_id))
+                    .is_some()
             {
                 row.local_join_state = boru_core::room_directory::LocalJoinState::Joined;
                 row.offered_action = boru_core::room_directory::RoomAction::Open;
@@ -1317,9 +1395,8 @@ impl IcedChat {
 
         // Tag chips come from the FULL cache (before search/filter), so a
         // query that empties the list never hides the category chips.
-        let available_tags = discover_available_tags(
-            &rows.iter().map(|(row, _)| row.clone()).collect::<Vec<_>>(),
-        );
+        let available_tags =
+            discover_available_tags(&rows.iter().map(|(row, _)| row.clone()).collect::<Vec<_>>());
 
         // Drop selected tags that no longer exist in the cache (e.g. after
         // an advertisement expires) so a stale selection can't silently
@@ -1404,9 +1481,10 @@ impl IcedChat {
         // Eligibility uses this same owned, expiry/permission-filtered snapshot,
         // not another cache/SQLite read per candidate. On preference-read failure
         // do not promote a potentially hidden room. Activation rechecks the gate.
-        dep.page.spotlight_room_id = self.discover_spotlight.borrow_mut().select(
-            &dep, |_| hidden.is_ok(),
-        );
+        dep.page.spotlight_room_id = self
+            .discover_spotlight
+            .borrow_mut()
+            .select(&dep, |_| hidden.is_ok());
         dep
     }
 
@@ -1419,13 +1497,13 @@ impl IcedChat {
     /// opening the directory never subscribes to a room topic or changes
     /// membership (PDF Task 5.1 acceptance).
     pub(crate) fn discover_header(dep: &DiscoverDependency) -> iced::Element<'static, AppMessage> {
-        use visuals::focusable_button;
         use iced::widget::{button, text, Column, Row};
         use iced::{Alignment, Length};
+        use visuals::focusable_button;
 
         let actions = Row::new()
-            .push(
-                focusable_button(button(
+            .push(focusable_button(
+                button(
                     Row::new()
                         .push(icon_svg(ICON_CHAT, TYPO_SM))
                         .push(text(dep.labels.back.clone()).size(TYPO_SM))
@@ -1434,11 +1512,11 @@ impl IcedChat {
                 )
                 .on_press(AppMessage::CloseDiscover)
                 .padding([SPACE_6, SPACE_12])
-                .style(BUTTON_GHOST_BG), Some(AppMessage::CloseDiscover)),
-            )
-
-            .push(
-                focusable_button(button(
+                .style(BUTTON_GHOST_BG),
+                Some(AppMessage::CloseDiscover),
+            ))
+            .push(focusable_button(
+                button(
                     Row::new()
                         .push(text("↻").size(TYPO_SM))
                         .push(text(dep.labels.refresh.clone()).size(TYPO_SM))
@@ -1447,8 +1525,9 @@ impl IcedChat {
                 )
                 .on_press(AppMessage::RefreshRoomRegistry)
                 .padding([SPACE_6, SPACE_12])
-                .style(BUTTON_GHOST_BG), Some(AppMessage::RefreshRoomRegistry)),
-            )
+                .style(BUTTON_GHOST_BG),
+                Some(AppMessage::RefreshRoomRegistry),
+            ))
             .spacing(SPACE_8)
             .align_y(Alignment::Center)
             .wrap();
@@ -1473,10 +1552,12 @@ impl IcedChat {
             .into()
     }
 
-    pub(crate) fn discover_ticket_panel(dep: &DiscoverDependency) -> iced::Element<'static, AppMessage> {
-        use visuals::focusable_button;
+    pub(crate) fn discover_ticket_panel(
+        dep: &DiscoverDependency,
+    ) -> iced::Element<'static, AppMessage> {
         use iced::widget::{button, container, responsive, svg, text, Column, Row};
         use iced::{Alignment, Length};
+        use visuals::focusable_button;
 
         let palette = dep.palette;
         let labels = dep.labels.clone();
@@ -1495,32 +1576,55 @@ impl IcedChat {
                 .size(TYPO_SM)
                 .width(Length::Fill)
                 .padding([SPACE_8, SPACE_12]);
-            let join = button(text(if pending {
-                labels.ticket_joining.clone()
-            } else {
-                labels.ticket_join.clone()
-            }).size(TYPO_SM))
-                .on_press_maybe(submit.clone())
-                .width(if narrow { Length::Fill } else { Length::Shrink })
-                .padding([SPACE_8, SPACE_12])
-                .style(move |_, status| palette.button_style(true, status));
+            let join = button(
+                text(if pending {
+                    labels.ticket_joining.clone()
+                } else {
+                    labels.ticket_join.clone()
+                })
+                .size(TYPO_SM),
+            )
+            .on_press_maybe(submit.clone())
+            .width(if narrow { Length::Fill } else { Length::Shrink })
+            .padding([SPACE_8, SPACE_12])
+            .style(move |_, status| palette.button_style(true, status));
             let join = focusable_button(join, submit.clone());
             if narrow {
                 Column::new().push(field).push(join).spacing(SPACE_8).into()
             } else {
-                Row::new().push(field).push(join).spacing(SPACE_8)
-                    .align_y(Alignment::Center).into()
+                Row::new()
+                    .push(field)
+                    .push(join)
+                    .spacing(SPACE_8)
+                    .align_y(Alignment::Center)
+                    .into()
             }
-        }).height(Length::Shrink);
+        })
+        .height(Length::Shrink);
         let icon = svg(visuals::ticket_icon_handle())
-            .width(20).height(20)
-            .style(move |_, _| svg::Style { color: Some(palette.text.color()) });
-        let heading = Row::new().push(icon)
-            .push(text(dep.labels.ticket_title.clone()).size(TYPO_MD).width(Length::Fill))
-            .spacing(SPACE_8).align_y(Alignment::Center);
-        let mut ticket_section = Column::new().push(heading)
-            .push(text(dep.labels.ticket_hint.clone()).size(TYPO_SM).color(palette.muted.color()))
-            .push(controls).spacing(SPACE_8);
+            .width(20)
+            .height(20)
+            .style(move |_, _| svg::Style {
+                color: Some(palette.text.color()),
+            });
+        let heading = Row::new()
+            .push(icon)
+            .push(
+                text(dep.labels.ticket_title.clone())
+                    .size(TYPO_MD)
+                    .width(Length::Fill),
+            )
+            .spacing(SPACE_8)
+            .align_y(Alignment::Center);
+        let mut ticket_section = Column::new()
+            .push(heading)
+            .push(
+                text(dep.labels.ticket_hint.clone())
+                    .size(TYPO_SM)
+                    .color(palette.muted.color()),
+            )
+            .push(controls)
+            .spacing(SPACE_8);
         if !dep.ticket_error.is_empty() {
             ticket_section = ticket_section.push(
                 text(dep.ticket_error.clone())
@@ -1530,13 +1634,20 @@ impl IcedChat {
                     .color(palette.error.color()),
             );
         }
-        container(ticket_section).padding(SPACE_12).width(Length::Fill)
-            .style(move |theme| palette.card_style(theme)).into()
+        container(ticket_section)
+            .padding(SPACE_12)
+            .width(Length::Fill)
+            .style(move |theme| palette.card_style(theme))
+            .into()
     }
 
     /// Settle only the ticket request that owns this completion. The network
     /// join and its navigation remain in the shared RoomOpened handler.
-    pub(super) fn finish_discover_ticket(&mut self, generation: u64, error: Option<String>) -> bool {
+    pub(super) fn finish_discover_ticket(
+        &mut self,
+        generation: u64,
+        error: Option<String>,
+    ) -> bool {
         if self.discover_ticket_pending != Some(generation) {
             return false;
         }
@@ -1555,7 +1666,9 @@ impl IcedChat {
     }
 
     /// One owned snapshot drives both lazy and prewarmed page trees.
-    pub(crate) fn view_discover_content(dep: &DiscoverDependency) -> iced::Element<'static, AppMessage> {
+    pub(crate) fn view_discover_content(
+        dep: &DiscoverDependency,
+    ) -> iced::Element<'static, AppMessage> {
         let dep = dep.clone();
         // Measure the bounded right pane, before Scrollable makes height
         // unbounded. Do not infer its width from window/sidebar geometry.
@@ -1590,23 +1703,45 @@ impl IcedChat {
             main_content = main_content.push(Self::discover_ticket_panel(dep));
         }
         if !dep.room_error.is_empty() {
-            main_content = main_content.push(Column::new().spacing(SPACE_4)
-                .push(text(dep.room_error.clone())
-                .size(TYPO_SM).color(dep.palette.error.color())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill))
-                .push(text(dep.labels.room_error_hint.clone()).size(TYPO_SM)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill)));
+            main_content = main_content.push(
+                Column::new()
+                    .spacing(SPACE_4)
+                    .push(
+                        text(dep.room_error.clone())
+                            .size(TYPO_SM)
+                            .color(dep.palette.error.color())
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                            .width(Length::Fill),
+                    )
+                    .push(
+                        text(dep.labels.room_error_hint.clone())
+                            .size(TYPO_SM)
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                            .width(Length::Fill),
+                    ),
+            );
         }
         if !dep.availability_warning.is_empty() {
-            main_content = main_content.push(text(dep.availability_warning.clone())
-                .size(TYPO_SM).color(dep.palette.warning.color())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill));
+            main_content = main_content.push(
+                text(dep.availability_warning.clone())
+                    .size(TYPO_SM)
+                    .color(dep.palette.warning.color())
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                    .width(Length::Fill),
+            );
         }
         if let Some(room) = dep.spotlight_room() {
-            main_content = main_content.push(Column::new()
-                .push(text(dep.labels.spotlight_title.clone()).size(TYPO_MD).color(dep.palette.text.color()))
-                .push(Self::discover_room_content(dep, room))
-                .spacing(SPACE_8).width(Length::Fill));
+            main_content = main_content.push(
+                Column::new()
+                    .push(
+                        text(dep.labels.spotlight_title.clone())
+                            .size(TYPO_MD)
+                            .color(dep.palette.text.color()),
+                    )
+                    .push(Self::discover_room_content(dep, room))
+                    .spacing(SPACE_8)
+                    .width(Length::Fill),
+            );
         }
 
         if dep.empty_copy().is_some() {
@@ -1629,33 +1764,50 @@ impl IcedChat {
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(container_primary)
-            .into()
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(container_primary)
+        .into()
     }
 
     fn discover_empty_state(dep: &DiscoverDependency) -> iced::Element<'static, AppMessage> {
-        use visuals::focusable_button;
         use iced::widget::{button, container, text, Column};
         use iced::Length;
+        use visuals::focusable_button;
         let Some((title, hint)) = dep.empty_copy() else {
             return iced::widget::Space::new().into();
         };
-        let mut content = Column::new().spacing(SPACE_8).width(Length::Fill)
-            .push(text(title.to_owned()).size(TYPO_MD).width(Length::Fill)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-            .push(text(hint.to_owned()).size(TYPO_SM).width(Length::Fill)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph));
+        let mut content = Column::new()
+            .spacing(SPACE_8)
+            .width(Length::Fill)
+            .push(
+                text(title.to_owned())
+                    .size(TYPO_MD)
+                    .width(Length::Fill)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            )
+            .push(
+                text(hint.to_owned())
+                    .size(TYPO_SM)
+                    .width(Length::Fill)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            );
         // Recovery remains available even when optional toolbar chips are hidden.
         if dep.has_filters() {
             let message = AppMessage::DiscoverClearFilters;
             content = content.push(focusable_button(
-                button(text(dep.labels.clear_filters.clone())
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-                    .on_press(message.clone()), Some(message)));
+                button(
+                    text(dep.labels.clear_filters.clone())
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                )
+                .on_press(message.clone()),
+                Some(message),
+            ));
         }
-        container(content).padding(SPACE_16).width(Length::Fill).into()
+        container(content)
+            .padding(SPACE_16)
+            .width(Length::Fill)
+            .into()
     }
 
     /// BORU-DIR-15 (PDF Task 5.3): the search box, filter chips, tag
@@ -1663,41 +1815,59 @@ impl IcedChat {
     /// browse surface. Pure render over [`DiscoverDependency`]; every
     /// control emits a local-only `AppMessage` that `update_discover`
     /// turns into UI state — never a network op.
-    pub(crate) fn discover_controls(dep: &DiscoverDependency) -> iced::Element<'static, AppMessage> {
+    pub(crate) fn discover_controls(
+        dep: &DiscoverDependency,
+    ) -> iced::Element<'static, AppMessage> {
         use iced::widget::{button, container, pick_list, text, text_input, Column, Row};
-        use visuals::focusable_button;
         use iced::{Alignment, Length};
+        use visuals::focusable_button;
 
         let palette = dep.palette;
 
         // Checkmark and accent distinguish selection without color alone.
         // The existing focus wrapper provides Tab/Enter/Space and a focus ring.
-        let chip = |label: String, active: bool, msg: AppMessage| -> iced::Element<'static, AppMessage> {
-            let label = if active { format!("✓ {label}") } else { label };
-            focusable_button(button(crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, label))
-                .on_press(msg.clone())
-                .padding([SPACE_4, SPACE_8])
-                .style(move |_, status| palette.button_style(active, status)), Some(msg))
+        let chip =
+            |label: String, active: bool, msg: AppMessage| -> iced::Element<'static, AppMessage> {
+                let label = if active {
+                    format!("✓ {label}")
+                } else {
+                    label
+                };
+                focusable_button(
+                    button(crate::fonts::type_role_text(
+                        crate::fonts::TypeRole::ButtonLabel,
+                        label,
+                    ))
+                    .on_press(msg.clone())
+                    .padding([SPACE_4, SPACE_8])
+                    .style(move |_, status| palette.button_style(active, status)),
+                    Some(msg),
+                )
                 .into()
-        };
+            };
 
         // Keep icon/input/clear in fixed tree positions, including empty queries.
-        let clear_message = (!dep.search_query.is_empty()).then(|| {
-                AppMessage::DiscoverSearchChanged(String::new())
-            });
-        let clear = focusable_button(button(text(crate::i18n::t("discover.clear_search")).size(TYPO_XS))
-            .on_press_maybe(clear_message.clone())
-            .padding([SPACE_4, SPACE_6])
-            .style(move |_, status| palette.button_style(false, status)), clear_message);
+        let clear_message = (!dep.search_query.is_empty())
+            .then(|| AppMessage::DiscoverSearchChanged(String::new()));
+        let clear = focusable_button(
+            button(text(crate::i18n::t("discover.clear_search")).size(TYPO_XS))
+                .on_press_maybe(clear_message.clone())
+                .padding([SPACE_4, SPACE_6])
+                .style(move |_, status| palette.button_style(false, status)),
+            clear_message,
+        );
         let search_row = Row::new()
             .push(Icon::Search.build().size(IconSize::Sm).build())
             .push(
-                text_input(&crate::i18n::t("discover.search_metadata"), &dep.search_query)
-                    .id("discover-search")
-                    .on_input(AppMessage::DiscoverSearchChanged)
-                    .padding([SPACE_6, SPACE_10])
-                    .size(TYPO_SM)
-                    .width(Length::Fill),
+                text_input(
+                    &crate::i18n::t("discover.search_metadata"),
+                    &dep.search_query,
+                )
+                .id("discover-search")
+                .on_input(AppMessage::DiscoverSearchChanged)
+                .padding([SPACE_6, SPACE_10])
+                .size(TYPO_SM)
+                .width(Length::Fill),
             )
             .push(clear)
             .spacing(SPACE_4)
@@ -1710,16 +1880,31 @@ impl IcedChat {
         }
 
         let filter_row = Row::new()
-            .push(chip(crate::i18n::t("discover.all"), dep.page.membership == DiscoverMembership::All,
-                AppMessage::DiscoverFilterToggled(DiscoverFilter::All)))
-            .push(chip(crate::i18n::t("discover.not_joined"), dep.page.membership == DiscoverMembership::NotJoined,
-                AppMessage::DiscoverFilterToggled(DiscoverFilter::NotJoined)))
-            .push(chip(crate::i18n::t("discover.joined"), dep.page.membership == DiscoverMembership::Joined,
-                AppMessage::DiscoverFilterToggled(DiscoverFilter::Joined)))
-            .push(chip(crate::i18n::t("discover.compatible"), dep.filter_compatible,
-                AppMessage::DiscoverFilterToggled(DiscoverFilter::Compatible)))
-            .push(chip(crate::i18n::t("discover.recently_seen"), dep.filter_recently_seen,
-                AppMessage::DiscoverFilterToggled(DiscoverFilter::RecentlySeen)))
+            .push(chip(
+                crate::i18n::t("discover.all"),
+                dep.page.membership == DiscoverMembership::All,
+                AppMessage::DiscoverFilterToggled(DiscoverFilter::All),
+            ))
+            .push(chip(
+                crate::i18n::t("discover.not_joined"),
+                dep.page.membership == DiscoverMembership::NotJoined,
+                AppMessage::DiscoverFilterToggled(DiscoverFilter::NotJoined),
+            ))
+            .push(chip(
+                crate::i18n::t("discover.joined"),
+                dep.page.membership == DiscoverMembership::Joined,
+                AppMessage::DiscoverFilterToggled(DiscoverFilter::Joined),
+            ))
+            .push(chip(
+                crate::i18n::t("discover.compatible"),
+                dep.filter_compatible,
+                AppMessage::DiscoverFilterToggled(DiscoverFilter::Compatible),
+            ))
+            .push(chip(
+                crate::i18n::t("discover.recently_seen"),
+                dep.filter_recently_seen,
+                AppMessage::DiscoverFilterToggled(DiscoverFilter::RecentlySeen),
+            ))
             .spacing(SPACE_4)
             .align_y(Alignment::Center)
             .wrap();
@@ -1746,7 +1931,11 @@ impl IcedChat {
             }
             if dep.available_tags.len() > 12 {
                 tag_row = tag_row.push(chip(
-                    crate::i18n::t(if dep.page.tags_expanded { "discover.fewer_tags" } else { "discover.all_tags" }),
+                    crate::i18n::t(if dep.page.tags_expanded {
+                        "discover.fewer_tags"
+                    } else {
+                        "discover.all_tags"
+                    }),
                     false,
                     AppMessage::DiscoverFilterToggled(DiscoverFilter::TagsExpanded),
                 ));
@@ -1758,29 +1947,56 @@ impl IcedChat {
         // ring and keyboard selection (Enter/Space/Down advances, Up reverses).
         let sort = dep.sort;
         let next_sort = move |reverse: bool| match (sort, reverse) {
-            (DiscoverSort::RecentlySeen, false) | (DiscoverSort::Name, true) => DiscoverSort::Compatibility,
-            (DiscoverSort::Compatibility, false) | (DiscoverSort::RecentlySeen, true) => DiscoverSort::Name,
+            (DiscoverSort::RecentlySeen, false) | (DiscoverSort::Name, true) => {
+                DiscoverSort::Compatibility
+            }
+            (DiscoverSort::Compatibility, false) | (DiscoverSort::RecentlySeen, true) => {
+                DiscoverSort::Name
+            }
             _ => DiscoverSort::RecentlySeen,
         };
-        let sort_picker = focusable_button(pick_list(
-            [DiscoverSort::RecentlySeen, DiscoverSort::Compatibility, DiscoverSort::Name],
-            Some(sort), AppMessage::DiscoverSortChanged,
-        ).text_size(TYPO_SM), Some(AppMessage::DiscoverSortChanged(next_sort(false))))
-            .on_key_press(move |key, _| {
-                use iced::keyboard::key::{Key, Named};
-                match key {
-                    Key::Named(Named::ArrowDown) => Some(AppMessage::DiscoverSortChanged(next_sort(false))),
-                    Key::Named(Named::ArrowUp) => Some(AppMessage::DiscoverSortChanged(next_sort(true))),
-                    _ => None,
+        let sort_picker = focusable_button(
+            pick_list(
+                [
+                    DiscoverSort::RecentlySeen,
+                    DiscoverSort::Compatibility,
+                    DiscoverSort::Name,
+                ],
+                Some(sort),
+                AppMessage::DiscoverSortChanged,
+            )
+            .text_size(TYPO_SM),
+            Some(AppMessage::DiscoverSortChanged(next_sort(false))),
+        )
+        .on_key_press(move |key, _| {
+            use iced::keyboard::key::{Key, Named};
+            match key {
+                Key::Named(Named::ArrowDown) => {
+                    Some(AppMessage::DiscoverSortChanged(next_sort(false)))
                 }
-            });
+                Key::Named(Named::ArrowUp) => {
+                    Some(AppMessage::DiscoverSortChanged(next_sort(true)))
+                }
+                _ => None,
+            }
+        });
         let sort_row = Row::new()
-            .push(text(crate::i18n::t("discover.sort")).size(TYPO_XS).style(text_muted_style))
+            .push(
+                text(crate::i18n::t("discover.sort"))
+                    .size(TYPO_XS)
+                    .style(text_muted_style),
+            )
             .push(sort_picker)
-            .push(chip(crate::i18n::t("discover.grid"), dep.page.view_mode == DiscoverViewMode::Grid,
-                AppMessage::DiscoverViewModeChanged(DiscoverViewMode::Grid)))
-            .push(chip(crate::i18n::t("discover.list"), dep.page.view_mode == DiscoverViewMode::List,
-                AppMessage::DiscoverViewModeChanged(DiscoverViewMode::List)))
+            .push(chip(
+                crate::i18n::t("discover.grid"),
+                dep.page.view_mode == DiscoverViewMode::Grid,
+                AppMessage::DiscoverViewModeChanged(DiscoverViewMode::Grid),
+            ))
+            .push(chip(
+                crate::i18n::t("discover.list"),
+                dep.page.view_mode == DiscoverViewMode::List,
+                AppMessage::DiscoverViewModeChanged(DiscoverViewMode::List),
+            ))
             .spacing(SPACE_4)
             .align_y(Alignment::Center);
         controls = controls.push(sort_row.wrap());
@@ -1791,11 +2007,22 @@ impl IcedChat {
         {
             let shown = dep.rooms.len();
             let count_text = if shown == dep.total_count {
-                crate::i18n::t_args(if shown == 1 { "discover.count_one" } else { "discover.count_many" },
-                    &[("count", &shown.to_string())])
+                crate::i18n::t_args(
+                    if shown == 1 {
+                        "discover.count_one"
+                    } else {
+                        "discover.count_many"
+                    },
+                    &[("count", &shown.to_string())],
+                )
             } else {
-                crate::i18n::t_args("discover.count_filtered",
-                    &[("shown", &shown.to_string()), ("total", &dep.total_count.to_string())])
+                crate::i18n::t_args(
+                    "discover.count_filtered",
+                    &[
+                        ("shown", &shown.to_string()),
+                        ("total", &dep.total_count.to_string()),
+                    ],
+                )
             };
             controls = controls.push(
                 container(
@@ -1850,12 +2077,18 @@ impl IcedChat {
         // Typing in either input must not reformat every unchanged room.
         // Width is handled by normal layout, not baked into the card. Keep
         // live Lazy trees (including their focus operations), never Prebuilt.
-        let key = (room.clone(), dep.palette,
+        let key = (
+            room.clone(),
+            dep.palette,
             dep.page.open_menu_room_id == Some(room.room_id),
-            dep.theme_revision, fxhash_of(&dep.labels));
+            dep.theme_revision,
+            fxhash_of(&dep.labels),
+        );
         iced::widget::container(iced::widget::lazy(key, |(room, palette, menu, _, _)| {
             Self::render_discover_room_card_with_palette(room, *palette, *menu)
-        })).width(iced::Length::Fill).into()
+        }))
+        .width(iced::Length::Fill)
+        .into()
     }
 
     // ── Room card (PDF Task 5.2) ─────────────────────────────────────
@@ -1898,9 +2131,9 @@ impl IcedChat {
     ) -> iced::Element<'static, AppMessage> {
         #[cfg(test)]
         DISCOVER_CARD_BUILDS.with(|count| count.set(count.get() + 1));
-        use visuals::focusable_button;
         use iced::widget::{button, container, text, Column, Row};
         use iced::{Alignment, Length};
+        use visuals::focusable_button;
 
         // ── Header: bounded identity, separate from interactive actions ──
         let display_name = discover_room_name(&room.room_name);
@@ -1908,8 +2141,8 @@ impl IcedChat {
             crate::fonts::TypeRole::SectionTitle,
             display_name.clone(),
         )
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-            .width(Length::Fill);
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+        .width(Length::Fill);
 
         // BORU-DIR-16 (PDF Task 6.1): the action button only *appears*
         // here; pressing it is the ONLY way the directory changes local
@@ -1926,20 +2159,30 @@ impl IcedChat {
                 boru_core::room_directory::RoomAction::Join => {
                     Some(AppMessage::DirectoryRoomJoinById(room.room_id))
                 }
-                boru_core::room_directory::RoomAction::Open => {
-                    Some(AppMessage::OpenRoom(topic))
-                }
+                boru_core::room_directory::RoomAction::Open => Some(AppMessage::OpenRoom(topic)),
                 _ => None,
             }
         };
-        let selected = matches!(room.offered_action, boru_core::room_directory::RoomAction::Join);
+        let selected = matches!(
+            room.offered_action,
+            boru_core::room_directory::RoomAction::Join
+        );
         let action = focusable_button(
-            button(text(if room.joining {
-                crate::i18n::t(if selected { "discover.ticket_joining" } else { "discover.opening" })
-            } else { discover_action_label(room.offered_action) }).size(TYPO_XS))
-                .on_press_maybe(action_message.clone())
-                .padding([SPACE_4, SPACE_10])
-                .style(move |_, status| palette.button_style(selected, status)),
+            button(
+                text(if room.joining {
+                    crate::i18n::t(if selected {
+                        "discover.ticket_joining"
+                    } else {
+                        "discover.opening"
+                    })
+                } else {
+                    discover_action_label(room.offered_action)
+                })
+                .size(TYPO_XS),
+            )
+            .on_press_maybe(action_message.clone())
+            .padding([SPACE_4, SPACE_10])
+            .style(move |_, status| palette.button_style(selected, status)),
             action_message,
         );
 
@@ -1961,11 +2204,14 @@ impl IcedChat {
         // ── Description (optional) ──
         if !room.short_description.is_empty() {
             body = body.push(
-                text(discover_elide(&room.short_description, DISCOVER_MAX_DESC_CHARS))
-                    .size(TYPO_SM)
-                    .style(text_muted_style)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                    .width(Length::Fill),
+                text(discover_elide(
+                    &room.short_description,
+                    DISCOVER_MAX_DESC_CHARS,
+                ))
+                .size(TYPO_SM)
+                .style(text_muted_style)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .width(Length::Fill),
             );
         }
 
@@ -1998,15 +2244,29 @@ impl IcedChat {
             boru_core::room_directory::RoomCompatibility::Unsupported => palette.error.color(),
             boru_core::room_directory::RoomCompatibility::Unknown => palette.muted.color(),
         };
-        meta = meta.push(container(text(compat_label).size(TYPO_XS).color(compat_color)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-            .padding([SPACE_4, SPACE_8]).style(move |theme| palette.card_style(theme)));
+        meta = meta.push(
+            container(
+                text(compat_label)
+                    .size(TYPO_XS)
+                    .color(compat_color)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            )
+            .padding([SPACE_4, SPACE_8])
+            .style(move |theme| palette.card_style(theme)),
+        );
         if let Some(count_text) = discover_member_count_text(room.member_count) {
             meta = meta.push(text(count_text).size(TYPO_XS).style(text_muted_style));
         }
         if room.joining {
-            meta = meta.push(text(crate::i18n::t(if selected { "discover.ticket_joining" } else { "discover.opening" }))
-                .size(TYPO_XS).color(palette.muted.color()));
+            meta = meta.push(
+                text(crate::i18n::t(if selected {
+                    "discover.ticket_joining"
+                } else {
+                    "discover.opening"
+                }))
+                .size(TYPO_XS)
+                .color(palette.muted.color()),
+            );
         }
         if room.conflict {
             // BORU-DIR-11: contested metadata must be shown as unverified,
@@ -2018,9 +2278,13 @@ impl IcedChat {
             );
         }
         body = body.push(meta);
-        body = body.push(text(discover_last_seen_text(room.last_seen_minutes))
-            .size(TYPO_XS).color(palette.muted.color())
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill));
+        body = body.push(
+            text(discover_last_seen_text(room.last_seen_minutes))
+                .size(TYPO_XS)
+                .color(palette.muted.color())
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .width(Length::Fill),
+        );
 
         // ── Optional-feature hint (PDF Task 6.2 step 2) ──
         // Informational only: a room whose base protocol is Compatible
@@ -2037,27 +2301,53 @@ impl IcedChat {
         }
 
         let mut actions = Row::new().spacing(SPACE_8).push(action);
-        if !matches!(room.offered_action, boru_core::room_directory::RoomAction::Hidden) {
-            let toggle = AppMessage::DiscoverRoomMenuChanged(
-                if menu_open { None } else { Some(room.room_id) });
+        if !matches!(
+            room.offered_action,
+            boru_core::room_directory::RoomAction::Hidden
+        ) {
+            let toggle = AppMessage::DiscoverRoomMenuChanged(if menu_open {
+                None
+            } else {
+                Some(room.room_id)
+            });
             actions = actions.push(focusable_button(
-                button(text(crate::i18n::t(if menu_open { "discover.close_menu" } else { "discover.more" })).size(TYPO_XS))
-                    .on_press(toggle.clone()).padding([SPACE_4, SPACE_10])
-                    .style(move |_, status| palette.button_style(menu_open, status)),
+                button(
+                    text(crate::i18n::t(if menu_open {
+                        "discover.close_menu"
+                    } else {
+                        "discover.more"
+                    }))
+                    .size(TYPO_XS),
+                )
+                .on_press(toggle.clone())
+                .padding([SPACE_4, SPACE_10])
+                .style(move |_, status| palette.button_style(menu_open, status)),
                 Some(toggle),
             ));
         }
         body = body.push(actions.wrap());
-        if menu_open && !matches!(room.offered_action, boru_core::room_directory::RoomAction::Hidden) {
+        if menu_open
+            && !matches!(
+                room.offered_action,
+                boru_core::room_directory::RoomAction::Hidden
+            )
+        {
             let hide = AppMessage::DirectoryRoomHideById(room.room_id);
-            body = body.push(focusable_button(
-                button(text(crate::i18n::t("discover.hide_locally")).size(TYPO_XS))
-                    .on_press(hide.clone()).padding([SPACE_4, SPACE_10])
-                    .style(move |_, status| palette.button_style(false, status)),
-                Some(hide),
-            )).push(text(crate::i18n::t("discover.restore_hint"))
-                .size(TYPO_XS).color(palette.muted.color())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph).width(Length::Fill));
+            body = body
+                .push(focusable_button(
+                    button(text(crate::i18n::t("discover.hide_locally")).size(TYPO_XS))
+                        .on_press(hide.clone())
+                        .padding([SPACE_4, SPACE_10])
+                        .style(move |_, status| palette.button_style(false, status)),
+                    Some(hide),
+                ))
+                .push(
+                    text(crate::i18n::t("discover.restore_hint"))
+                        .size(TYPO_XS)
+                        .color(palette.muted.color())
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                        .width(Length::Fill),
+                );
         }
         // No whole-card pointer handler: nested actions have one dispatch path.
         container(body)
@@ -2088,11 +2378,12 @@ impl IcedChat {
         // dialog, remove/block confirms, toast) get clipped to the base's
         // computed Shrink bounds — the dialog panel renders top-anchored and
         // its lower fields (Local port, expiry, footer) are cut off.
-        let base: iced::widget::Container<'_, AppMessage> = iced::widget::container(
-            iced::widget::lazy(dep, move |dep| Self::view_friend_profile_content(dep, peer)),
-        )
-        .width(iced::Length::Fill)
-        .height(iced::Length::Fill);
+        let base: iced::widget::Container<'_, AppMessage> =
+            iced::widget::container(iced::widget::lazy(dep, move |dep| {
+                Self::view_friend_profile_content(dep, peer)
+            }))
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill);
 
         // ── Three-dot context menu overlay ──
         if self.friend_profile_menu_open {
@@ -2102,20 +2393,24 @@ impl IcedChat {
                 ("Rename Friend", AppMessage::ShowRenameFriendInput),
                 ("Share local service", AppMessage::OpenShareLocalService),
                 #[cfg(feature = "experimental-vnc")]
-                ("Share desktop using VNC Tunnel", AppMessage::OpenShareVncTunnel),
+                (
+                    "Share desktop using VNC Tunnel",
+                    AppMessage::OpenShareVncTunnel,
+                ),
                 ("Copy Public Key", AppMessage::CopyPeerId(peer)),
                 ("Remove Friend", AppMessage::ShowRemoveFriendConfirm),
                 ("Block Friend", AppMessage::ShowBlockFriendConfirm),
             ];
 
-            let mut menu_col = Column::new()
-                .spacing(SPACE_2)
-                .padding(SPACE_4)
-                .width(Length::Fixed(
-                    // BORU-UI-07: live merged theme (boru-ui.toml override
-                    // renders immediately after a reload).
-                    self.boru_theme().rooms.banner_width,
-                ));
+            let mut menu_col =
+                Column::new()
+                    .spacing(SPACE_2)
+                    .padding(SPACE_4)
+                    .width(Length::Fixed(
+                        // BORU-UI-07: live merged theme (boru-ui.toml override
+                        // renders immediately after a reload).
+                        self.boru_theme().rooms.banner_width,
+                    ));
 
             for (label, msg) in &menu_items {
                 let is_destructive = *label == "Remove Friend" || *label == "Block Friend";
@@ -2228,7 +2523,8 @@ impl IcedChat {
             .unwrap_or(false);
 
         // Check for shared catalogue files
-        let has_catalogue = self.files_state
+        let has_catalogue = self
+            .files_state
             .peer_catalogue_view
             .as_ref()
             .is_some_and(|(pk, files)| *pk == peer && !files.is_empty());
@@ -2336,12 +2632,15 @@ impl IcedChat {
         let name_element: iced::Element<'static, AppMessage> = if dep.friend_profile_renaming {
             row![]
                 .push(
-                    text_input(&crate::i18n::t("discover.friend_name_placeholder"), &dep.friend_profile_rename_input)
-                        .on_input(AppMessage::FriendRenameInputChanged)
-                        .on_submit(AppMessage::FriendRenameConfirm)
-                        .size(TYPO_MD)
-                        .padding([SPACE_4, SPACE_8])
-                        .width(Length::Fill),
+                    text_input(
+                        &crate::i18n::t("discover.friend_name_placeholder"),
+                        &dep.friend_profile_rename_input,
+                    )
+                    .on_input(AppMessage::FriendRenameInputChanged)
+                    .on_submit(AppMessage::FriendRenameConfirm)
+                    .size(TYPO_MD)
+                    .padding([SPACE_4, SPACE_8])
+                    .width(Length::Fill),
                 )
                 .push(
                     button(text("✓").size(TYPO_SM))
@@ -2375,12 +2674,9 @@ impl IcedChat {
             // key like "6c0f88fe9f") is a user-facing name here, so it uses
             // the IBM Plex Sans display-name role (SectionTitle) — matching
             // the peer profile header — never JetBrains Mono.
-            crate::fonts::type_role_text(
-                crate::fonts::TypeRole::SectionTitle,
-                display_name.clone(),
-            )
-            .width(Length::Fill)
-            .into()
+            crate::fonts::type_role_text(crate::fonts::TypeRole::SectionTitle, display_name.clone())
+                .width(Length::Fill)
+                .into()
         };
 
         let header = row![]
@@ -2390,10 +2686,7 @@ impl IcedChat {
                 button(
                     row![
                         Icon::Back.build().size(IconSize::Sm).build(),
-                        crate::fonts::type_role_text(
-                            crate::fonts::TypeRole::ButtonLabel,
-                            "Back",
-                        ),
+                        crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, "Back",),
                     ]
                     .spacing(SPACE_4)
                     .align_y(Alignment::Center),
@@ -2464,7 +2757,11 @@ impl IcedChat {
 
         // ── Shared Files section ──
         let shared_files_label = row![]
-            .push(text(crate::i18n::t("discover.shared_files")).size(TYPO_SM).width(Length::Fill))
+            .push(
+                text(crate::i18n::t("discover.shared_files"))
+                    .size(TYPO_SM)
+                    .width(Length::Fill),
+            )
             .push(
                 button(text(crate::i18n::t("files.browse_short")).size(TYPO_XS))
                     .on_press(AppMessage::BrowsePeerCatalogue(peer))
@@ -2511,7 +2808,9 @@ impl IcedChat {
         .style(container_surface);
 
         // ── Recent Messages section ──
-        let recent_header = text(crate::i18n::t("discover.recent_messages")).size(TYPO_SM).width(Length::Fill);
+        let recent_header = text(crate::i18n::t("discover.recent_messages"))
+            .size(TYPO_SM)
+            .width(Length::Fill);
 
         let recent_body: iced::Element<'static, AppMessage> = if recent_messages.is_empty() {
             text(crate::i18n::t("discover.no_recent_messages"))
@@ -2638,16 +2937,26 @@ impl IcedChat {
 
                 // Status badge: Connected (direct/relay), Failed, or Expired
                 if expired {
-                    card = card.push(text(crate::i18n::t("common.expired")).size(TYPO_XS).color(text_muted(&theme)));
+                    card = card.push(
+                        text(crate::i18n::t("common.expired"))
+                            .size(TYPO_XS)
+                            .color(text_muted(&theme)),
+                    );
                 } else if state.connection_failed {
-                    card = card.push(text(crate::i18n::t("common.failed")).size(TYPO_XS).color(color_error(&theme)));
+                    card = card.push(
+                        text(crate::i18n::t("common.failed"))
+                            .size(TYPO_XS)
+                            .color(color_error(&theme)),
+                    );
                 } else if state.connected {
                     let route = state.route_label.as_deref();
                     card = card.push(
                         text(match route {
                             Some("Direct") => crate::i18n::t("discover.connected_direct"),
                             Some("Relay") => crate::i18n::t("discover.connected_relay"),
-                            Some(other) if !other.is_empty() => crate::i18n::t_args("discover.connected_route", &[("route", other)]),
+                            Some(other) if !other.is_empty() => {
+                                crate::i18n::t_args("discover.connected_route", &[("route", other)])
+                            }
                             _ => crate::i18n::t("common.connected"),
                         })
                         .size(TYPO_XS)
@@ -2659,9 +2968,12 @@ impl IcedChat {
 
                 if let Some(display) = &state.local_addr {
                     card = card.push(
-                        text(crate::i18n::t_args("discover.available_at", &[("addr", display)]))
-                            .size(TYPO_XS)
-                            .style(text_muted_style),
+                        text(crate::i18n::t_args(
+                            "discover.available_at",
+                            &[("addr", display)],
+                        ))
+                        .size(TYPO_XS)
+                        .style(text_muted_style),
                     );
                 } else if !expired {
                     card = card.push(
@@ -2738,7 +3050,11 @@ impl IcedChat {
 
             let shared_services_section = container(
                 Column::new()
-                    .push(text(crate::i18n::t("discover.shared_services")).size(TYPO_SM).width(Length::Fill))
+                    .push(
+                        text(crate::i18n::t("discover.shared_services"))
+                            .size(TYPO_SM)
+                            .width(Length::Fill),
+                    )
                     .push(Space::new().height(SPACE_4))
                     .push(services_col)
                     .spacing(SPACE_2),
@@ -2843,7 +3159,10 @@ impl IcedChat {
             AppMessage::PeerCatalogueReceived { peer, files } => {
                 self.files_state.catalogue_loading = false;
                 self.files_state.peer_catalogue_view = Some((peer, files));
-                if !matches!(self.screen, Screen::PeerCatalogue(_) | Screen::PeerProfile(_)) {
+                if !matches!(
+                    self.screen,
+                    Screen::PeerCatalogue(_) | Screen::PeerProfile(_)
+                ) {
                     self.peer_profile_return_to = Some(self.screen.clone());
                 }
                 self.screen = Screen::PeerCatalogue(peer);
@@ -2859,7 +3178,6 @@ impl IcedChat {
                 self.files_state.catalogue_viewport_height = vp_h;
                 iced::Task::none()
             }
-
 
             AppMessage::ToggleAdvertiseRoom(topic) => {
                 // BORU-DIR-06: the advertise toggle is now an owner/admin
@@ -2988,8 +3306,7 @@ impl IcedChat {
                         self.discover_page.tags_expanded = !self.discover_page.tags_expanded;
                     }
                     DiscoverFilter::RecentlySeen => {
-                        self.discover_filter_recently_seen =
-                            !self.discover_filter_recently_seen;
+                        self.discover_filter_recently_seen = !self.discover_filter_recently_seen;
                     }
                 }
                 iced::Task::none()
@@ -3027,7 +3344,6 @@ impl IcedChat {
                 self.discover_selected_tags.clear();
                 iced::Task::none()
             }
-
 
             AppMessage::DirectoryRoomJoin(ad) => {
                 // Parse the ticket from the advertisement and open the room.
@@ -3091,9 +3407,15 @@ impl IcedChat {
                 // LOCAL moderation choice: nothing is broadcast, no
                 // membership changes, and the preference is never sent to
                 // the directory topic or any peer (PDF Core rule).
-                let result = self.storage.as_ref()
+                let result = self
+                    .storage
+                    .as_ref()
                     .ok_or_else(|| "Local storage is unavailable.".to_string())
-                    .and_then(|storage| storage.set_room_hidden(&room_id, true).map_err(|err| err.to_string()));
+                    .and_then(|storage| {
+                        storage
+                            .set_room_hidden(&room_id, true)
+                            .map_err(|err| err.to_string())
+                    });
                 if let Err(err) = result {
                     warn!(error = %err, "failed to persist hidden room preference");
                     self.discover_room_error = crate::i18n::t("discover.hide_failed");
@@ -3114,7 +3436,9 @@ impl IcedChat {
                 if let Some(storage) = self.storage.as_ref() {
                     if let Err(err) = storage.set_room_hidden(&room_id, false) {
                         warn!(error = %err, "failed to persist unhidden room preference");
-                        self.push_system("Failed to restore room: the preference could not be saved.");
+                        self.push_system(
+                            "Failed to restore room: the preference could not be saved.",
+                        );
                     }
                 }
                 self.sync_directory_local_states();
@@ -3325,9 +3649,7 @@ impl IcedChat {
                     .get(&topic)
                     .is_some_and(|c| c.sender.is_some())
                     || (topic == self.topic && self.sender.is_some());
-                let subscribing = self
-                    .background_subscriptions_in_flight
-                    .contains(&topic);
+                let subscribing = self.background_subscriptions_in_flight.contains(&topic);
                 if already_subscribed || subscribing {
                     return iced::Task::none();
                 }
@@ -3429,9 +3751,7 @@ impl IcedChat {
                             Some(sender),
                             Some(forward_handle_slot),
                         ),
-                        Err(e) => {
-                            AppMessage::BackgroundSubscribeFailed(topic, e)
-                        }
+                        Err(e) => AppMessage::BackgroundSubscribeFailed(topic, e),
                     },
                 )
             }
@@ -3552,7 +3872,8 @@ impl IcedChat {
                         .unwrap_or(boru_core::conversations::ConversationKind::Group);
                     match kind {
                         boru_core::conversations::ConversationKind::Direct => {
-                            boru_core::diagnostics::DIAGNOSTIC_COUNTERS.record_direct_topic_joined();
+                            boru_core::diagnostics::DIAGNOSTIC_COUNTERS
+                                .record_direct_topic_joined();
                             info!(topic=%topic, "background subscribed to direct conversation topic");
                             // BORU-CP-07: a REAL direct-topic readiness
                             // success — report it so the backend clears the
@@ -3633,7 +3954,8 @@ impl IcedChat {
         let topic = TopicId::from_bytes(room_id);
 
         if let Some(storage) = &self.storage {
-            let hidden = storage.room_hidden_ids()
+            let hidden = storage
+                .room_hidden_ids()
                 .map_err(|_| crate::i18n::t("discover.permissions_failed"))?;
             if hidden.contains(&room_id) {
                 return Err(crate::i18n::t("discover.join_hidden"));
@@ -3650,9 +3972,17 @@ impl IcedChat {
         };
         // A rendered card is only a snapshot. Refuse stale activations even
         // before the cache's next expiry sweep; never resurrect a missing ad.
-        if entry.as_ref().is_some_and(|entry| entry.expires_at <= Instant::now())
-            || (entry.is_none() && !self.directory_store.lock().unwrap()
-                .list_active().iter().any(|(ad, _)| ad.topic == topic))
+        if entry
+            .as_ref()
+            .is_some_and(|entry| entry.expires_at <= Instant::now())
+            || (entry.is_none()
+                && !self
+                    .directory_store
+                    .lock()
+                    .unwrap()
+                    .list_active()
+                    .iter()
+                    .any(|(ad, _)| ad.topic == topic))
         {
             return Err(crate::i18n::t("discover.advert_expired"));
         }
@@ -3675,14 +4005,26 @@ impl IcedChat {
 
         match entry.as_ref() {
             Some(e) => match e.compatibility {
-                RoomCompatibility::UpgradeRequired => Err(crate::i18n::t_args("discover.join_upgrade", &[
-                    ("remote", &e.advert.room_protocol_version.to_string()),
-                    ("local", &boru_core::public_room::PROTOCOL_VERSION.to_string()),
-                ])),
-                RoomCompatibility::Unsupported => Err(crate::i18n::t_args("discover.join_unsupported", &[
-                    ("remote", &e.advert.room_protocol_version.to_string()),
-                    ("local", &boru_core::public_room::PROTOCOL_VERSION.to_string()),
-                ])),
+                RoomCompatibility::UpgradeRequired => Err(crate::i18n::t_args(
+                    "discover.join_upgrade",
+                    &[
+                        ("remote", &e.advert.room_protocol_version.to_string()),
+                        (
+                            "local",
+                            &boru_core::public_room::PROTOCOL_VERSION.to_string(),
+                        ),
+                    ],
+                )),
+                RoomCompatibility::Unsupported => Err(crate::i18n::t_args(
+                    "discover.join_unsupported",
+                    &[
+                        ("remote", &e.advert.room_protocol_version.to_string()),
+                        (
+                            "local",
+                            &boru_core::public_room::PROTOCOL_VERSION.to_string(),
+                        ),
+                    ],
+                )),
                 // Compatible, Unknown, or legacy fallback: proceed to the
                 // normal join path. Optional-feature differences never block
                 // basic room access (PDF Task 6.2 acceptance).
@@ -3783,7 +4125,10 @@ impl IcedChat {
     }
 }
 
-pub(crate) fn apply_discovered_peers_update(peers: &mut Vec<PublicKey>, update: DiscoveredPeersUpdate) {
+pub(crate) fn apply_discovered_peers_update(
+    peers: &mut Vec<PublicKey>,
+    update: DiscoveredPeersUpdate,
+) {
     peers.retain(|peer| !update.removed.contains(peer));
     for peer in update.added {
         if update.removed.contains(&peer) {

@@ -105,7 +105,6 @@ pub(crate) struct SidebarGroupInviteRow {
     pub(crate) inviter_label: String,
 }
 
-
 /// A tunnel request row rendered in the REQUESTS sidebar section.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SidebarTunnelRequestRow {
@@ -168,36 +167,60 @@ impl IcedChat {
             .spacing(8)
             .padding(8)
             .push(ghost_icon_button(
-                Icon::Home, IconSize::Lg, Some(t_static("common.home")),
-                Some(AppMessage::GoToChatList), false, false,
+                Icon::Home,
+                IconSize::Lg,
+                Some(t_static("common.home")),
+                Some(AppMessage::GoToChatList),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::ChatList | Screen::Chat { .. })),
             ))
             .push(ghost_icon_button(
-                Icon::Users, IconSize::Lg, Some(t_static("sidebar.section_groups")),
-                Some(AppMessage::OpenGroups), false, false,
+                Icon::Users,
+                IconSize::Lg,
+                Some(t_static("sidebar.section_groups")),
+                Some(AppMessage::OpenGroups),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::Groups)),
             ))
             .push(ghost_icon_button(
-                Icon::Friend, IconSize::Lg, Some(t_static("sidebar.section_friends")),
-                Some(AppMessage::OpenFriendRequests), false, false,
+                Icon::Friend,
+                IconSize::Lg,
+                Some(t_static("sidebar.section_friends")),
+                Some(AppMessage::OpenFriendRequests),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::FriendRequests)),
             ))
             .push(ghost_icon_button(
-                Icon::Search, IconSize::Lg, Some(t_static("sidebar.section_discover")),
-                Some(AppMessage::OpenDirectory), false, false,
+                Icon::Search,
+                IconSize::Lg,
+                Some(t_static("sidebar.section_discover")),
+                Some(AppMessage::OpenDirectory),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::Discover)),
             ))
             .push(ghost_icon_button(
-                Icon::Folder, IconSize::Lg, Some(t_static("files.title")),
-                Some(AppMessage::OpenFileSharing), false, false,
+                Icon::Folder,
+                IconSize::Lg,
+                Some(t_static("files.title")),
+                Some(AppMessage::OpenFileSharing),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::FileSharing | Screen::DownloadManager)),
             ));
 
         #[cfg(feature = "terminal")]
         {
             rail = rail.push(ghost_icon_button(
-                Icon::Terminal, IconSize::Lg, Some(t_static("common.terminal")),
-                Some(AppMessage::OpenTerminal), false, false,
+                Icon::Terminal,
+                IconSize::Lg,
+                Some(t_static("common.terminal")),
+                Some(AppMessage::OpenTerminal),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::Terminal)),
             ));
         }
@@ -205,12 +228,19 @@ impl IcedChat {
         rail = rail
             .push(Space::new().height(Length::Fill))
             .push(ghost_icon_button(
-                Icon::Settings, IconSize::Lg, Some(t_static("settings.title")),
-                Some(AppMessage::OpenSettings), false, false,
+                Icon::Settings,
+                IconSize::Lg,
+                Some(t_static("settings.title")),
+                Some(AppMessage::OpenSettings),
+                false,
+                false,
                 !selected(|s| matches!(s, Screen::Settings)),
             ));
 
-        container(rail).width(Length::Fill).height(Length::Fill).into()
+        container(rail)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// Section-specific context pane paired with the persistent navigation rail.
@@ -219,10 +249,7 @@ impl IcedChat {
         use iced::{Alignment, Length};
 
         let (title, body): (&str, iced::Element<'_, AppMessage>) = match &self.screen {
-            Screen::ChatList | Screen::Chat { .. } => (
-                "Chats",
-                self.view_sidebar_chats(),
-            ),
+            Screen::ChatList | Screen::Chat { .. } => ("Chats", self.view_sidebar_chats()),
             Screen::Groups => ("Groups", self.view_sidebar_groups()),
             Screen::FriendRequests => (
                 "Friends & requests",
@@ -232,25 +259,27 @@ impl IcedChat {
             ),
             Screen::Discover => (
                 "Discover",
-                column![self.view_sidebar_discovered_peers(), self.view_sidebar_public_rooms()]
-                    .spacing(12)
-                    .into(),
+                column![
+                    self.view_sidebar_discovered_peers(),
+                    self.view_sidebar_public_rooms()
+                ]
+                .spacing(12)
+                .into(),
             ),
-            Screen::FileSharing | Screen::DownloadManager => (
-                "Files & transfers",
-                self.view_download_manager(),
-            ),
+            Screen::FileSharing | Screen::DownloadManager => {
+                ("Files & transfers", self.view_download_manager())
+            }
             _ => return iced::widget::Space::new().width(Length::Fixed(0.0)).into(),
         };
 
-        let content = column![
-            text(title).size(20),
-            scrollable(body).height(Length::Fill),
-        ]
-        .spacing(12)
-        .padding(12)
-        .align_x(Alignment::Start);
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        let content = column![text(title).size(20), scrollable(body).height(Length::Fill),]
+            .spacing(12)
+            .padding(12)
+            .align_x(Alignment::Start);
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// Left sidebar containing Chats, Friends, Discover, and Requests sections.
@@ -568,69 +597,73 @@ impl IcedChat {
             crate::theme::HomeColors::light()
         };
         Row::new()
-            .push(container(Column::new()
-            // Pinned: brand row
-            .push(container(brand_row).padding(iced::Padding {
-                top: padding.brand_top * spacing_scale,
-                right: inset,
-                bottom: padding.brand_bottom * spacing_scale,
-                left: inset,
-            }))
-            // Pinned: identity row. Must be width-Fill so the profile block's
-            // Fill-width name column can resolve real width — a Shrink ancestor
-            // collapses the Fill name col to ~0 px, clipping a long display name
-            // to only a few characters (UI-HOME-10 follow-up).
-            .push(
-                container(identity_row)
-                    .width(Length::Fill)
-                    .padding(iced::Padding {
-                        top: padding.identity_top * spacing_scale,
-                        right: inset,
-                        bottom: padding.identity_bottom * spacing_scale,
-                        left: inset,
-                    }),
-            )
-            // Pinned: subtle divider
-            .push(container(identity_divider).padding(iced::Padding {
-                top: 0.0,
-                right: inset,
-                bottom: 0.0,
-                left: inset,
-            }))
-            // Scrollable: all sections
-            .push(sections_scroll)
-            // Pinned: bottom utility row with top divider
             .push(
                 container(
                     Column::new()
-                        .push(rule::horizontal(1).style(move |_t| rule::Style {
-                            color: btheme.colors.border_muted,
-                            radius: btheme.radii.none.into(),
-                            fill_mode: rule::FillMode::Full,
-                            snap: false,
-                        }))
-                        .push(container(utility_row).padding(iced::Padding {
-                            top: padding.utility_top * spacing_scale,
+                        // Pinned: brand row
+                        .push(container(brand_row).padding(iced::Padding {
+                            top: padding.brand_top * spacing_scale,
                             right: inset,
-                            bottom: padding.utility_bottom * spacing_scale,
+                            bottom: padding.brand_bottom * spacing_scale,
                             left: inset,
-                        })),
+                        }))
+                        // Pinned: identity row. Must be width-Fill so the profile block's
+                        // Fill-width name column can resolve real width — a Shrink ancestor
+                        // collapses the Fill name col to ~0 px, clipping a long display name
+                        // to only a few characters (UI-HOME-10 follow-up).
+                        .push(
+                            container(identity_row)
+                                .width(Length::Fill)
+                                .padding(iced::Padding {
+                                    top: padding.identity_top * spacing_scale,
+                                    right: inset,
+                                    bottom: padding.identity_bottom * spacing_scale,
+                                    left: inset,
+                                }),
+                        )
+                        // Pinned: subtle divider
+                        .push(container(identity_divider).padding(iced::Padding {
+                            top: 0.0,
+                            right: inset,
+                            bottom: 0.0,
+                            left: inset,
+                        }))
+                        // Scrollable: all sections
+                        .push(sections_scroll)
+                        // Pinned: bottom utility row with top divider
+                        .push(
+                            container(
+                                Column::new()
+                                    .push(rule::horizontal(1).style(move |_t| rule::Style {
+                                        color: btheme.colors.border_muted,
+                                        radius: btheme.radii.none.into(),
+                                        fill_mode: rule::FillMode::Full,
+                                        snap: false,
+                                    }))
+                                    .push(container(utility_row).padding(iced::Padding {
+                                        top: padding.utility_top * spacing_scale,
+                                        right: inset,
+                                        bottom: padding.utility_bottom * spacing_scale,
+                                        left: inset,
+                                    })),
+                            )
+                            .padding(iced::Padding {
+                                top: 0.0,
+                                right: 0.0,
+                                bottom: 0.0,
+                                left: 0.0,
+                            }),
+                        )
+                        .width(Length::Fill)
+                        .height(Length::Fill),
                 )
-                .padding(iced::Padding {
-                    top: 0.0,
-                    right: 0.0,
-                    bottom: 0.0,
-                    left: 0.0,
-                }),
+                .style(move |_theme| iced::widget::container::Style {
+                    background: Some(iced::Background::Color(sidebar_colors.sidebar)),
+                    ..Default::default()
+                })
+                .width(Length::Fill)
+                .height(Length::Fill),
             )
-            .width(Length::Fill)
-            .height(Length::Fill))
-            .style(move |_theme| iced::widget::container::Style {
-                background: Some(iced::Background::Color(sidebar_colors.sidebar)),
-                ..Default::default()
-            })
-            .width(Length::Fill)
-            .height(Length::Fill))
             .push(rule::vertical(1).style(move |_theme| rule::Style {
                 color: sidebar_colors.border,
                 radius: 0.0.into(),
@@ -704,7 +737,11 @@ impl IcedChat {
                             "delivered" | "recipient_acknowledged" => "Delivered",
                             _ => "",
                         };
-                        if label.is_empty() { String::new() } else { format!(" · {label}") }
+                        if label.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {label}")
+                        }
                     } else {
                         String::new()
                     };
@@ -892,10 +929,13 @@ impl IcedChat {
             .width(Length::Fill);
         if let Some((label, message)) = action {
             copy = copy.push(
-                button(crate::fonts::type_role_text(crate::fonts::TypeRole::ButtonLabel, label))
-                    .on_press(message)
-                    .padding([SPACE_4, SPACE_8])
-                    .style(BUTTON_GHOST_BG),
+                button(crate::fonts::type_role_text(
+                    crate::fonts::TypeRole::ButtonLabel,
+                    label,
+                ))
+                .on_press(message)
+                .padding([SPACE_4, SPACE_8])
+                .style(BUTTON_GHOST_BG),
             );
         }
 
@@ -996,7 +1036,9 @@ impl IcedChat {
 
     /// Static renderer for the full-screen Groups view, driven by the
     /// [`GroupsDependency`] snapshot so `iced::widget::lazy` can cache it.
-    pub(crate) fn view_groups_screen_content(dep: &GroupsDependency) -> iced::Element<'static, AppMessage> {
+    pub(crate) fn view_groups_screen_content(
+        dep: &GroupsDependency,
+    ) -> iced::Element<'static, AppMessage> {
         use iced::widget::{button, Column, Row};
         use iced::{Alignment, Length};
 
@@ -1007,12 +1049,10 @@ impl IcedChat {
                 button(
                     Row::new()
                         .push(Icon::Back.build().size(IconSize::Sm).build())
-                        .push(
-                            crate::fonts::type_role_text(
-                                crate::fonts::TypeRole::ButtonLabel,
-                                crate::i18n::t("common.back"),
-                            ),
-                        )
+                        .push(crate::fonts::type_role_text(
+                            crate::fonts::TypeRole::ButtonLabel,
+                            crate::i18n::t("common.back"),
+                        ))
                         .spacing(SPACE_4)
                         .align_y(Alignment::Center),
                 )
@@ -1040,7 +1080,9 @@ impl IcedChat {
 
     /// Static renderer for the Groups section/screen, driven by the
     /// [`GroupsDependency`] snapshot so `iced::widget::lazy` can cache it.
-    pub(crate) fn view_groups_section_content(dep: &GroupsDependency) -> iced::Element<'static, AppMessage> {
+    pub(crate) fn view_groups_section_content(
+        dep: &GroupsDependency,
+    ) -> iced::Element<'static, AppMessage> {
         use iced::widget::{button, container, Column, Row, Space};
         use iced::{Alignment, Length};
 
@@ -1096,11 +1138,8 @@ impl IcedChat {
             let name_element: iced::Element<'_, AppMessage> = if name.chars().count() > 24 {
                 iced::widget::tooltip::Tooltip::new(
                     name_label,
-                    crate::fonts::type_role_text(
-                        crate::fonts::TypeRole::Metadata,
-                        name.clone(),
-                    )
-                    .color(crate::design_tokens::text_primary(&theme)),
+                    crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, name.clone())
+                        .color(crate::design_tokens::text_primary(&theme)),
                     iced::widget::tooltip::Position::Right,
                 )
                 .into()
@@ -1166,13 +1205,13 @@ impl IcedChat {
                 )
                 .style(text_muted_style),
             )
-                .padding(iced::Padding {
-                    top: btheme.sidebar.padding.join_top,
-                    right: btheme.sidebar.padding.row_x,
-                    bottom: btheme.sidebar.padding.join_bottom,
-                    left: btheme.sidebar.padding.row_x,
-                })
-                .width(Length::Fill),
+            .padding(iced::Padding {
+                top: btheme.sidebar.padding.join_top,
+                right: btheme.sidebar.padding.row_x,
+                bottom: btheme.sidebar.padding.join_bottom,
+                left: btheme.sidebar.padding.row_x,
+            })
+            .width(Length::Fill),
         );
 
         section = section.push(
@@ -1432,13 +1471,9 @@ impl IcedChat {
         let name_element: iced::Element<'static, AppMessage> = if name.chars().count() > 24 {
             iced::widget::tooltip::Tooltip::new(
                 name_label,
-                crate::fonts::type_role_text(
-                    crate::fonts::TypeRole::Metadata,
-                    name.clone(),
-                )
-                .color(crate::design_tokens::text_primary(&Self::theme_from_dark(
-                    dark_mode,
-                ))),
+                crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, name.clone()).color(
+                    crate::design_tokens::text_primary(&Self::theme_from_dark(dark_mode)),
+                ),
                 iced::widget::tooltip::Position::Right,
             )
             .into()
@@ -1458,8 +1493,10 @@ impl IcedChat {
                                     crate::fonts::TypeRole::Metadata,
                                     time_label_str.clone(),
                                 )
-                                .style(move |t| iced::widget::text::Style {
-                                    color: Some(time_color(t)),
+                                .style(move |t| {
+                                    iced::widget::text::Style {
+                                        color: Some(time_color(t)),
+                                    }
                                 }),
                             )
                             .spacing(SPACE_4)
@@ -1645,8 +1682,8 @@ impl IcedChat {
                     crate::i18n::t("contacts.chat"),
                 ))
                 .on_press(AppMessage::OpenFriendChat(peer.peer))
-                    .style(crate::ui_components::button_secondary_style)
-                    .padding([SPACE_4, SPACE_10]),
+                .style(crate::ui_components::button_secondary_style)
+                .padding([SPACE_4, SPACE_10]),
             );
 
             // Browse Files button for every discovered peer
@@ -1656,8 +1693,8 @@ impl IcedChat {
                     crate::i18n::t("files.browse"),
                 ))
                 .on_press(AppMessage::BrowsePeerCatalogue(peer.peer))
-                    .style(crate::ui_components::button_secondary_style)
-                    .padding([SPACE_4, SPACE_10]),
+                .style(crate::ui_components::button_secondary_style)
+                .padding([SPACE_4, SPACE_10]),
             );
 
             section = section.push(container(row_el).width(Length::Fill));
@@ -1889,12 +1926,12 @@ impl IcedChat {
                 .padding(0)
                 .style(move |t, status| iced::widget::button::Style {
                     background: match status {
-                        iced::widget::button::Status::Pressed => {
-                            Some(iced::Background::Color(crate::design_tokens::surface_pressed(t)))
-                        }
-                        iced::widget::button::Status::Hovered => {
-                            Some(iced::Background::Color(crate::design_tokens::surface_hover(t)))
-                        }
+                        iced::widget::button::Status::Pressed => Some(iced::Background::Color(
+                            crate::design_tokens::surface_pressed(t),
+                        )),
+                        iced::widget::button::Status::Hovered => Some(iced::Background::Color(
+                            crate::design_tokens::surface_hover(t),
+                        )),
                         _ => None,
                     },
                     border: iced::Border {
@@ -1913,7 +1950,10 @@ impl IcedChat {
                 Icon::Friend,
                 t_static("contacts.no_friends"),
                 t_static("sidebar.no_friends_hint"),
-                Some((t_static("profile.add_friend"), AppMessage::OpenFriendRequests)),
+                Some((
+                    t_static("profile.add_friend"),
+                    AppMessage::OpenFriendRequests,
+                )),
             ));
         }
 
@@ -2051,9 +2091,7 @@ impl IcedChat {
             // ── Friend requests ──
             for request in &dep.incoming {
                 let row_el = Row::new()
-                    .push(
-                        sidebar_name_text(request.label.clone()).width(Length::Fill),
-                    )
+                    .push(sidebar_name_text(request.label.clone()).width(Length::Fill))
                     .push(
                         button(Icon::Check.build().size(IconSize::Xs).build())
                             .on_press(AppMessage::IncomingFriendRequestAccept {
@@ -2105,7 +2143,10 @@ impl IcedChat {
                         .push(
                             crate::fonts::type_role_text(
                                 crate::fonts::TypeRole::Body,
-                                crate::i18n::t_args("sidebar.group_invite_from", &[("name", inviter_label)]),
+                                crate::i18n::t_args(
+                                    "sidebar.group_invite_from",
+                                    &[("name", inviter_label)],
+                                ),
                             )
                             .width(Length::Fill),
                         )
@@ -2115,8 +2156,9 @@ impl IcedChat {
                                 crate::i18n::t("common.join"),
                             ))
                             .on_press(AppMessage::AcceptGroupInvite(invite_id))
-                                .padding([SPACE_2, SPACE_4])
-                                .style(move |t, _status| iced::widget::button::Style {
+                            .padding([SPACE_2, SPACE_4])
+                            .style(move |t, _status| {
+                                iced::widget::button::Style {
                                     background: Some(iced::Background::Color(accent_primary(t))),
                                     text_color: Color::WHITE,
                                     border: iced::Border {
@@ -2124,7 +2166,8 @@ impl IcedChat {
                                         ..Default::default()
                                     },
                                     ..Default::default()
-                                }),
+                                }
+                            }),
                         )
                         .spacing(SPACE_4)
                         .align_y(Alignment::Center)
@@ -2140,9 +2183,7 @@ impl IcedChat {
                 let row_el = Row::new()
                     .push(
                         Row::new()
-                            .push(
-                                sidebar_name_text(request.label.clone()).width(Length::Fill),
-                            )
+                            .push(sidebar_name_text(request.label.clone()).width(Length::Fill))
                             .push(
                                 container(
                                     crate::fonts::type_role_text(

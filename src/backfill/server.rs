@@ -252,9 +252,9 @@ pub(crate) async fn serve_backfill(
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default()
-                .into_iter()
-                .map(|(ts, bytes)| (ts, bytes))
-                .collect();
+            .into_iter()
+            .map(|(ts, bytes)| (ts, bytes))
+            .collect();
 
             // Apply since_ms filter and cap at max_messages (newest-first
             // for relevance, then oldest-first in the response).
