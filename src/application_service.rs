@@ -277,6 +277,7 @@ impl ConversationApplicationService {
                 &projection_payload,
             )
             .std_context("admit local text message for durable retry")?;
+        tracing::info!(event_id, topic = %topic, "room message admitted to durable outbox");
 
         let admitted = self
             .storage

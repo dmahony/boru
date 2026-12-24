@@ -14636,11 +14636,18 @@ impl IcedChat {
             None
         };
 
-        // ReadReceipt from peer → Seen
+        // A recipient's read receipt is positive ACK evidence. Keep the
+        // durable outbox and UI projection in sync; duplicate receipts are
+        // harmless because both the state transition and SQLite update are
+        // idempotent. A local gossip echo is not recipient acknowledgement.
         if let NetEvent::Message {
             message:
                 Message::ReadReceipt {
                     message_hash: receipt_hash,
+                }
+                | Message::ReadReceiptExact {
+                    message_hash: receipt_hash,
+                    ..
                 },
             from: receipt_from,
             ..
@@ -14649,18 +14656,21 @@ impl IcedChat {
             if *receipt_from != self.local_public {
                 if let Some(&index) = self.message_hash_to_index.get(receipt_hash) {
                     if let Some(entry) = self.entries.get_mut(index) {
+                        let event_id = entry.event_id;
+                        let previous = entry.delivery_state.clone();
                         if entry.delivery_state.can_transition_to(&DeliveryState::Seen) {
                             entry.set_delivery_state(DeliveryState::Seen);
                             entry.bump_gen();
-                            let mut store = self.chat_history.lock().unwrap();
-                            let _ =
-                                store.update_delivery_state(entry.event_id, DeliveryState::Seen);
-                            // Keep SQLite outgoing_messages in sync
-                            if let Some(storage) = &self.storage {
-                                let _ =
-                                    storage.update_outgoing_delivery_state(entry.event_id, "seen");
-                            }
                         }
+                        // Exact receipts may already have advanced the UI via
+                        // ChatCallbacks; still reconcile the retry row on every
+                        // valid receipt so replaying it remains harmless.
+                        let mut store = self.chat_history.lock().unwrap();
+                        let _ = store.update_delivery_state(event_id, DeliveryState::Seen);
+                        if let Some(storage) = &self.storage {
+                            let _ = storage.update_outgoing_delivery_state(event_id, "seen");
+                        }
+                        tracing::info!(event_id, from = %receipt_from.fmt_short(), ?previous, "recipient ACK completed room outbox row");
                     }
                 }
             }

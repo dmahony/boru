@@ -7451,6 +7451,12 @@ impl IcedChat {
                 {
                     let mut history = self.chat_history.lock().unwrap();
                     for (topic, event_id, delivered) in results {
+                        tracing::debug!(
+                            event_id,
+                            topic = %topic,
+                            broadcast_accepted = delivered,
+                            "room outbox retry completed"
+                        );
                         if let Some(storage) = &self.storage {
                             let _ = storage.increment_outgoing_retry(event_id);
                             if delivered {
