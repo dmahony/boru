@@ -32,6 +32,9 @@
 
 #[path = "support/app_process.rs"]
 mod app_process;
+#[path = "support/app_process_two_peer.rs"]
+mod app_process_two_peer;
+use app_process_two_peer::TwoPeerMcpClientExt;
 
 use app_process::{AppKind, AppProcess, McpClient};
 use serde_json::{json, Value};
@@ -48,7 +51,11 @@ fn boru_bin() -> PathBuf {
         )
     });
     let path = PathBuf::from(path);
-    assert!(path.is_file(), "BORU_BIN does not exist: {}", path.display());
+    assert!(
+        path.is_file(),
+        "BORU_BIN does not exist: {}",
+        path.display()
+    );
     path
 }
 
@@ -114,7 +121,13 @@ impl Drop for Xvfb {
     }
 }
 
-fn peer_args(bin: &Path, data_dir: &Path, bind_port: u16, mcp_port: u16, name: &str) -> Vec<String> {
+fn peer_args(
+    _bin: &Path,
+    data_dir: &Path,
+    bind_port: u16,
+    mcp_port: u16,
+    name: &str,
+) -> Vec<String> {
     vec![
         "--data-dir".into(),
         data_dir.display().to_string(),
@@ -231,8 +244,14 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
     let ac = wait_mcp(a_addr, Duration::from_secs(180));
     let bc = wait_mcp(b_addr, Duration::from_secs(180));
 
-    let a_node = ac.node_status().unwrap()["node_id"].as_str().unwrap().to_string();
-    let b_node = bc.node_status().unwrap()["node_id"].as_str().unwrap().to_string();
+    let a_node = ac.node_status().unwrap()["node_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let b_node = bc.node_status().unwrap()["node_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(a_node, b_node);
     record(&mut evidence, "node_ids", json!({"a": a_node, "b": b_node}));
 
@@ -247,15 +266,19 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
         .expect("A sends friend request");
     record(&mut evidence, "friend_request_sent", sent);
 
-    let pending = wait_until("receiver pending friend request", Duration::from_secs(180), || {
-        let ids = bc.pending_friend_requests().ok()?;
-        let ids = ids.get("pending_request_ids")?.as_array()?.clone();
-        if ids.is_empty() {
-            None
-        } else {
-            Some(ids)
-        }
-    });
+    let pending = wait_until(
+        "receiver pending friend request",
+        Duration::from_secs(180),
+        || {
+            let ids = bc.pending_friend_requests().ok()?;
+            let ids = ids.get("pending_request_ids")?.as_array()?.clone();
+            if ids.is_empty() {
+                None
+            } else {
+                Some(ids)
+            }
+        },
+    );
     record(&mut evidence, "pending_friend_requests", json!(pending));
     let request_id = pending[0].as_str().expect("request id string").to_string();
 
@@ -316,8 +339,14 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
         Some(topic.as_str()),
         "both processes must be on the same direct topic"
     );
-    assert!(a_neighbors >= 1, "A must have a live gossip neighbor: {a_state}");
-    assert!(b_neighbors >= 1, "B must have a live gossip neighbor: {b_state}");
+    assert!(
+        a_neighbors >= 1,
+        "A must have a live gossip neighbor: {a_state}"
+    );
+    assert!(
+        b_neighbors >= 1,
+        "B must have a live gossip neighbor: {b_state}"
+    );
     record(
         &mut evidence,
         "connected_membership",
@@ -342,35 +371,36 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
     ac.set_composer(&marker).expect("A sets composer");
     ac.submit_composer("submit-a").expect("A submits composer");
 
-    let row = wait_until("recipient persisted message row", Duration::from_secs(120), || {
-        let store = bc.received_messages(&a_node, &topic, 50).ok()?;
-        store
-            .get("messages")?
-            .as_array()?
-            .iter()
-            .find(|m| {
-                m.get("body")
-                    .and_then(Value::as_str)
-                    .map(|body| body.contains(&marker))
-                    .unwrap_or(false)
-            })
-            .cloned()
-    });
+    let row = wait_until(
+        "recipient persisted message row",
+        Duration::from_secs(120),
+        || {
+            let store = bc.received_messages(&a_node, &topic, 50).ok()?;
+            store
+                .get("messages")?
+                .as_array()?
+                .iter()
+                .find(|m| {
+                    m.get("body")
+                        .and_then(Value::as_str)
+                        .map(|body| body.contains(&marker))
+                        .unwrap_or(false)
+                })
+                .cloned()
+        },
+    );
     assert_eq!(row["sender"].as_str(), Some(a_node.as_str()));
     assert_eq!(row["topic"].as_str(), Some(topic.as_str()));
 
     // Record (do not fabricate) sender-side ACK telemetry for this hash.
-    let ack = ac
-        .delivery_telemetry(&topic, 500)
-        .ok()
-        .and_then(|t| {
-            t.get("entries")?.as_array()?.iter().find_map(|e| {
-                let matches_hash = e.get("message_hash").and_then(Value::as_str)
-                    == row.get("msg_hash").and_then(Value::as_str);
-                (e.get("kind").and_then(Value::as_str) == Some("ack_received") && matches_hash)
-                    .then(|| e.clone())
-            })
-        });
+    let ack = ac.delivery_telemetry(&topic, 500).ok().and_then(|t| {
+        t.get("entries")?.as_array()?.iter().find_map(|e| {
+            let matches_hash = e.get("message_hash").and_then(Value::as_str)
+                == row.get("msg_hash").and_then(Value::as_str);
+            (e.get("kind").and_then(Value::as_str) == Some("ack_received") && matches_hash)
+                .then(|| e.clone())
+        })
+    });
     assert!(
         ack.is_none(),
         "unexpected AckReceived for the direct-topic gossip path: {ack:?}"
@@ -392,20 +422,24 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
     );
     bc.set_composer(&marker_rev).expect("B sets composer");
     bc.submit_composer("submit-b").expect("B submits composer");
-    let row_rev = wait_until("reverse-direction persisted row", Duration::from_secs(120), || {
-        let store = ac.received_messages(&b_node, &topic, 50).ok()?;
-        store
-            .get("messages")?
-            .as_array()?
-            .iter()
-            .find(|m| {
-                m.get("body")
-                    .and_then(Value::as_str)
-                    .map(|body| body.contains(&marker_rev))
-                    .unwrap_or(false)
-            })
-            .cloned()
-    });
+    let row_rev = wait_until(
+        "reverse-direction persisted row",
+        Duration::from_secs(120),
+        || {
+            let store = ac.received_messages(&b_node, &topic, 50).ok()?;
+            store
+                .get("messages")?
+                .as_array()?
+                .iter()
+                .find(|m| {
+                    m.get("body")
+                        .and_then(Value::as_str)
+                        .map(|body| body.contains(&marker_rev))
+                        .unwrap_or(false)
+                })
+                .cloned()
+        },
+    );
     assert_eq!(row_rev["sender"].as_str(), Some(b_node.as_str()));
     record(
         &mut evidence,
@@ -414,39 +448,51 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
     );
 
     // ── Real file share / catalogue / download ────────────────────────────
-    let fixture = a_root.path().join(format!("fixture-{}.bin", std::process::id()));
+    let fixture = a_root
+        .path()
+        .join(format!("fixture-{}.bin", std::process::id()));
     let payload: Vec<u8> = b"boru-independent-peer-fixture\n".repeat(97);
     std::fs::write(&fixture, &payload).expect("write fixture");
     ac.share_file(&fixture, "share-fixture")
         .expect("A shares the fixture");
-    let shared = wait_until("local shared file registration", Duration::from_secs(180), || {
-        let files = ac.local_shared_files().ok()?;
-        files
-            .get("files")?
-            .as_array()?
-            .iter()
-            .find(|f| {
-                f.get("display_name").and_then(Value::as_str)
-                    == fixture.file_name().and_then(|n| n.to_str())
-            })
-            .cloned()
-    });
+    let shared = wait_until(
+        "local shared file registration",
+        Duration::from_secs(180),
+        || {
+            let files = ac.local_shared_files().ok()?;
+            files
+                .get("files")?
+                .as_array()?
+                .iter()
+                .find(|f| {
+                    f.get("display_name").and_then(Value::as_str)
+                        == fixture.file_name().and_then(|n| n.to_str())
+                })
+                .cloned()
+        },
+    );
     let content_hash = shared["content_hash"].as_str().unwrap().to_string();
     ac.grant_file_access(&content_hash, &b_node)
         .expect("A grants B read access");
-    let catalogue = wait_until("peer catalogue with files", Duration::from_secs(180), || {
-        let c = bc.browse_catalogue(&a_node).ok()?;
-        if c.get("file_count").and_then(Value::as_u64).unwrap_or(0) > 0 {
-            Some(c)
-        } else {
-            None
-        }
-    });
+    let catalogue = wait_until(
+        "peer catalogue with files",
+        Duration::from_secs(180),
+        || {
+            let c = bc.browse_catalogue(&a_node).ok()?;
+            if c.get("file_count").and_then(Value::as_u64).unwrap_or(0) > 0 {
+                Some(c)
+            } else {
+                None
+            }
+        },
+    );
     assert!(
         catalogue
             .get("files")
             .and_then(Value::as_array)
-            .map(|files| files.iter().any(|f| f["content_hash"] == content_hash.as_str()))
+            .map(|files| files
+                .iter()
+                .any(|f| f["content_hash"] == content_hash.as_str()))
             .unwrap_or(false),
         "catalogue must list the shared file: {catalogue}"
     );
@@ -462,7 +508,10 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
         }
     });
     assert_eq!(status["state"].as_str(), Some("complete"), "{status}");
-    assert_eq!(status["bytes_downloaded"].as_i64(), Some(payload.len() as i64));
+    assert_eq!(
+        status["bytes_downloaded"].as_i64(),
+        Some(payload.len() as i64)
+    );
     assert_eq!(status["content_hash"].as_str(), Some(content_hash.as_str()));
     record(
         &mut evidence,
@@ -479,7 +528,10 @@ fn two_iced_processes_exchange_message_and_file_with_reopen() {
         format!("127.0.0.1:{reopen_mcp}").parse().unwrap(),
         Duration::from_secs(180),
     );
-    let b2_node = bc2.node_status().unwrap()["node_id"].as_str().unwrap().to_string();
+    let b2_node = bc2.node_status().unwrap()["node_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(b2_node, b_node, "reopen must reuse the persisted identity");
     let rows_after = wait_until("message row after reopen", Duration::from_secs(120), || {
         let store = bc2.received_messages(&a_node, &topic, 50).ok()?;
