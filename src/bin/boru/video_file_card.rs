@@ -3143,6 +3143,22 @@ mod tests {
                 && !media.contains("tooltip::Tooltip::new(\n                                    media_icon_button("),
             "volume slider must not be hidden in a non-interactive tooltip overlay"
         );
+        assert!(
+            media.contains("AppMessage::InlineVideoSeekChanged")
+                && media.contains(".on_release(AppMessage::InlineVideoSeekReleased)"),
+            "seek slider must stage a position and commit it through the existing player action"
+        );
+        assert!(
+            media.contains("AppMessage::InlineVideoSetVolume")
+                && media.contains("AppMessage::InlineVideoToggleExpanded"),
+            "volume and fullscreen controls must dispatch the existing playback actions"
+        );
+        assert!(
+            media.contains("video.paused()")
+                && media.contains("format_media_time(position)")
+                && media.contains("format_media_time(duration)"),
+            "control labels and time display must reflect live playback state"
+        );
     }
 
     #[test]
