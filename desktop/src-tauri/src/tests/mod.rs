@@ -29,6 +29,22 @@ fn mark_read_bridge_json_uses_camel_case_and_bare_numeric_response() {
 }
 
 #[tokio::test]
+async fn profile_alias_survives_runtime_reopen() {
+    let mut harness = common::Harness::new().await;
+    {
+        let runtime = harness.runtime();
+        runtime.as_ref().expect("runtime available").storage()
+            .kv_set("identity_alias_v1", "Persisted profile name")
+            .expect("write profile alias");
+    }
+    harness.restart().await;
+    let runtime = harness.runtime();
+    let alias = runtime.as_ref().expect("reopened runtime available").storage()
+        .kv_get("identity_alias_v1").expect("read profile alias after reopen");
+    assert_eq!(alias.as_deref(), Some("Persisted profile name"));
+}
+
+#[tokio::test]
 async fn harness_invokes_commands_after_runtime_restart() {
     let mut harness = common::Harness::new().await;
     harness.restart().await;
