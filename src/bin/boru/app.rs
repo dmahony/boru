@@ -28104,6 +28104,80 @@ mod tests {
     }
 
     #[test]
+    fn gui_open_conversation_action_completes_only_after_active_topic_selected() {
+        let (runtime, mut app, local, peer) = build_join_request_test_app();
+        let topic = direct_topic(&local, &peer);
+        app.topic = topic;
+        app.screen = Screen::Chat { topic };
+        let (sender, _receiver) = runtime
+            .block_on(app.gossip.subscribe(topic, vec![]))
+            .expect("test room subscription")
+            .split();
+        app.sender = Some(sender);
+        app.conversation_store.upsert(
+            boru_core::conversations::ConversationEntry::new(
+                topic,
+                peer.to_string(),
+                peer.fmt_short().to_string(),
+            ),
+        );
+        let request = gui_update_request(GuiTestCommand::OpenConversation {
+            conversation_id: peer.to_string(),
+        });
+        let action_id = request.action_id.clone();
+        drop(app.update(AppMessage::GuiTestActionReceived(request)));
+        assert_eq!(app.gui_action_history.get(&action_id).unwrap().state, GuiActionState::AppMessageQueued);
+        drop(app.update(AppMessage::OpenConversation(peer)));
+        assert_eq!(app.topic, topic);
+        assert!(matches!(app.screen, Screen::Chat { topic: selected } if selected == topic));
+        assert_eq!(app.gui_action_history.get(&action_id).unwrap().state, GuiActionState::Completed);
+        assert_eq!(app.gui_action_history.get(&action_id).unwrap().expected_state, Some(boru_core::diagnostics::ExpectedState::ConversationSelected(peer.to_string())));
+        drop(runtime);
+    }
+
+    #[test]
+    fn gui_open_conversation_action_completes_on_cached_direct_topic_switch() {
+        let (runtime, mut app, local, peer) = build_join_request_test_app();
+        let topic = direct_topic(&local, &peer);
+        app.conversations.insert(topic, ConversationLive::new(topic));
+        app.conversation_store.upsert(boru_core::conversations::ConversationEntry::new(topic, peer.to_string(), peer.fmt_short().to_string()));
+        let request = gui_update_request(GuiTestCommand::OpenConversation { conversation_id: peer.to_string() });
+        let action_id = request.action_id.clone();
+        drop(app.update(AppMessage::GuiTestActionReceived(request)));
+        drop(app.update(AppMessage::OpenConversation(peer)));
+        assert_eq!(app.topic, topic);
+        assert!(matches!(app.screen, Screen::Chat { topic: selected } if selected == topic));
+        assert_eq!(app.gui_action_history.get(&action_id).unwrap().state, GuiActionState::Completed);
+        drop(runtime);
+    }
+
+    #[test]
+    fn gui_open_conversation_action_waits_for_matching_room_opened() {
+        let (runtime, mut app, local, peer) = build_join_request_test_app();
+        let topic = direct_topic(&local, &peer);
+        app.conversation_store.upsert(boru_core::conversations::ConversationEntry::new(topic, peer.to_string(), peer.fmt_short().to_string()));
+        let request = gui_update_request(GuiTestCommand::OpenConversation { conversation_id: peer.to_string() });
+        let action_id = request.action_id.clone();
+        drop(app.update(AppMessage::GuiTestActionReceived(request)));
+        drop(app.update(AppMessage::OpenConversation(peer)));
+        assert_eq!(
+            app.gui_action_history.get(&action_id).unwrap().state,
+            GuiActionState::AppMessageQueued
+        );
+        assert_ne!(app.screen, Screen::Chat { topic });
+        let generation = app.room_generation;
+        let sender = runtime
+            .block_on(app.gossip.subscribe(topic, vec![]))
+            .expect("test room subscription")
+            .split()
+            .0;
+        drop(app.update(AppMessage::RoomOpened { topic, ticket: String::new(), sender, room_tracker: None, neighbor_count: 0, neighbor_ids: Vec::new(), generation }));
+        assert!(matches!(app.screen, Screen::Chat { topic: selected } if selected == topic));
+        assert_eq!(app.gui_action_history.get(&action_id).unwrap().state, GuiActionState::Completed);
+        drop(runtime);
+    }
+
+    #[test]
     fn gui_open_conversation_action_rejects_missing_target() {
         let (runtime, mut app, _local, peer) = build_join_request_test_app();
         let request = gui_update_request(GuiTestCommand::OpenConversation {
