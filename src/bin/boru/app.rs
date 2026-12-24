@@ -2124,7 +2124,6 @@ pub struct ConversationLive {
     /// Number of entries already saved to ChatHistoryStore.
     pub history_saved_count: usize,
     /// Cached layout for the chat log.
-    #[expect(dead_code)]
     pub layout_cache: std::cell::RefCell<LayoutCache>,
     /// Y scroll offset.
     pub scroll_offset: f32,
@@ -2134,7 +2133,6 @@ pub struct ConversationLive {
     /// Resized to match `entries` length on every mutation; a mismatch between
     /// `widget_gen[i]` and `self.entries[i].widget_gen` means the cached widget
     /// tree for entry `i` is stale.
-    #[expect(dead_code)]
     pub entry_widget_gen: Vec<u64>,
 
     // ── Downloads ──
@@ -3401,7 +3399,6 @@ pub struct PeerProfileData {
     /// Display name announced by the peer.
     pub display_name: String,
     /// Bio text.
-    #[expect(dead_code)]
     pub bio: String,
     /// When this profile data was last received (SystemTime). Used for eviction.
     pub last_updated: SystemTime,

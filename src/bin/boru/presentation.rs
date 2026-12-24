@@ -367,7 +367,6 @@ pub(crate) fn truncate_activity_description(text: &str, max_chars: usize) -> Str
 }
 
 /// Format an optional last-seen timestamp, returning an empty label when absent.
-#[expect(dead_code)]
 pub(crate) fn format_last_seen(last_seen_ms: Option<u64>) -> String {
     let Some(unix_ms) = last_seen_ms else {
         return String::new();
