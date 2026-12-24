@@ -5812,6 +5812,13 @@ async fn generate_shared_by_me_thumbnail(
 
 
 
+fn persist_local_profile_text(storage: &Storage, local_public: &PublicKey, profile: &UserProfile) -> Result<(), String> {
+    storage
+        .save_local_profile_text(local_public, &profile.user_id, &profile.display_name, &profile.bio)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 fn load_profile_store(
     data_dir: &std::path::Path,
     local_public: PublicKey,
@@ -12071,10 +12078,7 @@ impl IcedChat {
             AppMessage::SaveProfile => {
                 let profile = self.profile_store.profile();
                 if let Some(storage) = self.storage.as_ref() {
-                    if let Err(error) = storage.save_local_profile_text(
-                        &self.local_public, &profile.user_id,
-                        &profile.display_name, &profile.bio,
-                    ) {
+                    if let Err(error) = persist_local_profile_text(storage, &self.local_public, profile) {
                         tracing::error!(%error, "failed to persist local profile text");
                     }
                 }
@@ -18547,6 +18551,42 @@ fn format_file_size(bytes: u64) -> String {
 mod tests {
     use super::*;
     use boru_core::call::manager::{CallEndReason, CallError};
+
+    #[test]
+    fn save_profile_path_survives_storage_reopen_and_startup_hydration() {
+        let dir = tempfile::tempdir().unwrap();
+        let local_public = SecretKey::generate().public();
+        {
+            let storage = Storage::open(dir.path()).unwrap();
+            let mut profile_store = UserProfileStore::empty_at(dir.path(), local_public);
+            profile_store.profile_mut().display_name = "Restarted Ada".into();
+            profile_store.profile_mut().bio = "available after restart".into();
+            persist_local_profile_text(&storage, &local_public, profile_store.profile()).unwrap();
+        }
+        let storage = Storage::open(dir.path()).unwrap();
+        let hydrated = load_profile_store(dir.path(), local_public, Some(&storage));
+        assert_eq!(hydrated.profile().display_name, "Restarted Ada");
+        assert_eq!(hydrated.profile().bio, "available after restart");
+    }
+
+    #[test]
+    fn save_profile_update_handler_persists_edited_text_for_startup() {
+        let (_runtime, mut app, local_public, _peer) = build_join_request_test_app();
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        app.storage = Some(storage);
+        app.profile_store = UserProfileStore::empty_at(dir.path(), local_public);
+        // Edit the model as the profile controls do, then dispatch the real save message.
+        app.profile_store.profile_mut().display_name = "Restarted Ada".into();
+        app.profile_store.profile_mut().bio = "available after restart".into();
+        let _ = app.update(AppMessage::SaveProfile);
+        app.storage.take();
+
+        let reopened = Storage::open(dir.path()).unwrap();
+        let hydrated = load_profile_store(dir.path(), local_public, Some(&reopened));
+        assert_eq!(hydrated.profile().display_name, "Restarted Ada");
+        assert_eq!(hydrated.profile().bio, "available after restart");
+    }
 
     #[test]
     fn local_profile_store_hydrates_editable_text_from_sqlite() {

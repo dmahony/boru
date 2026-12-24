@@ -98,7 +98,14 @@ async fn start_direct_message(state: State<'_, AppState>, request: PeerCommandRe
     with_runtime(state, move |runtime| {
         let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
         authorize_direct_message(relationship)?;
-        Ok(boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer).to_string())
+        let local = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key");
+        let topic = boru_core::contact::direct_topic(&local, &peer);
+        let mut conversations = runtime.conversations();
+        if !conversations.iter().any(|entry| entry.topic == topic) {
+            conversations.upsert(boru_core::conversations::ConversationEntry::new(topic, peer.to_string(), peer.fmt_short().to_string()));
+            conversations.save_to_sqlite(runtime.storage()).map_err(db_error)?;
+        }
+        Ok(topic.to_string())
     }).await
 }
 
@@ -490,11 +497,12 @@ fn load_messages_page(
             reason: "must be a topic identifier".into(),
         }
     })?;
-    if !runtime
-        .get_app_snapshot()
-        .rooms
-        .iter()
-        .any(|room| room.id == conversation_id)
+    let snapshot = runtime.get_app_snapshot();
+    if !snapshot.rooms.iter().any(|room| room.id == conversation_id)
+        && !snapshot
+            .direct_messages
+            .iter()
+            .any(|direct_message| direct_message.id == conversation_id)
     {
         return Err(bridge::AppError::NotFound {
             entity: "conversation".into(),

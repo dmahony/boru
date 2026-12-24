@@ -162,6 +162,34 @@ async fn sent_message_survives_restart_and_appears_in_room_history() {
 }
 
 #[tokio::test]
+async fn direct_message_command_send_history_survives_runtime_restart() {
+    let mut harness = common::Harness::new().await;
+    let (local, peer) = {
+        let runtime = harness.runtime();
+        let runtime = runtime.as_ref().expect("runtime available");
+        (runtime.endpoint().id(), iroh::SecretKey::generate().public())
+    };
+    harness.add_friend_relationship(peer);
+    let started = harness.invoke(
+        "start_direct_message",
+        serde_json::json!({"request":{"peerId":peer.to_string()}}),
+    ).expect("start direct message IPC");
+    let topic = boru_core::contact::direct_topic(&local, &peer);
+    assert_eq!(started.as_str(), Some(topic.to_string().as_str()));
+
+    let request = serde_json::json!({"args":{"request":{"idempotencyKey":"dm-restart-send","conversationId":topic.as_bytes().to_vec(),"text":"direct message survives restart","threadTarget":null}}});
+    harness.invoke("send_message", request).expect("send direct message IPC");
+
+    for phase in ["before", "after"] {
+        let bootstrap = harness.invoke("get_bootstrap", serde_json::json!({})).unwrap();
+        assert!(bootstrap["direct_messages"].as_array().unwrap().iter().any(|item| item["id"] == topic.to_string()), "{phase}: direct thread absent: {bootstrap}");
+        let page = harness.invoke("get_messages_page", serde_json::json!({"conversationId":topic.to_string(),"cursor":null,"limit":50,"requestId":format!("dm-{phase}")})).unwrap();
+        assert!(page["items"].as_array().unwrap().iter().any(|item| item["body"] == "direct message survives restart"), "{phase}: direct history absent: {page}");
+        if phase == "before" { harness.restart().await; }
+    }
+}
+
+#[tokio::test]
 async fn mark_read_returns_prior_count_and_room_reads_remain_clear() {
     let harness = common::Harness::new().await;
     let previous = harness.invoke("mark_read", serde_json::json!({"request":{"conversationId":vec![0xA1;32]}})).unwrap();

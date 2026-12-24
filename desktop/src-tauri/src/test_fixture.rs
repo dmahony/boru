@@ -54,6 +54,20 @@ impl TestApp {
         self.state.runtime.lock().expect("runtime lock")
     }
 
+    pub(crate) fn add_friend_relationship(&self, peer: iroh::PublicKey) {
+        let runtime = self.runtime();
+        let runtime = runtime.as_ref().expect("runtime available");
+        let mut friends = boru_core::friends::FriendsStore::load_from_sqlite(
+            runtime.storage(),
+            self._dir.path(),
+        );
+        friends.set_relationship(
+            boru_core::friends::FriendId::from_public_key(peer),
+            boru_core::friends::FriendRelationship::Friends,
+        );
+        friends.save_to_sqlite(runtime.storage()).expect("persist fixture Friends relationship");
+    }
+
     /// Stop and restart the runtime against the same profile without reseeding.
     pub(crate) async fn restart(&mut self) {
         let runtime = self

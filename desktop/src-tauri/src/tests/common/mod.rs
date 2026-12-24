@@ -44,6 +44,11 @@ impl Harness {
         self._fixture.runtime()
     }
 
+    pub(crate) fn add_friend_relationship(&self, peer: iroh::PublicKey) {
+        self._fixture.add_friend_relationship(peer);
+    }
+
+    /// Invoke a registered command through Tauri's actual IPC dispatch.
     pub(crate) fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
         self.invoke_raw(command, tauri::ipc::InvokeBody::Json(args))
     }
