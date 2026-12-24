@@ -1,7 +1,7 @@
 //! Schema and managed migrations for the relational store.
 //!
 //! Owns the SQLite connection construction (`open`/`memory`), integrity
-//! checking, crash-state recovery, and the versioned `migrate_v1..v24`
+//! checking, crash-state recovery, and the versioned `migrate_v1..v32`
 //! steps that lift a database to [`super::CURRENT_SCHEMA_VERSION`].
 
 use super::*;
@@ -277,6 +277,7 @@ impl super::Storage {
                 29 => self.migrate_v29(&tx)?,
                 30 => self.migrate_v30(&tx)?,
                 31 => self.migrate_v31(&tx)?,
+                32 => self.migrate_v32(&tx)?,
                 _ => unreachable!("unknown migration version {v}"),
             }
             let now = now_ms();
@@ -1031,13 +1032,62 @@ impl super::Storage {
         Ok(())
     }
     fn migrate_v30(&self, conn: &Connection) -> Result<()> {
-        conn.execute_batch("CREATE TABLE file_library (id TEXT PRIMARY KEY, profile_user_id TEXT NOT NULL, display_name TEXT NOT NULL, description TEXT, content_hash TEXT NOT NULL REFERENCES file_objects(content_hash), size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, storage_mode TEXT NOT NULL CHECK(storage_mode IN ('import','reference')), source_path TEXT, created_at_ms INTEGER NOT NULL, UNIQUE(profile_user_id, content_hash));")
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS file_library (id TEXT PRIMARY KEY, profile_user_id TEXT NOT NULL, display_name TEXT NOT NULL, description TEXT, content_hash TEXT NOT NULL REFERENCES file_objects(content_hash), size_bytes INTEGER NOT NULL, mime_type TEXT NOT NULL, storage_mode TEXT NOT NULL CHECK(storage_mode IN ('import','reference')), source_path TEXT, created_at_ms INTEGER NOT NULL, UNIQUE(profile_user_id, content_hash));")
             .std_context("migrate v30 file library")?;
         Ok(())
     }
     fn migrate_v31(&self, conn: &Connection) -> Result<()> {
-        conn.execute_batch("CREATE UNIQUE INDEX file_library_profile_id ON file_library(profile_user_id, id); CREATE TABLE file_library_conversations (profile_user_id TEXT NOT NULL, library_id TEXT NOT NULL, conversation_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, PRIMARY KEY(profile_user_id, library_id, conversation_id), FOREIGN KEY(profile_user_id, library_id) REFERENCES file_library(profile_user_id, id) ON DELETE CASCADE);")
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS file_library (
+                id TEXT PRIMARY KEY,
+                profile_user_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                description TEXT,
+                content_hash TEXT NOT NULL REFERENCES file_objects(content_hash),
+                size_bytes INTEGER NOT NULL,
+                mime_type TEXT NOT NULL,
+                storage_mode TEXT NOT NULL CHECK(storage_mode IN ('import','reference')),
+                source_path TEXT,
+                created_at_ms INTEGER NOT NULL,
+                UNIQUE(profile_user_id, content_hash)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS file_library_profile_id
+                ON file_library(profile_user_id, id);
+            CREATE TABLE IF NOT EXISTS file_library_conversations (
+                profile_user_id TEXT NOT NULL,
+                library_id TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY(profile_user_id, library_id, conversation_id),
+                FOREIGN KEY(profile_user_id, library_id)
+                    REFERENCES file_library(profile_user_id, id) ON DELETE CASCADE
+            );",
+        )
             .std_context("migrate v31 file library conversations")?;
+        Ok(())
+    }
+    /// v32 persists the catalogue request descriptor for executable downloads.
+    /// Existing rows intentionally remain NULL and therefore non-executable.
+    fn migrate_v32(&self, conn: &Connection) -> Result<()> {
+        for (column, definition) in [
+            ("shared_file_id", "TEXT"),
+            ("request_filename", "TEXT"),
+            ("expected_version", "INTEGER"),
+            ("descriptor_size", "INTEGER"),
+            ("descriptor_hash", "TEXT"),
+            ("download_dir", "TEXT"),
+        ] {
+            Self::add_column_if_missing(conn, "downloads", column, definition)?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_downloads_executable_queue
+                ON downloads(state, created_at_ms, id)
+                WHERE shared_file_id IS NOT NULL AND request_filename IS NOT NULL
+                  AND expected_version IS NOT NULL AND descriptor_size IS NOT NULL
+                  AND descriptor_hash IS NOT NULL AND temp_path IS NOT NULL
+                  AND destination_path IS NOT NULL;",
+        )
+        .std_context("migrate v32 durable download descriptors")?;
         Ok(())
     }
     /// during repeat sync requests.  Every message id served via SyncResponse

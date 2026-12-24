@@ -39,6 +39,113 @@ use crate::download_limits::{
 };
 use crate::storage::Storage;
 
+/// Execute one durable download after the caller has resolved its persisted
+/// peer identity to a live endpoint. Authorization is always requested anew;
+/// callers must not retain a signed descriptor across pause or restart.
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_download(
+    storage: &Storage,
+    endpoint: &iroh::Endpoint,
+    blob_store: &iroh_blobs::api::Store,
+    local_pk: &iroh::PublicKey,
+    download_id: i64,
+    request: crate::file_access_protocol::FileAccessRequest,
+    providers: Vec<iroh::PublicKey>,
+    temp_path: std::path::PathBuf,
+    destination_path: std::path::PathBuf,
+    limiter: &DownloadLimiter,
+    cancel_flag: Arc<AtomicBool>,
+    config: crate::blob_transfer::BlobTransferConfig,
+    on_progress: impl FnMut(crate::blob_transfer::BlobTransferProgress),
+) -> Result<()> {
+    let row = storage
+        .run_blocking("download_manager.get_download_for_execution", move |s| {
+            s.get_download(download_id)
+        })
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("download {download_id} not found"))?;
+    let peer: iroh::PublicKey = row
+        .remote_peer
+        .parse()
+        .map_err(|e| anyhow::anyhow!("invalid persisted download peer: {e}"))?;
+    let expected_hash = hex::decode(&row.content_hash)
+        .map_err(|e| anyhow::anyhow!("invalid persisted content hash: {e}"))?;
+    let expected_hash: [u8; 32] = expected_hash
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("persisted content hash is not 32 bytes"))?;
+    if request.expected_content_hash != expected_hash || request.expected_size != row.total_bytes {
+        anyhow::bail!("download request does not match persisted hash and size");
+    }
+    if request.filename.is_empty() || request.shared_file_id.is_empty() {
+        anyhow::bail!("download request is missing catalogue identity");
+    }
+
+    let storage_for_state = storage.clone();
+    storage_for_state
+        .run_blocking("download_manager.set_requesting_permission", move |s| {
+            s.update_download_progress(download_id, row.bytes_downloaded, "requesting_permission")
+        })
+        .await?;
+
+    let transfer_result = crate::blob_transfer::request_and_transfer_blob(
+        endpoint,
+        peer,
+        providers,
+        blob_store,
+        &request,
+        temp_path.clone(),
+        storage,
+        download_id,
+        local_pk,
+        request.expected_size,
+        limiter,
+        cancel_flag.clone(),
+        config,
+        on_progress,
+    )
+    .await;
+
+    match transfer_result {
+        Ok(verified_temp) => {
+            let expected_hash = hex::encode(expected_hash);
+            let storage_for_install = storage.clone();
+            storage_for_install
+                .run_blocking("download_manager.verify_install_complete", move |s| {
+                    crate::download::verify_install_and_complete(
+                        s,
+                        download_id,
+                        verified_temp,
+                        destination_path,
+                        request.expected_size,
+                        &expected_hash,
+                    )
+                    .map(|_| ())
+                    .map_err(|e| n0_error::anyerr!("install verified download: {e:#}"))
+                })
+                .await?;
+            Ok(())
+        }
+        Err(error) => {
+            let cancelled = cancel_flag.load(std::sync::atomic::Ordering::Acquire)
+                || storage
+                    .get_download(download_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|download| download.state == "cancelled");
+            if !cancelled {
+                let message = format!("{error:#}");
+                let storage_for_failure = storage.clone();
+                storage_for_failure
+                    .run_blocking("download_manager.fail_download", move |s| {
+                        s.fail_download(download_id, &message, None)
+                    })
+                    .await?;
+            }
+            Err(error)
+        }
+    }
+}
+
 // ── DownloadManager ──────────────────────────────────────────────────────
 
 /// Tick-driven download manager with bounded startup recovery.
