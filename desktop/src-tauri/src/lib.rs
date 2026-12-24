@@ -572,16 +572,27 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
     tauri::async_runtime::spawn_blocking(move || registry.cancel(&owner, &handle)).await.map_err(|_| MediaIpcError::Io)?.map_err(Into::into)
 }
 
+fn should_dispatch_to_stable_launcher(is_supervised_child: bool) -> bool {
+    !is_supervised_child
+}
+
+#[cfg(test)]
+#[test]
+fn stable_launcher_dispatches_only_for_outer_process() {
+    assert!(should_dispatch_to_stable_launcher(false));
+    assert!(!should_dispatch_to_stable_launcher(true));
+}
+
 pub fn run() {
     #[cfg(target_os = "macos")]
-    if !update_supervisor::is_supervised_child() {
+    if should_dispatch_to_stable_launcher(update_supervisor::is_supervised_child()) {
         if let Err(error) = update_supervisor::run_macos_launcher() {
             eprintln!("Boru stable launcher failed: {error}");
         }
         return;
     }
     #[cfg(target_os = "windows")]
-    if !update_supervisor::is_supervised_child() {
+    if should_dispatch_to_stable_launcher(update_supervisor::is_supervised_child()) {
         if let Err(error) = update_supervisor::run_windows_launcher() {
             eprintln!("Boru stable launcher failed: {error}");
         }
