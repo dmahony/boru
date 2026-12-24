@@ -33,7 +33,12 @@ use std::{
 };
 use thiserror::Error;
 
+#[cfg(windows)]
+#[path = "update_supervisor_windows.rs"]
+mod windows_launcher;
+
 const CHILD_ENV: &str = "BORU_LAUNCHER_CHILD";
+#[cfg(unix)]
 const SOCKET_ENV: &str = "BORU_LAUNCHER_HEALTH_SOCKET";
 const CHALLENGE_ENV: &str = "BORU_LAUNCHER_HEALTH_CHALLENGE";
 const ACTIVATION_FILE: &str = "update-activation.json";
@@ -167,7 +172,17 @@ pub fn notify_app_ready() -> Result<(), SupervisorError> {
     result
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn notify_app_ready() -> Result<(), SupervisorError> {
+    windows_launcher::notify()
+}
+
+#[cfg(windows)]
+pub fn run_windows_launcher() -> Result<(), SupervisorError> {
+    windows_launcher::run()
+}
+
+#[cfg(all(not(unix), not(windows)))]
 pub fn notify_app_ready() -> Result<(), SupervisorError> {
     if is_supervised_child() {
         Err(SupervisorError::HealthRejected)

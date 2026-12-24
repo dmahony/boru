@@ -580,6 +580,13 @@ pub fn run() {
         }
         return;
     }
+    #[cfg(target_os = "windows")]
+    if !update_supervisor::is_supervised_child() {
+        if let Err(error) = update_supervisor::run_windows_launcher() {
+            eprintln!("Boru stable launcher failed: {error}");
+        }
+        return;
+    }
     run_tauri_app();
 }
 
