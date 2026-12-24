@@ -5,6 +5,8 @@
 //! health with `confirm_health` after startup. Until then every recovery path
 //! selects the prior slot; installer success is not an acknowledgement.
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
 use std::{
     fs,
     io::{self, Write},
@@ -401,12 +403,50 @@ fn persist(path: &Path, state: &ActivationState) -> Result<(), ActivationError> 
         return Err(error.into());
     }
     drop(file);
-    if let Err(error) = fs::rename(&tmp, path) {
+    if let Err(error) = replace_file_durably(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(error.into());
     }
+    // Windows uses MoveFileExW's write-through flag; Unix syncs the parent
+    // directory after replacement.
+    #[cfg(unix)]
     fs::File::open(parent)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn replace_file_durably(source: &Path, target: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let source: Vec<u16> = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let target: Vec<u16> = target
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            target.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn replace_file_durably(source: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(source, target)
 }
 
 #[cfg(test)]
