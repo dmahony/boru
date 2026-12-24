@@ -9,12 +9,13 @@ vi.mock("./subscriptions", () => ({ appSubscriptions: { subscribe, resync: vi.fn
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 import { App } from "./main";
+import { onboardingStore } from "./onboardingStore";
 
 const snapshot = { snapshot: { schema_version: 1, identity: { id: "endpoint-public-id", display_name: "Alice" }, rooms: [], active_profile: null, direct_messages: [], unread: [], activity: [], network_health: null, transfers: [] }, cursor: { epoch: "e", revision: 0 } };
 
 describe("startup identity routing", () => {
   afterEach(() => cleanup());
-  beforeEach(() => { invoke.mockReset(); subscribe.mockClear(); });
+  beforeEach(() => { invoke.mockReset(); subscribe.mockClear(); onboardingStore.reset(); });
 
   it("routes a missing identity to onboarding without creating one", async () => {
     invoke.mockResolvedValue({ state: "no_identity", endpointId: null, displayName: null });
@@ -47,11 +48,14 @@ describe("startup identity routing", () => {
   it("creates a new identity from the onboarding flow without requiring network services", async () => {
     const originalError = console.error;
     const logged: unknown[][] = [];
+    const ipcResponses: unknown[] = [];
     const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => { logged.push(args); });
     invoke.mockImplementation(async (command: string) => {
-      if (command === "get_startup_state") return { state: "no_identity", endpointId: null, displayName: null };
-      if (command === "create_identity") return "new-public-id";
-      return snapshot;
+      const response = command === "get_startup_state"
+        ? { state: "no_identity", endpointId: null, displayName: null }
+        : command === "create_identity" ? "new-public-id" : snapshot;
+      ipcResponses.push(response);
+      return response;
     });
     render(<App />);
     await screen.findByRole("heading", { name: "Welcome to Boru" });
@@ -61,8 +65,13 @@ describe("startup identity routing", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("create_identity", { displayName: "Offline Alice" }));
     await screen.findByText("Chats");
     expect(invoke.mock.calls.some(([command]) => String(command).match(/network|connect|join/i))).toBe(false);
-    expect(document.documentElement.innerHTML).not.toMatch(/secret[_ -]?key|private[_ -]?key|seed phrase/i);
-    expect(logged.flat().join(" ")).not.toMatch(/secret[_ -]?key|private[_ -]?key|seed phrase/i);
+    const secretPattern = /secret[_ -]?key|private[_ -]?key|seed phrase|mnemonic|secretKey|privateKey/i;
+    // Public endpoint identifiers may be rendered; private identity material must
+    // never be returned by IPC, copied into DOM state, or logged by the frontend.
+    expect(JSON.stringify(ipcResponses)).not.toMatch(secretPattern);
+    expect(document.documentElement.outerHTML).not.toMatch(secretPattern);
+    expect(JSON.stringify({ ...document.documentElement.dataset, ...document.body.dataset })).not.toMatch(secretPattern);
+    expect(logged.flat().join(" ")).not.toMatch(secretPattern);
     errorSpy.mockRestore();
     expect(console.error).toBe(originalError);
   });
