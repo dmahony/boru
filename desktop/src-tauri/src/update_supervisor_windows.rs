@@ -190,10 +190,7 @@ pub(super) fn run() -> Result<(), SupervisorError> {
 
     loop {
         let pending = pending_challenge(&journal)?;
-        let slot = pending
-            .as_ref()
-            .map(|challenge| challenge.slot().to_owned())
-            .unwrap_or_else(|| journal.state().known_good.clone());
+        let slot = selected_slot(&journal, pending.as_ref());
         let target = if slot == INSTALLED_SLOT {
             installed_executable.clone()
         } else {
@@ -397,6 +394,12 @@ fn notify_once() -> Result<(), SupervisorError> {
     }
     env::remove_var(CHALLENGE_ENV);
     Ok(())
+}
+
+fn selected_slot(journal: &ActivationJournal, pending: Option<&HealthChallenge>) -> String {
+    pending
+        .map(|challenge| challenge.slot().to_owned())
+        .unwrap_or_else(|| journal.state().known_good.clone())
 }
 
 fn pending_challenge(
@@ -1145,6 +1148,38 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_journal_selects_only_known_good_and_pending_candidate_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let durable = challenge("candidate-a");
+        let mut journal = pending_journal(dir.path(), &durable);
+
+        assert_eq!(selected_slot(&journal, Some(&durable)), durable.slot());
+
+        // A restart before AppReady confirmation must discard pending intent;
+        // launcher selection then falls back to the installed known-good slot.
+        journal.recover().unwrap();
+        assert_eq!(journal.state().phase, Phase::RolledBack);
+        assert_eq!(journal.state().known_good, INSTALLED_SLOT);
+        assert!(pending_challenge(&journal).unwrap().is_none());
+        assert_eq!(selected_slot(&journal, None), INSTALLED_SLOT);
+    }
+
+    #[test]
+    fn rollback_after_missing_or_mismatched_ack_keeps_known_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let durable = challenge("candidate-a");
+        let mut journal = pending_journal(dir.path(), &durable);
+        assert!(matches!(
+            confirm_after_validated_message(&mut journal, None),
+            Err(SupervisorError::ChallengeMismatch)
+        ));
+        journal.recover().unwrap();
+        assert_eq!(journal.state().phase, Phase::RolledBack);
+        assert_eq!(journal.state().known_good, INSTALLED_SLOT);
+        assert!(journal.state().candidate.is_none());
+    }
+
+    #[test]
     fn exact_journal_challenge_confirms_only_after_child_message_validation() {
         let dir = tempfile::tempdir().unwrap();
         let durable = challenge("candidate-a");
@@ -1165,6 +1200,7 @@ mod tests {
         confirm_after_validated_message(&mut journal, received).unwrap();
         assert_eq!(journal.state().phase, Phase::Confirmed);
         assert_eq!(journal.state().known_good, durable.slot());
+        assert_eq!(selected_slot(&journal, None), durable.slot());
         assert!(journal.state().candidate.is_none());
         write_exact(
             pipe.handle.raw(),
