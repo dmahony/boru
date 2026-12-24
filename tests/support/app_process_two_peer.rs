@@ -21,6 +21,21 @@ pub trait TwoPeerMcpClientExt {
         limit: u64,
     ) -> Result<Value, String>;
     fn download_status(&self, download_id: i64) -> Result<Value, String>;
+    fn iced_state(&self) -> Result<Value, String>;
+    fn friend_status(&self) -> Result<Value, String>;
+    fn dm_status(&self, peer_id: &str, limit: u64) -> Result<Value, String>;
+    fn mailbox_status(&self) -> Result<Value, String>;
+    fn share_tunnel(
+        &self,
+        peer_id: &str,
+        port: u16,
+        service_name: &str,
+        is_http: bool,
+        key: &str,
+    ) -> Result<Value, String>;
+    fn accept_tunnel_request(&self, tunnel_id: &str, key: &str) -> Result<Value, String>;
+    fn disconnect_received_tunnel(&self, tunnel_id: &str, key: &str) -> Result<Value, String>;
+    fn stop_sharing_tunnel(&self, tunnel_id: &str, key: &str) -> Result<Value, String>;
 }
 
 impl TwoPeerMcpClientExt for McpClient {
@@ -99,6 +114,74 @@ impl TwoPeerMcpClientExt for McpClient {
         self.call(
             "boru_get_download_status",
             json!({"download_id": download_id}),
+        )
+    }
+
+    /// Read-only live Iced snapshot (includes tunnel projections).
+    fn iced_state(&self) -> Result<Value, String> {
+        self.call("boru_get_iced_state", json!({}))
+    }
+
+    /// Read-only persisted friend records (relationship + mailbox key presence).
+    fn friend_status(&self) -> Result<Value, String> {
+        self.call("boru_get_friend_status", json!({}))
+    }
+
+    /// Read-only durable direct-message rows and acknowledgement state for a peer.
+    fn dm_status(&self, peer_id: &str, limit: u64) -> Result<Value, String> {
+        self.call(
+            "boru_get_dm_status",
+            json!({"peer_id": peer_id, "limit": limit}),
+        )
+    }
+
+    /// Read-only durable recipient mailbox store view.
+    fn mailbox_status(&self) -> Result<Value, String> {
+        self.call("boru_get_mailbox_status", json!({}))
+    }
+
+    /// Queue the normal share-local-service tunnel flow for a friend.
+    fn share_tunnel(
+        &self,
+        peer_id: &str,
+        port: u16,
+        service_name: &str,
+        is_http: bool,
+        key: &str,
+    ) -> Result<Value, String> {
+        self.action(
+            json!({
+                "command": "test_share_tunnel",
+                "peer_id": peer_id,
+                "port": port,
+                "service_name": service_name,
+                "is_http": is_http
+            }),
+            key,
+        )
+    }
+
+    /// Accept a received tunnel request (binds the loopback listener).
+    fn accept_tunnel_request(&self, tunnel_id: &str, key: &str) -> Result<Value, String> {
+        self.action(
+            json!({"command": "test_accept_tunnel_request", "tunnel_id": tunnel_id}),
+            key,
+        )
+    }
+
+    /// Disconnect a received tunnel listener.
+    fn disconnect_received_tunnel(&self, tunnel_id: &str, key: &str) -> Result<Value, String> {
+        self.action(
+            json!({"command": "test_disconnect_received_tunnel", "tunnel_id": tunnel_id}),
+            key,
+        )
+    }
+
+    /// Revoke and terminate an owned tunnel.
+    fn stop_sharing_tunnel(&self, tunnel_id: &str, key: &str) -> Result<Value, String> {
+        self.action(
+            json!({"command": "test_stop_sharing_tunnel", "tunnel_id": tunnel_id}),
+            key,
         )
     }
 }
