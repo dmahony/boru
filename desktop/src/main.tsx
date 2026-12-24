@@ -10,7 +10,7 @@ import { t } from "./i18n";
 import { Toaster } from "./components/ui";
 import { BoruErrorBoundary, ErrorToast } from "./errors";
 import { onboardingStore, useOnboardingStore } from "./onboardingStore";
-import { exitOnboarding } from "./onboardingFlow";
+import { exitOnboarding, onboardingFlow } from "./onboardingFlow";
 import { MediaTransferError, readMediaBlob, saveMediaDownload, uploadMedia } from "./media-client";
 import { runRealMediaBenchmark } from "./media-benchmark";
 import { joinTicketErrorMessage, JOIN_TICKET_COPY, validateJoinTicket } from "./join-ticket";
@@ -147,7 +147,8 @@ export function JoinTicketForm({ onExit = () => window.close() }: { onExit?: () 
     setBusy(true);
     try {
       await invoke("join_ticket", { ticket: validation.ticket });
-      onboardingStore.setTicket("");
+      onboardingStore.setValidation("join-ticket", "valid");
+      onboardingStore.navigate("alias");
       appSubscriptions.resync();
     } catch (cause) { setError(joinTicketErrorMessage(cause)); }
     finally { setBusy(false); }
@@ -222,6 +223,7 @@ function BenchmarkPanel() {
 function WorkspaceApp({ onExit = () => window.close() }: { onExit?: () => void } = {}) {
   const [state, setState] = useState<SnapshotState>();
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
+  const onboardingStep = useOnboardingStore(value => value.finished ? null : value.step);
   const [section, setSection] = useState<"chats" | "media" | "settings">("chats");
   const endpointId = state?.snapshot?.identity?.id ?? null;
   useEffect(() => appSubscriptions.subscribe(setState), []);
@@ -231,6 +233,9 @@ function WorkspaceApp({ onExit = () => window.close() }: { onExit?: () => void }
     document.addEventListener("visibilitychange", resume);
     return () => { window.removeEventListener("focus", resume); document.removeEventListener("visibilitychange", resume); };
   }, []);
+  if (onboardingStep === "join-ticket") return <main className="identity-screen"><section className="identity-card"><JoinTicketForm onExit={onExit} /><button className="secondary" onClick={() => { onboardingStore.setValidation("join-ticket", "valid"); onboardingStore.navigate("alias"); }}>Skip for now</button></section></main>;
+  if (onboardingStep === "alias") return <main className="identity-screen"><section className="identity-card"><AliasSetup onExit={onExit} onContinue={() => onboardingStore.navigate("privacy")} /><button className="secondary" onClick={() => onboardingStore.navigate("join-ticket")}>Back</button></section></main>;
+  if (onboardingStep === "privacy") return <PrivacyInformation onContinue={() => { onboardingStore.acknowledgePrivacy(true); onboardingStore.setValidation("privacy", "valid"); onboardingFlow.complete(); }} onExit={onExit} />;
   if (state && !state.snapshot.identity && !privacyAcknowledged) {
     return <PrivacyInformation onContinue={() => setPrivacyAcknowledged(true)} onExit={onExit} />;
   }

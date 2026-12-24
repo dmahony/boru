@@ -40,8 +40,10 @@ describe("startup identity routing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open profile" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("select_identity", { endpointId: "endpoint-public-id" }));
     await waitFor(() => expect(subscribe).toHaveBeenCalled());
-    expect(await screen.findByText("Chats")).toBeTruthy();
-    expect(screen.getByLabelText("Endpoint ID").textContent).toBe("endpoint-public-id");
+    expect(await screen.findByRole("heading", { name: "Join a room" })).toBeTruthy();
+    expect(screen.getByLabelText("Room ticket")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    expect(await screen.findByRole("heading", { name: "Choose your alias" })).toBeTruthy();
   });
 
   it("creates an identity only after the explicit confirmation step", async () => {

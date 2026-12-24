@@ -4,7 +4,7 @@ import { exitOnboarding } from "./onboardingFlow";
 import { ALIAS_ERROR_COPY, aliasErrorCode, normalizeAlias, onboardingStore, useOnboardingStore, validateAlias, type AliasErrorCode } from "./onboardingStore";
 export { normalizeAlias, validateAlias } from "./onboardingStore";
 
-export function AliasSetup({ onExit = () => {} }: { onExit?: () => void } = {}) {
+export function AliasSetup({ onExit = () => {}, onContinue }: { onExit?: () => void; onContinue?: () => void } = {}) {
   const input = useOnboardingStore(state => state.alias);
   const [error, setError] = useState<AliasErrorCode | null>(null);
   const [saved, setSaved] = useState(false);
@@ -26,7 +26,7 @@ export function AliasSetup({ onExit = () => {} }: { onExit?: () => void } = {}) 
     setBusy(true); setError(null);
     try {
       await invoke<string>("set_alias", { alias });
-      onboardingStore.setAlias(alias); setSaved(true);
+      onboardingStore.setAlias(alias); onboardingStore.setValidation("alias", "valid"); setSaved(true); onContinue?.();
     } catch (cause) {
       // Only stable, allow-listed backend codes are rendered; raw IPC errors may contain sensitive details.
       setError(aliasErrorCode(cause));
