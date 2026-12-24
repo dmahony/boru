@@ -702,6 +702,33 @@ fn network_stats_footer(dep: &StatusCardDependency) -> iced::Element<'static, Ap
         .into()
 }
 
+fn network_live_peer_label(online_peers: usize) -> String {
+    match online_peers {
+        0 => "No live peers (offline)".to_owned(),
+        1 => "1 live peer".to_owned(),
+        count => format!("{count} live peers"),
+    }
+}
+
+#[cfg(test)]
+mod network_location_display_tests {
+    use super::network_live_peer_label;
+
+    #[test]
+    fn live_peer_status_does_not_claim_location_sharing_state() {
+        assert_eq!(network_live_peer_label(0), "No live peers (offline)");
+        assert_eq!(network_live_peer_label(1), "1 live peer");
+        assert_eq!(network_live_peer_label(3), "3 live peers");
+    }
+
+    #[test]
+    fn map_panel_discloses_untracked_location_freshness() {
+        let panel = include_str!("status_card.rs");
+        assert!(panel.contains("Stale/offline location status is not tracked"));
+        assert!(panel.contains("Aggregate-only map · no peer locations shown"));
+    }
+}
+
 fn network_stat_text(count: usize, singular: &str, plural: &str) -> String {
     let key = network_stat_key(count, singular, plural);
     let count = count.to_string();
@@ -815,11 +842,33 @@ fn network_map(
         .height(Length::Fixed(h));
     // Keep the raster separate: embedding it inside SVG can overflow the
     // Windows parser stack. Both layers use the same contain-fitted viewport.
-    let lights = svg(map_lights_handle(dep, width, h))
-        .content_fit(iced::ContentFit::Fill)
+    // Never render individual coordinates or node identities: the source
+    // contains coarse GeoIP points, but aggregate-only is the privacy policy.
+    let summary = Column::new()
+        .push(fonts::type_role_text(
+            TypeRole::SupportingText,
+            network_live_peer_label(dep.network_nodes_online),
+        ))
+        .push(fonts::type_role_text(
+            TypeRole::Metadata,
+            format!("{} countries · {} networks", dep.network_countries, dep.network_networks),
+        ))
+        .push(fonts::type_role_text(
+            TypeRole::Metadata,
+            "Aggregate-only map · no peer locations shown",
+        ))
+        .push(fonts::type_role_text(
+            TypeRole::Metadata,
+            "Stale/offline location status is not tracked",
+        ))
+        .spacing(design_tokens::SPACE_4);
+    let summary = container(summary)
+        .padding(design_tokens::SPACE_8)
+        .align_x(Alignment::End)
+        .align_y(Alignment::End)
         .width(Length::Fixed(width))
         .height(Length::Fixed(h));
-    iced::widget::stack![background, lights].into()
+    iced::widget::stack![background, summary].into()
 }
 
 fn map_lights_handle(dep: &StatusCardDependency, width: f32, height: f32) -> svg::Handle {
