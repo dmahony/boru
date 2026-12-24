@@ -1066,6 +1066,35 @@ impl DesktopRuntime {
         crate::conversations::ConversationStore::load_from_sqlite(&self.storage, &self.data_dir)
     }
 
+    /// Pause a durable download. The storage transition is authoritative; invalid or terminal IDs return an error.
+    pub fn pause_file_download(&self, id: i64) -> Result<()> {
+        self.storage.pause_download(id).map_err(|e| anyhow::anyhow!("pause durable download: {e}"))
+    }
+
+    /// Cancel a durable download. Returns an error when it cannot be cancelled.
+    pub fn cancel_file_download(&self, id: i64) -> Result<()> {
+        self.storage.cancel_download(id).map_err(|e| anyhow::anyhow!("cancel durable download: {e}"))
+    }
+
+    /// Retry a paused or failed durable download. A fresh worker attempt revalidates peer authorization and content integrity.
+    pub fn retry_file_download(&self, id: i64) -> Result<()> {
+        let row = self.storage.get_download(id)
+            .map_err(|e| anyhow::anyhow!("read durable download: {e}"))?
+            .ok_or_else(|| anyhow::anyhow!("download not found"))?;
+        anyhow::ensure!(row.state == "paused" || row.state == "failed", "download is not retryable in state {}", row.state);
+        self.storage.resume_download(id).map_err(|e| anyhow::anyhow!("retry durable download: {e}"))
+    }
+
+    /// Return the authoritative persisted download row, including progress and terminal outcome.
+    pub fn file_download(&self, id: i64) -> Result<Option<crate::storage::Download>> {
+        self.storage.get_download(id).map_err(|e| anyhow::anyhow!("read durable download: {e}"))
+    }
+
+    /// Return all persisted download rows, oldest first.
+    pub fn file_downloads(&self) -> Result<Vec<crate::storage::Download>> {
+        self.storage.list_downloads().map_err(|e| anyhow::anyhow!("list durable downloads: {e}"))
+    }
+
     /// Read current transfer projection records.
     pub fn transfer_snapshot(&self) -> Vec<crate::transfer_state_projection::TransferRecord> {
         self.transfer_store.snapshot()
@@ -1626,6 +1655,25 @@ pub async fn install_inbox_replay_callbacks(
 #[cfg(test)]
 mod tests {
     use super::{update_room_members, DesktopRuntime};
+
+    #[tokio::test]
+    async fn durable_download_runtime_api_reads_persisted_state_and_rejects_invalid_operations() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        runtime.storage.put_file_object("api-test", 100, "application/octet-stream", "api-test", &[]).unwrap();
+        let id = runtime.storage.create_download("api-test", "peer", 100).unwrap();
+        assert_eq!(runtime.file_download(id).unwrap().unwrap().state, "queued");
+        runtime.pause_file_download(id).unwrap();
+        assert_eq!(runtime.file_download(id).unwrap().unwrap().state, "paused");
+        runtime.retry_file_download(id).unwrap();
+        assert_eq!(runtime.file_download(id).unwrap().unwrap().state, "resolving_peer");
+        runtime.cancel_file_download(id).unwrap();
+        assert_eq!(runtime.file_download(id).unwrap().unwrap().state, "cancelled");
+        assert_eq!(runtime.file_downloads().unwrap().len(), 1);
+        assert!(runtime.pause_file_download(i64::MAX).is_err());
+        assert!(runtime.retry_file_download(id).is_err());
+        runtime.stop().await.unwrap();
+    }
 
     #[test]
     fn room_members_neighbor_up_increments_count_and_duplicate_is_idempotent() {
