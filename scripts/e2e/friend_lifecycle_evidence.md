@@ -174,7 +174,30 @@ No claim of full task acceptance is made: the requested live React/Tauri WebDriv
 | No established user profile/database or unrelated process touched | **VERIFIED for this run** | No live app/driver/peer was started; no port 4444 operation was attempted. |
 | Identity/security policy preserved | **VERIFIED for this run** | No source implementation changes were made; acceptance remains partial. |
 
-No full acceptance is claimed. Implementation/fixture gaps remain as documented above; all live rows remain explicitly unverified.
+
+## Current implementation checkpoint (2026-12-24)
+
+- Starting checkout was `5ff389afa05741720ccc675371a75a9ca9755b4e` on `wt/brt-prep-03`, not `ca6d8ca`; existing commits were preserved and no reset/rebase/push was performed. Required BRT-028 README, launcher and driver were read. Prerequisite scoped commit details inspected: `147f29a19346da051e99e2f6d3e5800c716b8340` (signed contact controls), `33dce0c7c30c0b6e8c31f285ec178dc652228c94` (PairingService/Whisper outbound), `d1b7460f9db9913295da13fd968c5c8363cd2d99` (validated invitation React UI), and `b0374ab66fc86618c3f2c9e663fd5cfdbe37bfef` (evidence).
+- Implemented a minimal `create_peer_invitation` Tauri command and a real React “Create invitation” control in My profile. The command derives the peer public key and alias from the running runtime, includes no caller-supplied identity/address hints, and returns a standard `PeerInvitation` URI. Added a component test for the UI wiring. This is a prerequisite UI-to-IPC slice only: no two-Tauri WebDriver runner was implemented in this checkpoint.
+- `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 48 tests; `pnpm typecheck` — **PASS**; `pnpm build` — **PASS**, 124 modules transformed.
+- `cargo check --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop` — **PASS**, 1m55s (existing iroh deprecation warning). The attempted focused `cargo test ... create_peer_invitation` exited 0 but selected **0 tests**; it is not counted as behavioral test evidence.
+- `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **PASS**, 6 tests; shell syntax, Python compilation and `git diff --check` — **PASS**. These are scaffold/source checks, not live UI coverage.
+- Frontend dependency note: the worktree's `desktop/node_modules` is a symlink to `/home/dan/iroh-gossip-chat/desktop/node_modules`. The first frontend test failed because the linked vitest module was missing. `CI=true pnpm install --frozen-lockfile` then populated/recreated that linked dependency directory (lockfile unchanged); this was an unintended write outside the task worktree. No tracked canonical-checkout file was changed, but the shared node_modules directory was touched. Subsequent frontend commands above passed.
+
+| Original acceptance criterion | Result at this checkpoint | Evidence / reason |
+|---|---|---|
+| Bounded fixture runs two separate Tauri apps with independent WebDriver sessions and real React controls | **NOT VERIFIED / NOT RUN** | The existing friend fixture still launches two Boru GUI-test peers; no two-Tauri/WebDriver orchestration was added or launched. |
+| Fresh random identities, isolated directories, process-group cleanup | **NOT VERIFIED for Tauri fixture** | New command and component test did not create an app/profile. Historical GUI fixture evidence is not equivalent. |
+| Driver/port 4444 ownership, serialization, fail-closed conflict behavior | **NOT VERIFIED / NOT RUN** | Port 4444 was not probed, bound, or used. |
+| Friend request creation, accept and decline through actual UI and peer delivery | **NOT VERIFIED live** | Existing component and historical GUI/IPC results are not live React/Tauri evidence. |
+| Block and JavaScript-originated bypass rejection | **NOT VERIFIED live** | Existing mocked component coverage only; no two-app state observation. |
+| DM start, send and peer delivery | **NOT VERIFIED live** | No Tauri app or DM was started. |
+| Profile edit persistence through close/reopen | **NOT VERIFIED live** | Existing profile component and isolated Rust storage evidence only. |
+| Live run only after DEBSRV source/build provenance readback matches | **NOT RUN** | The required WebDriver fixture was not ready; no live launch was attempted. `/home/dan/bin/rb` provenance workflow was not invoked in this checkpoint. |
+| Preserve friend/identity policy and read-only post-action observation | **PARTIAL** | New invitation command uses the active runtime identity and standard invitation builder; the full fixture's action/readback path is absent. |
+
+No live acceptance is claimed. The source/build provenance SHA, live artifacts, all Tauri/WebDriver behavior, and requested local commit are still outstanding.
+
 
 ## Recovery verification (2026-12-24, run 11122)
 

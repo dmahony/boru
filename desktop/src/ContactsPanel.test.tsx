@@ -91,6 +91,20 @@ describe("ContactsPanel", () => {
     expect(blocked).toBe(true);
   });
 
+  it("creates a runtime-owned invitation through Tauri and displays the returned URI", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "get_contacts" || command === "list_friend_requests" || command === "list_peer_projections") return Promise.resolve([]);
+      if (command === "create_peer_invitation") return Promise.resolve("boru-chat://pair/fresh-runtime-invite");
+      return Promise.resolve("ok");
+    });
+    render(<ContactsPanel ownProfile={{ id: "local", display_name: "Me", description: null }} onStartDm={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "My profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create invitation" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("create_peer_invitation"));
+    expect((await screen.findByLabelText("Generated peer invitation")).getAttribute("value"))
+      .toBe("boru-chat://pair/fresh-runtime-invite");
+  });
+
   it("saves own profile display name via the authorized Tauri command", async () => {
     render(<ContactsPanel ownProfile={{ id: "local", display_name: "Me", description: "Hello" }} onStartDm={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "My profile" }));

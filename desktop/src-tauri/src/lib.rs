@@ -215,7 +215,7 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         send_message,
         mark_read,
         commands::open_room::open_room
-        , friend_request, accept_friend_request, decline_friend_request, block_friend, accept_invitation
+        , friend_request, accept_friend_request, decline_friend_request, block_friend, accept_invitation, create_peer_invitation
     ]
 }
 
@@ -278,6 +278,24 @@ struct FriendRequestIdArgs { request_id: String }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AcceptInvitationArgs { invitation: String }
+
+#[tauri::command]
+async fn create_peer_invitation(state: State<'_, AppState>) -> Result<String, bridge::AppError> {
+    with_runtime(state, |runtime| {
+        let peer_id = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes())
+            .map_err(db_error)?;
+        let display_name = runtime.storage().kv_get("identity_alias_v1")
+            .map_err(db_error)?
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "Boru peer".to_owned());
+        boru_core::peer_invitation::PeerInvitation::builder()
+            .peer_id(peer_id)
+            .display_name(&display_name)
+            .build()
+            .to_uri()
+            .map_err(db_error)
+    }).await
+}
 
 /// Response for [`accept_invitation`].
 ///
