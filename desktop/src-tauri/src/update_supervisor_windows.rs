@@ -176,17 +176,23 @@ impl ChildIdentity {
     }
 }
 
-pub(super) fn run() -> Result<(), SupervisorError> {
+pub(super) fn run(data_dir_override: Option<PathBuf>) -> Result<(), SupervisorError> {
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     let identifier = context.config().identifier.clone();
     drop(context);
-    let data_dir = dirs::data_dir()
-        .ok_or(SupervisorError::DataDirectory)?
-        .join(identifier);
+    let data_dir = if let Some(path) = data_dir_override {
+        path
+    } else {
+        dirs::data_dir()
+            .ok_or(SupervisorError::DataDirectory)?
+            .join(identifier)
+    };
     fs::create_dir_all(&data_dir)?;
     let installed_executable = env::current_exe()?;
     let user_sid = current_user_sid()?;
     let mut journal = ActivationJournal::open(data_dir.join(ACTIVATION_FILE), INSTALLED_SLOT)?;
+    #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+    let mut stage_trigger = crate::diagnostics_update_test::OneShotStageTrigger::from_environment();
 
     loop {
         let pending = pending_challenge(&journal)?;
@@ -226,7 +232,16 @@ pub(super) fn run() -> Result<(), SupervisorError> {
         if let Some(challenge) = pending.as_ref() {
             command.env(CHALLENGE_ENV, serde_json::to_string(challenge)?);
         }
-        let mut child = match command.spawn() {
+        #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+        stage_trigger.forward_to(&mut command);
+        let spawn_result = command.spawn();
+        #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+        let staging_child = spawn_result.is_ok() && stage_trigger.consume_after_spawn();
+        #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+        if staging_child {
+            env::remove_var(crate::diagnostics_update_test::STAGE_TRIGGER_ENV);
+        }
+        let mut child = match spawn_result {
             Ok(child) => child,
             Err(error) => {
                 if pending.is_some() {
@@ -264,6 +279,23 @@ pub(super) fn run() -> Result<(), SupervisorError> {
         ) {
             Ok(challenge) => challenge,
             Err(error) => {
+                #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+                if staging_child {
+                    if let Some(status) = child.try_wait()? {
+                        if status.success() {
+                            journal = ActivationJournal::open(
+                                data_dir.join(ACTIVATION_FILE),
+                                INSTALLED_SLOT,
+                            )?;
+                            if pending_challenge(&journal)?.is_some() {
+                                continue;
+                            }
+                            return Err(SupervisorError::ChildExited(
+                                "staging child exited without an activation intent".to_owned(),
+                            ));
+                        }
+                    }
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 journal.reload()?;

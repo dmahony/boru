@@ -179,7 +179,12 @@ pub fn notify_app_ready() -> Result<(), SupervisorError> {
 
 #[cfg(windows)]
 pub fn run_windows_launcher() -> Result<(), SupervisorError> {
-    windows_launcher::run()
+    #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+    let data_dir_override = crate::diagnostics_update_test::launcher_data_dir_override()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    #[cfg(not(all(feature = "diagnostics-test", debug_assertions)))]
+    let data_dir_override = None;
+    windows_launcher::run(data_dir_override)
 }
 
 #[cfg(all(not(unix), not(windows)))]
@@ -208,6 +213,12 @@ pub fn stage_signed_update(
 
     let digest = staged.bundle_digest();
     let candidate = VerifiedCandidate::from_staged(digest.clone(), staged)?;
+    #[cfg(windows)]
+    {
+        let _ = app_bundle_name;
+        update_bundle::materialize_windows_candidate(&candidate, data_dir)?;
+    }
+    #[cfg(not(windows))]
     update_bundle::materialize_verified_candidate(&candidate, data_dir, app_bundle_name)?;
 
     let mut journal = ActivationJournal::open(data_dir.join(ACTIVATION_FILE), INSTALLED_SLOT)?;
@@ -713,11 +724,10 @@ mod tests {
             Duration::from_secs(3),
         )
         .unwrap();
-        fs::write(
-            env::var_os("BORU_SUPERVISOR_READY_FILE").unwrap(),
-            child.id().to_string(),
-        )
-        .unwrap();
+        let ready_path = PathBuf::from(env::var_os("BORU_SUPERVISOR_READY_FILE").unwrap());
+        let temporary_ready_path = ready_path.with_extension("tmp");
+        fs::write(&temporary_ready_path, child.id().to_string()).unwrap();
+        fs::rename(temporary_ready_path, ready_path).unwrap();
         if !pre_ack {
             stream.write_all(&[HEALTH_ACK_BYTE]).unwrap();
         }
