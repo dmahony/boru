@@ -1126,45 +1126,74 @@ mod tests {
     #[test]
     fn reducer_receipt_wins_over_late_timeout_and_allows_failed_ack() {
         let mut facts = DeliveryFacts::default();
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::StartAttempt { generation: 1 }));
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::Failed {
-            generation: 1,
-            code: "timeout".into(),
-        }));
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::StartAttempt { generation: 1 }
+        ));
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Failed {
+                generation: 1,
+                code: "timeout".into(),
+            }
+        ));
         assert_eq!(facts.phase, DeliveryPhase::Failed);
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::Receipt { generation: 1 }));
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Receipt { generation: 1 }
+        ));
         assert_eq!(facts.phase, DeliveryPhase::Delivered);
-        assert!(!reduce_delivery(&mut facts, DeliveryEvent::Timeout { generation: 1 }));
+        assert!(!reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Timeout { generation: 1 }
+        ));
         assert_eq!(facts.label(), "Delivered");
     }
 
     #[test]
     fn reducer_ignores_stale_generation_and_is_idempotent() {
         let mut facts = DeliveryFacts::default();
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::StartAttempt { generation: 2 }));
-        assert!(!reduce_delivery(&mut facts, DeliveryEvent::Timeout { generation: 1 }));
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::StartAttempt { generation: 2 }
+        ));
+        assert!(!reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Timeout { generation: 1 }
+        ));
         assert_eq!(facts.phase, DeliveryPhase::Sending);
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::Published { generation: 2 }));
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::Published { generation: 2 }));
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Published { generation: 2 }
+        ));
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Published { generation: 2 }
+        ));
         assert!(facts.publication_observed);
     }
 
     #[test]
     fn reducer_retry_after_failure_preserves_reason_and_attempt_generation() {
         let mut facts = DeliveryFacts::default();
-        reduce_delivery(&mut facts, DeliveryEvent::Failed {
-            generation: 3,
-            code: "offline".into(),
-        });
-        assert!(reduce_delivery(&mut facts, DeliveryEvent::Retry {
-            generation: 4,
-            reason: QueuedReason::Retry,
-        }));
+        reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Failed {
+                generation: 3,
+                code: "offline".into(),
+            },
+        );
+        assert!(reduce_delivery(
+            &mut facts,
+            DeliveryEvent::Retry {
+                generation: 4,
+                reason: QueuedReason::Retry,
+            }
+        ));
         assert_eq!(facts.phase, DeliveryPhase::Queued);
         assert_eq!(facts.queued_reason, QueuedReason::Retry);
         assert_eq!(facts.generation, 4);
     }
-
 
     #[test]
     fn update_delivery_state_valid_transition() {

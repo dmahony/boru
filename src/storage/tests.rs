@@ -28,21 +28,52 @@ fn text_send_command_binding_survives_storage_reopen() {
     let event_id = {
         let storage = Storage::open(dir.path()).unwrap();
         let event_id = storage
-            .admit_outgoing_message(&topic, "original", b"stable bytes", "same-command", &request_hash, b"projection")
+            .admit_outgoing_message(
+                &topic,
+                "original",
+                b"stable bytes",
+                "same-command",
+                &request_hash,
+                b"projection",
+            )
             .unwrap();
-        storage.update_outgoing_delivery_state(event_id, "sent").unwrap();
-        assert_eq!(storage.pending_text_send_projections().unwrap(), vec![(event_id, b"projection".to_vec())]);
+        storage
+            .update_outgoing_delivery_state(event_id, "sent")
+            .unwrap();
+        assert_eq!(
+            storage.pending_text_send_projections().unwrap(),
+            vec![(event_id, b"projection".to_vec())]
+        );
         event_id
     };
 
     let storage = Storage::open(dir.path()).unwrap();
-    assert_eq!(storage.pending_text_send_projections().unwrap(), vec![(event_id, b"projection".to_vec())]);
+    assert_eq!(
+        storage.pending_text_send_projections().unwrap(),
+        vec![(event_id, b"projection".to_vec())]
+    );
     let repeated_id = storage
-        .admit_outgoing_message(&topic, "new-signature", b"different bytes", "same-command", &request_hash, b"different projection")
+        .admit_outgoing_message(
+            &topic,
+            "new-signature",
+            b"different bytes",
+            "same-command",
+            &request_hash,
+            b"different projection",
+        )
         .unwrap();
     assert_eq!(event_id, repeated_id);
-    assert_eq!(storage.get_outgoing_message(event_id).unwrap().unwrap().signed_bytes, b"stable bytes");
-    storage.mark_text_send_projection_complete(event_id).unwrap();
+    assert_eq!(
+        storage
+            .get_outgoing_message(event_id)
+            .unwrap()
+            .unwrap()
+            .signed_bytes,
+        b"stable bytes"
+    );
+    storage
+        .mark_text_send_projection_complete(event_id)
+        .unwrap();
     assert!(storage.pending_text_send_projections().unwrap().is_empty());
 }
 use crate::mailbox::MailboxIdentity;
@@ -50,7 +81,9 @@ use crate::reactions::ReactionEvent;
 
 #[test]
 fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
-    use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role};
+    use crate::authorization::{
+        AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, Role,
+    };
     use crate::chat_core::protocol::{ManagedRoomInvitationV2, Ticket};
 
     let storage = Storage::memory().unwrap();
@@ -58,9 +91,13 @@ fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
     let recipient = iroh::SecretKey::from_bytes(&[0x72; 32]);
     let topic = crate::proto::TopicId::from_bytes([0x73; 32]);
     let event = AuthorizationEvent::sign(
-        &owner, topic, 1, recipient.public(),
+        &owner,
+        topic,
+        1,
+        recipient.public(),
         AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
+    )
+    .unwrap();
     let invitation = ManagedRoomInvitationV2 {
         version: 2,
         ticket: Ticket::new(topic, Vec::new()),
@@ -69,17 +106,29 @@ fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
         events: vec![event],
     };
 
-    storage.accept_room_authorization_invitation_v2(&invitation).unwrap();
+    storage
+        .accept_room_authorization_invitation_v2(&invitation)
+        .unwrap();
     let (policy, events) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(policy.role_of(&recipient.public()), Some(Role::Member));
     assert_eq!(events, invitation.events);
-    assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("ready"));
+    assert_eq!(
+        storage
+            .room_authorization_status(&topic)
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
 
     let conflicting_owner = iroh::SecretKey::from_bytes(&[0x74; 32]);
     let conflict_event = AuthorizationEvent::sign(
-        &conflicting_owner, topic, 1, recipient.public(),
+        &conflicting_owner,
+        topic,
+        1,
+        recipient.public(),
         AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
+    )
+    .unwrap();
     let conflicting_invitation = ManagedRoomInvitationV2 {
         version: 2,
         ticket: Ticket::new(topic, Vec::new()),
@@ -87,7 +136,9 @@ fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
         recipient: recipient.public(),
         events: vec![conflict_event],
     };
-    assert!(storage.accept_room_authorization_invitation_v2(&conflicting_invitation).is_err());
+    assert!(storage
+        .accept_room_authorization_invitation_v2(&conflicting_invitation)
+        .is_err());
     let (policy_after_rejection, events_after_rejection) =
         storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(policy_after_rejection, policy);
@@ -96,7 +147,9 @@ fn managed_invitation_v2_acceptance_persists_root_policy_and_event_history() {
 
 #[test]
 fn creator_invitation_admission_appends_ordered_owner_signed_history_and_rejects_stale_state() {
-    use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, AuthorizationState, Role};
+    use crate::authorization::{
+        AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, AuthorizationState, Role,
+    };
 
     let storage = Storage::memory().unwrap();
     let owner = iroh::SecretKey::from_bytes(&[0x61; 32]);
@@ -104,16 +157,27 @@ fn creator_invitation_admission_appends_ordered_owner_signed_history_and_rejects
     let topic = crate::proto::TopicId::from_bytes([0x63; 32]);
     let bootstrap = AuthorizationBootstrap::sign(&owner, topic).unwrap();
     let initial = AuthorizationState::new(topic, owner.public());
-    storage.initialize_room_authorization_root(&topic, &bootstrap, &initial).unwrap();
+    storage
+        .initialize_room_authorization_root(&topic, &bootstrap, &initial)
+        .unwrap();
 
     let admission = AuthorizationEvent::sign(
-        &owner, topic, 1, recipient.public(),
+        &owner,
+        topic,
+        1,
+        recipient.public(),
         AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
-    let (updated, events) = storage.issue_room_invitation_admission(&topic, &initial, &admission).unwrap();
+    )
+    .unwrap();
+    let (updated, events) = storage
+        .issue_room_invitation_admission(&topic, &initial, &admission)
+        .unwrap();
     assert_eq!(updated.role_of(&recipient.public()), Some(Role::Member));
     assert_eq!(events, vec![admission.clone()]);
-    assert_eq!(storage.load_room_authorization(&topic).unwrap().unwrap().0, updated);
+    assert_eq!(
+        storage.load_room_authorization(&topic).unwrap().unwrap().0,
+        updated
+    );
 
     // Exercise the actual serialized producer envelope through the same
     // acceptance API used by the recipient's explicit invite acceptance.
@@ -127,20 +191,35 @@ fn creator_invitation_admission_appends_ordered_owner_signed_history_and_rejects
     let encoded = invitation.encode().unwrap();
     let decoded = crate::chat_core::protocol::ManagedRoomInvitationV2::parse(&encoded).unwrap();
     let recipient_storage = Storage::memory().unwrap();
-    recipient_storage.accept_room_authorization_invitation_v2(&decoded).unwrap();
-    let (recipient_policy, recipient_events) = recipient_storage.load_room_authorization(&topic).unwrap().unwrap();
-    assert_eq!(recipient_policy.role_of(&recipient.public()), Some(Role::Member));
+    recipient_storage
+        .accept_room_authorization_invitation_v2(&decoded)
+        .unwrap();
+    let (recipient_policy, recipient_events) = recipient_storage
+        .load_room_authorization(&topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        recipient_policy.role_of(&recipient.public()),
+        Some(Role::Member)
+    );
     assert_eq!(recipient_events, events);
 
     let second_recipient = iroh::SecretKey::from_bytes(&[0x69; 32]);
     let second_admission = AuthorizationEvent::sign(
-        &owner, topic, 2, second_recipient.public(),
+        &owner,
+        topic,
+        2,
+        second_recipient.public(),
         AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
+    )
+    .unwrap();
     let (updated_twice, second_events) = storage
         .issue_room_invitation_admission(&topic, &updated, &second_admission)
         .unwrap();
-    assert_eq!(second_events, vec![admission.clone(), second_admission.clone()]);
+    assert_eq!(
+        second_events,
+        vec![admission.clone(), second_admission.clone()]
+    );
     let second_invitation = crate::chat_core::protocol::ManagedRoomInvitationV2 {
         version: 2,
         ticket: crate::chat_core::protocol::Ticket::new(topic, Vec::new()),
@@ -149,19 +228,34 @@ fn creator_invitation_admission_appends_ordered_owner_signed_history_and_rejects
         events: second_events.clone(),
     };
     let second_encoded = second_invitation.encode().unwrap();
-    let second_decoded = crate::chat_core::protocol::ManagedRoomInvitationV2::parse(&second_encoded).unwrap();
+    let second_decoded =
+        crate::chat_core::protocol::ManagedRoomInvitationV2::parse(&second_encoded).unwrap();
     let second_storage = Storage::memory().unwrap();
-    second_storage.accept_room_authorization_invitation_v2(&second_decoded).unwrap();
-    let (second_policy, accepted_history) = second_storage.load_room_authorization(&topic).unwrap().unwrap();
-    assert_eq!(second_policy.role_of(&second_recipient.public()), Some(Role::Member));
+    second_storage
+        .accept_room_authorization_invitation_v2(&second_decoded)
+        .unwrap();
+    let (second_policy, accepted_history) = second_storage
+        .load_room_authorization(&topic)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        second_policy.role_of(&second_recipient.public()),
+        Some(Role::Member)
+    );
     assert_eq!(accepted_history, second_events);
 
     let next = iroh::SecretKey::from_bytes(&[0x64; 32]);
     let stale_event = AuthorizationEvent::sign(
-        &owner, topic, 1, next.public(),
+        &owner,
+        topic,
+        1,
+        next.public(),
         AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
-    assert!(storage.issue_room_invitation_admission(&topic, &initial, &stale_event).is_err());
+    )
+    .unwrap();
+    assert!(storage
+        .issue_room_invitation_admission(&topic, &initial, &stale_event)
+        .is_err());
     let (persisted, persisted_events) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(persisted, updated_twice);
     assert_eq!(persisted_events, vec![admission, second_admission]);
@@ -169,7 +263,9 @@ fn creator_invitation_admission_appends_ordered_owner_signed_history_and_rejects
 
 #[test]
 fn creator_invitation_admission_cannot_reinvite_banned_or_existing_members() {
-    use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, AuthorizationState, Role};
+    use crate::authorization::{
+        AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, AuthorizationState, Role,
+    };
 
     let storage = Storage::memory().unwrap();
     let owner = iroh::SecretKey::from_bytes(&[0x65; 32]);
@@ -178,28 +274,62 @@ fn creator_invitation_admission_cannot_reinvite_banned_or_existing_members() {
     let topic = crate::proto::TopicId::from_bytes([0x68; 32]);
     let bootstrap = AuthorizationBootstrap::sign(&owner, topic).unwrap();
     let mut initial = AuthorizationState::new(topic, owner.public());
-    initial.admit_member(existing.public(), Role::Member).unwrap();
-    storage.initialize_room_authorization_root(&topic, &bootstrap, &initial).unwrap();
+    initial
+        .admit_member(existing.public(), Role::Member)
+        .unwrap();
+    storage
+        .initialize_room_authorization_root(&topic, &bootstrap, &initial)
+        .unwrap();
 
     let admission = AuthorizationEvent::sign(
-        &owner, topic, 1, recipient.public(), AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
+        &owner,
+        topic,
+        1,
+        recipient.public(),
+        AuthorizationAction::Admit { role: Role::Member },
+    )
+    .unwrap();
     let mut admitted = initial;
     admitted.apply(&admission).unwrap();
-    storage.save_room_authorization(&topic, &admitted, &admission).unwrap();
-    let ban = AuthorizationEvent::sign(&owner, topic, 2, recipient.public(), AuthorizationAction::Ban).unwrap();
+    storage
+        .save_room_authorization(&topic, &admitted, &admission)
+        .unwrap();
+    let ban = AuthorizationEvent::sign(
+        &owner,
+        topic,
+        2,
+        recipient.public(),
+        AuthorizationAction::Ban,
+    )
+    .unwrap();
     let mut banned = admitted;
     banned.apply(&ban).unwrap();
-    storage.save_room_authorization(&topic, &banned, &ban).unwrap();
+    storage
+        .save_room_authorization(&topic, &banned, &ban)
+        .unwrap();
     let attempted_reinvite = AuthorizationEvent::sign(
-        &owner, topic, 3, recipient.public(), AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
-    assert!(storage.issue_room_invitation_admission(&topic, &banned, &attempted_reinvite).is_err());
+        &owner,
+        topic,
+        3,
+        recipient.public(),
+        AuthorizationAction::Admit { role: Role::Member },
+    )
+    .unwrap();
+    assert!(storage
+        .issue_room_invitation_admission(&topic, &banned, &attempted_reinvite)
+        .is_err());
 
     let attempted_existing = AuthorizationEvent::sign(
-        &owner, topic, 3, existing.public(), AuthorizationAction::Admit { role: Role::Member },
-    ).unwrap();
-    assert!(storage.issue_room_invitation_admission(&topic, &banned, &attempted_existing).is_err());
+        &owner,
+        topic,
+        3,
+        existing.public(),
+        AuthorizationAction::Admit { role: Role::Member },
+    )
+    .unwrap();
+    assert!(storage
+        .issue_room_invitation_admission(&topic, &banned, &attempted_existing)
+        .is_err());
     let (persisted, events) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert!(persisted.is_banned(&recipient.public()));
     assert_eq!(persisted.role_of(&existing.public()), Some(Role::Member));
@@ -214,17 +344,13 @@ fn legacy_outbox_import_queues_only_proven_queued_rows() {
     let mut sent = crate::outbox::OutboxEntry::new(42, topic, vec![4, 5, 6]);
     sent.delivery_state = crate::chat_history::DeliveryState::Sent;
 
-    let (admitted, quarantined) = storage
-        .import_legacy_outbox(&[queued, sent])
-        .unwrap();
+    let (admitted, quarantined) = storage.import_legacy_outbox(&[queued, sent]).unwrap();
     assert_eq!((admitted, quarantined), (1, 1));
     assert_eq!(storage.list_pending_outgoing().unwrap().len(), 1);
     assert_eq!(storage.count_delivery_quarantine().unwrap(), 1);
 
     // The migration ledger makes restart/retry idempotent.
-    let again = storage
-        .import_legacy_outbox(&[])
-        .unwrap();
+    let again = storage.import_legacy_outbox(&[]).unwrap();
     assert_eq!(again, (0, 0));
     assert_eq!(storage.list_pending_outgoing().unwrap().len(), 1);
 }
@@ -251,11 +377,16 @@ fn room_authorization_survives_restart_and_keeps_event_order() {
     state.apply(&event).unwrap();
 
     let storage = Storage::memory().unwrap();
-    storage.save_room_authorization(&topic, &state, &event).unwrap();
+    storage
+        .save_room_authorization(&topic, &state, &event)
+        .unwrap();
     let (restored, events) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(restored, state);
     assert_eq!(events, vec![event.clone()]);
-    assert!(!restored.allows(&member.public(), crate::authorization::Permission::PinMessages));
+    assert!(!restored.allows(
+        &member.public(),
+        crate::authorization::Permission::PinMessages
+    ));
 
     let next = crate::authorization::AuthorizationEvent::sign(
         &owner,
@@ -274,17 +405,25 @@ fn room_authorization_survives_restart_and_keeps_event_order() {
             .std_context("install authorization failure trigger")?;
         Ok(())
     }).unwrap();
-    assert!(storage.save_room_authorization(&topic, &next_state, &next).is_err());
+    assert!(storage
+        .save_room_authorization(&topic, &next_state, &next)
+        .is_err());
     let (after_failure, events) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(after_failure, state);
     assert_eq!(events, vec![event.clone()]);
-    storage.with_conn(|conn| {
-        conn.execute_batch("DROP TRIGGER fail_auth_event")
-            .std_context("remove authorization failure trigger")?;
-        Ok(())
-    }).unwrap();
-    storage.save_room_authorization(&topic, &next_state, &next).unwrap();
-    storage.save_room_authorization(&topic, &next_state, &next).unwrap();
+    storage
+        .with_conn(|conn| {
+            conn.execute_batch("DROP TRIGGER fail_auth_event")
+                .std_context("remove authorization failure trigger")?;
+            Ok(())
+        })
+        .unwrap();
+    storage
+        .save_room_authorization(&topic, &next_state, &next)
+        .unwrap();
+    storage
+        .save_room_authorization(&topic, &next_state, &next)
+        .unwrap();
     let conflicting = crate::authorization::AuthorizationEvent::sign(
         &owner,
         topic,
@@ -300,7 +439,10 @@ fn room_authorization_survives_restart_and_keeps_event_order() {
     assert!(storage
         .save_room_authorization(&topic, &conflicting_state, &conflicting)
         .is_err());
-    assert_eq!(storage.load_room_authorization(&topic).unwrap().unwrap(), (next_state, vec![event, next]));
+    assert_eq!(
+        storage.load_room_authorization(&topic).unwrap().unwrap(),
+        (next_state, vec![event, next])
+    );
 }
 
 #[test]
@@ -312,16 +454,34 @@ fn managed_room_bootstrap_requires_pinned_owner_and_persists_classification() {
     let bootstrap = crate::authorization::AuthorizationBootstrap::sign(&owner, topic).unwrap();
 
     assert_eq!(storage.room_authorization_status(&topic).unwrap(), None);
-    assert!(storage.accept_room_authorization_bootstrap(&topic, &bootstrap, other.public()).is_err());
+    assert!(storage
+        .accept_room_authorization_bootstrap(&topic, &bootstrap, other.public())
+        .is_err());
     assert_eq!(storage.room_authorization_status(&topic).unwrap(), None);
-    storage.accept_room_authorization_bootstrap(&topic, &bootstrap, owner.public()).unwrap();
-    assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("ready"));
+    storage
+        .accept_room_authorization_bootstrap(&topic, &bootstrap, owner.public())
+        .unwrap();
+    assert_eq!(
+        storage
+            .room_authorization_status(&topic)
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
     let (accepted_policy, _) = storage.load_room_authorization(&topic).unwrap().unwrap();
     assert_eq!(accepted_policy.owner(), owner.public());
 
     let conflicting = crate::authorization::AuthorizationBootstrap::sign(&other, topic).unwrap();
-    assert!(storage.accept_room_authorization_bootstrap(&topic, &conflicting, other.public()).is_err());
-    assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("ready"));
+    assert!(storage
+        .accept_room_authorization_bootstrap(&topic, &conflicting, other.public())
+        .is_err());
+    assert_eq!(
+        storage
+            .room_authorization_status(&topic)
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
 }
 
 #[test]
@@ -333,8 +493,12 @@ fn managed_room_topic_listing_covers_multiple_topics() {
     let first_root = crate::authorization::AuthorizationBootstrap::sign(&owner, first).unwrap();
     let second_root = crate::authorization::AuthorizationBootstrap::sign(&owner, second).unwrap();
 
-    storage.accept_room_authorization_bootstrap(&first, &first_root, owner.public()).unwrap();
-    storage.accept_room_authorization_bootstrap(&second, &second_root, owner.public()).unwrap();
+    storage
+        .accept_room_authorization_bootstrap(&first, &first_root, owner.public())
+        .unwrap();
+    storage
+        .accept_room_authorization_bootstrap(&second, &second_root, owner.public())
+        .unwrap();
 
     let mut topics = storage.list_managed_room_topics().unwrap();
     topics.sort_by_key(|topic| topic.as_bytes().to_vec());
@@ -357,20 +521,41 @@ fn persisted_authorization_state_is_classified_and_orphan_events_fail_closed() {
         crate::authorization::AuthorizationAction::Admit {
             role: crate::authorization::Role::Member,
         },
-    ).unwrap();
+    )
+    .unwrap();
     state.apply(&event).unwrap();
-    storage.save_room_authorization(&managed, &state, &event).unwrap();
-    assert_eq!(storage.room_authorization_status(&managed).unwrap().as_deref(), Some("ready"));
-    storage.with_conn(|conn| {
-        conn.execute(
-            "INSERT INTO room_authorization_events(topic,sequence,event) VALUES (?1,1,?2)",
-            params![orphan.as_bytes().to_vec(), vec![0xff_u8]],
-        ).std_context("insert orphan authorization evidence")?;
-        Ok(())
-    }).unwrap();
-    assert_eq!(storage.room_authorization_status(&orphan).unwrap().as_deref(), Some("failed"));
+    storage
+        .save_room_authorization(&managed, &state, &event)
+        .unwrap();
+    assert_eq!(
+        storage
+            .room_authorization_status(&managed)
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
+    storage
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO room_authorization_events(topic,sequence,event) VALUES (?1,1,?2)",
+                params![orphan.as_bytes().to_vec(), vec![0xff_u8]],
+            )
+            .std_context("insert orphan authorization evidence")?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        storage
+            .room_authorization_status(&orphan)
+            .unwrap()
+            .as_deref(),
+        Some("failed")
+    );
     assert!(storage.load_room_authorization(&orphan).is_err());
-    assert!(storage.list_managed_room_topics().unwrap().contains(&orphan));
+    assert!(storage
+        .list_managed_room_topics()
+        .unwrap()
+        .contains(&orphan));
 }
 
 #[test]
@@ -380,9 +565,25 @@ fn creator_root_is_atomic_and_cleanup_retires_all_authority() {
     let owner = iroh::SecretKey::from_bytes(&[11; 32]);
     let bootstrap = crate::authorization::AuthorizationBootstrap::sign(&owner, topic).unwrap();
     let state = crate::authorization::AuthorizationState::new(topic, owner.public());
-    storage.initialize_room_authorization_root(&topic, &bootstrap, &state).unwrap();
-    assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("ready"));
-    assert_eq!(storage.load_room_authorization(&topic).unwrap().unwrap().0.owner(), owner.public());
+    storage
+        .initialize_room_authorization_root(&topic, &bootstrap, &state)
+        .unwrap();
+    assert_eq!(
+        storage
+            .room_authorization_status(&topic)
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
+    assert_eq!(
+        storage
+            .load_room_authorization(&topic)
+            .unwrap()
+            .unwrap()
+            .0
+            .owner(),
+        owner.public()
+    );
 
     storage.delete_room_authorization(&topic).unwrap();
     assert_eq!(storage.room_authorization_status(&topic).unwrap(), None);
@@ -399,35 +600,60 @@ fn managed_room_missing_and_corrupt_policy_remain_classified_after_restart() {
     {
         let storage = Storage::open(dir.path()).unwrap();
         for topic in [missing, corrupt] {
-            let bootstrap = crate::authorization::AuthorizationBootstrap::sign(&owner, topic).unwrap();
+            let bootstrap =
+                crate::authorization::AuthorizationBootstrap::sign(&owner, topic).unwrap();
             let state = crate::authorization::AuthorizationState::new(topic, owner.public());
-            storage.initialize_room_authorization_root(&topic, &bootstrap, &state).unwrap();
+            storage
+                .initialize_room_authorization_root(&topic, &bootstrap, &state)
+                .unwrap();
         }
-        storage.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM room_authorization_state WHERE topic=?1",
-                params![missing.as_bytes().to_vec()],
-            ).std_context("simulate missing managed-room policy")?;
-            conn.execute(
-                "UPDATE room_authorization_state SET state=?1 WHERE topic=?2",
-                params![vec![0xff_u8], corrupt.as_bytes().to_vec()],
-            ).std_context("simulate corrupt managed-room policy")?;
-            Ok(())
-        }).unwrap();
+        storage
+            .with_conn(|conn| {
+                conn.execute(
+                    "DELETE FROM room_authorization_state WHERE topic=?1",
+                    params![missing.as_bytes().to_vec()],
+                )
+                .std_context("simulate missing managed-room policy")?;
+                conn.execute(
+                    "UPDATE room_authorization_state SET state=?1 WHERE topic=?2",
+                    params![vec![0xff_u8], corrupt.as_bytes().to_vec()],
+                )
+                .std_context("simulate corrupt managed-room policy")?;
+                Ok(())
+            })
+            .unwrap();
     }
 
     let storage = Storage::open(dir.path()).unwrap();
     for topic in [missing, corrupt] {
-        assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("ready"));
+        assert_eq!(
+            storage
+                .room_authorization_status(&topic)
+                .unwrap()
+                .as_deref(),
+            Some("ready")
+        );
         assert!(storage.load_room_authorization(&topic).is_err());
         storage.mark_room_authorization_failed(&topic).unwrap();
-        assert_eq!(storage.room_authorization_status(&topic).unwrap().as_deref(), Some("failed"));
+        assert_eq!(
+            storage
+                .room_authorization_status(&topic)
+                .unwrap()
+                .as_deref(),
+            Some("failed")
+        );
     }
     drop(storage);
 
     let restarted = Storage::open(dir.path()).unwrap();
     for topic in [missing, corrupt] {
-        assert_eq!(restarted.room_authorization_status(&topic).unwrap().as_deref(), Some("failed"));
+        assert_eq!(
+            restarted
+                .room_authorization_status(&topic)
+                .unwrap()
+                .as_deref(),
+            Some("failed")
+        );
         assert!(restarted.load_room_authorization(&topic).is_err());
     }
 }
@@ -458,9 +684,24 @@ fn v29_migration_backfills_policy_and_orphan_event_classification() {
     }
 
     let upgraded = Storage::open(dir.path()).unwrap();
-    assert_eq!(upgraded.room_authorization_status(&state_topic).unwrap().as_deref(), Some("ready"));
-    assert!(upgraded.load_room_authorization(&state_topic).unwrap().is_some());
-    assert_eq!(upgraded.room_authorization_status(&orphan_topic).unwrap().as_deref(), Some("failed"));
+    assert_eq!(
+        upgraded
+            .room_authorization_status(&state_topic)
+            .unwrap()
+            .as_deref(),
+        Some("ready")
+    );
+    assert!(upgraded
+        .load_room_authorization(&state_topic)
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        upgraded
+            .room_authorization_status(&orphan_topic)
+            .unwrap()
+            .as_deref(),
+        Some("failed")
+    );
     assert!(upgraded.load_room_authorization(&orphan_topic).is_err());
 }
 
@@ -677,7 +918,10 @@ fn pending_dm_projection_repair_recreates_missing_retry_rows() {
 
     assert_eq!(storage.repair_pending_dm_projections(42).unwrap(), 1);
     assert_eq!(storage.fetch_due_outbox(42).unwrap().len(), 1);
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_some());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_some());
 }
 
 #[test]
@@ -782,7 +1026,10 @@ fn outgoing_ack_requires_success_and_commits_atomically() {
     assert!(storage
         .process_outgoing_ack(recipient_sk.public(), &rejected)
         .is_err());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_some());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_some());
     assert!(!storage.dm_acknowledged(&outgoing.message_id).unwrap());
 
     let accepted = MailboxAck::sign_at(
@@ -799,14 +1046,20 @@ fn outgoing_ack_requires_success_and_commits_atomically() {
             AckProcessingFault::Database,
         )
         .is_err());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_some());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_some());
     assert!(!storage.dm_acknowledged(&outgoing.message_id).unwrap());
 
     assert!(storage
         .process_outgoing_ack(recipient_sk.public(), &accepted)
         .unwrap());
     assert!(storage.dm_acknowledged(&outgoing.message_id).unwrap());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_none());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_none());
     assert!(!storage
         .process_outgoing_ack(recipient_sk.public(), &accepted)
         .unwrap());
@@ -3639,7 +3892,14 @@ fn d171_upgrade_backfills_envelope_and_preserves_retry_after_cleanup() {
     let original = {
         let storage = Storage::open(dir.path()).unwrap();
         let original = storage
-            .queue_outgoing_dm([0xD8; 32], sender.public(), "upgrade-intent", "payload", recipient_id, &sender)
+            .queue_outgoing_dm(
+                [0xD8; 32],
+                sender.public(),
+                "upgrade-intent",
+                "payload",
+                recipient_id,
+                &sender,
+            )
             .unwrap();
         // Restore the exact pre-v28 table shape and migration ledger while
         // retaining the pending envelope in the existing transport queue.
@@ -3652,21 +3912,36 @@ fn d171_upgrade_backfills_envelope_and_preserves_retry_after_cleanup() {
     };
     {
         let storage = Storage::open(dir.path()).unwrap();
-        storage.with_conn(|conn| {
-            conn.execute("DELETE FROM dm_outbox", [])
-                .map_err(|e| anyhow::anyhow!(e))?;
-            Ok(())
-        }).unwrap();
+        storage
+            .with_conn(|conn| {
+                conn.execute("DELETE FROM dm_outbox", [])
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                Ok(())
+            })
+            .unwrap();
     }
     let storage = Storage::open(dir.path()).unwrap();
     let retry = storage
-        .queue_outgoing_dm([0xD8; 32], sender.public(), "upgrade-intent", "payload", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD8; 32],
+            sender.public(),
+            "upgrade-intent",
+            "payload",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     assert_eq!(retry.message_id, original.message_id);
     assert_eq!(retry.sequence, original.sequence);
-    assert_eq!(postcard::to_stdvec(&retry.envelope).unwrap(), postcard::to_stdvec(&original.envelope).unwrap());
+    assert_eq!(
+        postcard::to_stdvec(&retry.envelope).unwrap(),
+        postcard::to_stdvec(&original.envelope).unwrap()
+    );
     assert!(storage.get_dm_outbox(&retry.message_id).unwrap().is_none());
-    assert_eq!(storage.list_dm_messages([0xD8; 32], 0, None).unwrap().len(), 1);
+    assert_eq!(
+        storage.list_dm_messages([0xD8; 32], 0, None).unwrap().len(),
+        1
+    );
 }
 
 // ── D15 transactional crash-boundary coverage ─────────────────────────────
@@ -3694,14 +3969,24 @@ fn d15_admission_faults_leave_no_partial_rows_after_restart() {
                     fault,
                 )
                 .is_err());
-            assert_eq!(storage.next_dm_sequence([0xD1; 32], sender.public()).unwrap(), 1);
+            assert_eq!(
+                storage
+                    .next_dm_sequence([0xD1; 32], sender.public())
+                    .unwrap(),
+                1
+            );
         }
         let storage = Storage::open(dir.path()).unwrap();
         assert!(storage
             .list_dm_messages([0xD1; 32], 0, None)
             .unwrap()
             .is_empty());
-        assert_eq!(storage.next_dm_sequence([0xD1; 32], sender.public()).unwrap(), 1);
+        assert_eq!(
+            storage
+                .next_dm_sequence([0xD1; 32], sender.public())
+                .unwrap(),
+            1
+        );
     }
 }
 
@@ -3716,7 +4001,14 @@ fn d15_retry_after_cleanup_and_restart_reuses_identity_but_new_intent_is_distinc
     let first = {
         let storage = Storage::open(dir.path()).unwrap();
         storage
-            .queue_outgoing_dm([0xD2; 32], sender.public(), "intent-a", "same", recipient_id, &sender)
+            .queue_outgoing_dm(
+                [0xD2; 32],
+                sender.public(),
+                "intent-a",
+                "same",
+                recipient_id,
+                &sender,
+            )
             .unwrap()
     };
     {
@@ -3733,10 +4025,24 @@ fn d15_retry_after_cleanup_and_restart_reuses_identity_but_new_intent_is_distinc
     }
     let storage = Storage::open(dir.path()).unwrap();
     let retry = storage
-        .queue_outgoing_dm([0xD2; 32], sender.public(), "intent-a", "same", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD2; 32],
+            sender.public(),
+            "intent-a",
+            "same",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     let second = storage
-        .queue_outgoing_dm([0xD2; 32], sender.public(), "intent-b", "same", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD2; 32],
+            sender.public(),
+            "intent-b",
+            "same",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     assert_eq!(retry.message_id, first.message_id);
     assert_eq!(retry.sequence, first.sequence);
@@ -3747,7 +4053,10 @@ fn d15_retry_after_cleanup_and_restart_reuses_identity_but_new_intent_is_distinc
     assert!(storage.get_dm_outbox(&first.message_id).unwrap().is_none());
     assert_ne!(second.message_id, first.message_id);
     assert_eq!(second.sequence, first.sequence + 1);
-    assert_eq!(storage.list_dm_messages([0xD2; 32], 0, None).unwrap().len(), 2);
+    assert_eq!(
+        storage.list_dm_messages([0xD2; 32], 0, None).unwrap().len(),
+        2
+    );
 }
 
 /// Receipt processing must be all-or-nothing, and a valid receipt remains
@@ -3759,7 +4068,14 @@ fn d15_receipt_fault_invalid_and_late_duplicate_are_safe() {
     let recipient = SecretKey::generate();
     let recipient_id = MailboxIdentity::from_secret(&recipient).public_key();
     let outgoing = storage
-        .queue_outgoing_dm([0xD3; 32], sender.public(), "receipt", "payload", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD3; 32],
+            sender.public(),
+            "receipt",
+            "payload",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
     let envelope_id = outgoing.envelope.message_id();
     let rejected = MailboxAck::sign_at(
@@ -3793,7 +4109,10 @@ fn d15_receipt_fault_invalid_and_late_duplicate_are_safe() {
         .process_outgoing_ack(recipient.public(), &accepted)
         .unwrap());
     assert!(storage.dm_acknowledged(&outgoing.message_id).unwrap());
-    assert!(storage.get_dm_outbox(&outgoing.message_id).unwrap().is_none());
+    assert!(storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .is_none());
     assert!(!storage
         .process_outgoing_ack(recipient.public(), &accepted)
         .unwrap());
@@ -3808,9 +4127,19 @@ fn d15_acknowledged_rows_remain_terminal_across_retry_race() {
     let recipient = SecretKey::generate();
     let recipient_id = MailboxIdentity::from_secret(&recipient).public_key();
     let outgoing = storage
-        .queue_outgoing_dm([0xD4; 32], sender.public(), "race", "payload", recipient_id, &sender)
+        .queue_outgoing_dm(
+            [0xD4; 32],
+            sender.public(),
+            "race",
+            "payload",
+            recipient_id,
+            &sender,
+        )
         .unwrap();
-    let row = storage.get_dm_outbox(&outgoing.message_id).unwrap().unwrap();
+    let row = storage
+        .get_dm_outbox(&outgoing.message_id)
+        .unwrap()
+        .unwrap();
     storage
         .mark_sent(&outgoing.message_id, recipient.public(), u64::MAX)
         .unwrap();
@@ -3821,10 +4150,18 @@ fn d15_acknowledged_rows_remain_terminal_across_retry_race() {
         3,
         Some("accepted".into()),
     );
-    assert!(storage.process_outgoing_ack(recipient.public(), &ack).unwrap());
-    assert!(storage.claim_pending_deliveries(10, u64::MAX).unwrap().is_empty());
+    assert!(storage
+        .process_outgoing_ack(recipient.public(), &ack)
+        .unwrap());
+    assert!(storage
+        .claim_pending_deliveries(10, u64::MAX)
+        .unwrap()
+        .is_empty());
     storage
         .mark_sent(&outgoing.message_id, recipient.public(), u64::MAX)
         .unwrap();
-    assert!(storage.claim_pending_deliveries(10, u64::MAX).unwrap().is_empty());
+    assert!(storage
+        .claim_pending_deliveries(10, u64::MAX)
+        .unwrap()
+        .is_empty());
 }

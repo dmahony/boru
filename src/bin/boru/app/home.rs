@@ -346,8 +346,10 @@ impl IcedChat {
                 .cmp(&presence_priority(b.presence))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| {
-                a.pk.fmt_short().to_string().cmp(&b.pk.fmt_short().to_string())
-            })
+                    a.pk.fmt_short()
+                        .to_string()
+                        .cmp(&b.pk.fmt_short().to_string())
+                })
         });
         OnlinePeersCardData {
             dark_mode: self.dark_mode,
@@ -364,9 +366,8 @@ impl IcedChat {
     /// (badge total + the newest 15 rendered rows). `tick` is included so the
     /// per-second ActivityTick refreshes relative timestamps while idle.
     pub(crate) fn recent_activity_card_data(&self) -> RecentActivityCardData {
-        let rows = home_people_activity::project_activity_rows(
-            &self.notifications_state.recent_activity,
-        );
+        let rows =
+            home_people_activity::project_activity_rows(&self.notifications_state.recent_activity);
         RecentActivityCardData {
             dark_mode: self.dark_mode,
             theme_revision: self.theme_revision,
@@ -1153,20 +1154,24 @@ impl IcedChat {
                 .map(|row| (row.status, row.active_connections)),
         );
         let header_action = if dep.rows.is_empty() {
-            (crate::i18n::t("tunnels.create_action"), AppMessage::ShowCreateTunnelDialog)
+            (
+                crate::i18n::t("tunnels.create_action"),
+                AppMessage::ShowCreateTunnelDialog,
+            )
         } else {
             // The Settings screen is the existing tunnel manager. In
             // particular, never send populated cards back to the create form.
             (crate::i18n::t("common.view_all"), AppMessage::OpenSettings)
         };
 
-        let mut shell = crate::card_shell::CardShell::new(crate::i18n::t("home.tunnels"), tunnel_rows)
-            .count(active_count)
-            .subtitle(crate::i18n::t("tunnels.subtitle"))
-            .header_action(header_action.0, header_action.1)
-            .compact_header(dep.compact_header)
-            .card_radius(btheme.radii.card)
-            .background_opacity(f32::from_bits(dep.home_menu_item_opacity_bits));
+        let mut shell =
+            crate::card_shell::CardShell::new(crate::i18n::t("home.tunnels"), tunnel_rows)
+                .count(active_count)
+                .subtitle(crate::i18n::t("tunnels.subtitle"))
+                .header_action(header_action.0, header_action.1)
+                .compact_header(dep.compact_header)
+                .card_radius(btheme.radii.card)
+                .background_opacity(f32::from_bits(dep.home_menu_item_opacity_bits));
 
         // Keep creation available after the first tunnel is saved too. Join
         // remains visibly disabled until the app has a real advertised-offer
@@ -1258,7 +1263,9 @@ impl IcedChat {
                     crate::i18n::t("tunnels.create"),
                     AppMessage::ShowCreateTunnelDialog,
                 ),
-                crate::download_progress_view::centered_disabled_button(crate::i18n::t("tunnels.join")),
+                crate::download_progress_view::centered_disabled_button(crate::i18n::t(
+                    "tunnels.join"
+                )),
             ]
             .spacing(SPACE_8)
             .align_y(Alignment::Center)
@@ -1417,7 +1424,9 @@ impl IcedChat {
             network_nodes_online: network_map.nodes_online,
             network_countries: network_map.countries,
             network_networks: network_map.networks,
-            local_network_info: self.home_network_info.as_ref()
+            local_network_info: self
+                .home_network_info
+                .as_ref()
                 .and_then(|info| info.lock().ok().map(|info| info.clone()))
                 .unwrap_or_default(),
             #[cfg(feature = "dev-ui")]
@@ -1464,8 +1473,14 @@ impl IcedChat {
                     color: Some(Color::from_rgb8(0xA8, 0x87, 0xFF)),
                 }),
                 Column::new()
-                    .push(crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, label).color(Color::WHITE))
-                    .push(crate::fonts::type_role_text(crate::fonts::TypeRole::SupportingText, value).color(Color::from_rgb8(0xD0, 0xD5, 0xE2)))
+                    .push(
+                        crate::fonts::type_role_text(crate::fonts::TypeRole::Metadata, label)
+                            .color(Color::WHITE)
+                    )
+                    .push(
+                        crate::fonts::type_role_text(crate::fonts::TypeRole::SupportingText, value)
+                            .color(Color::from_rgb8(0xD0, 0xD5, 0xE2))
+                    )
                     .spacing(2.0),
             ]
             .spacing(SPACE_8)
@@ -1494,11 +1509,10 @@ impl IcedChat {
             .height(Length::Fill)
             .align_x(Alignment::Start);
 
-        let hero_pixels = ::image::load_from_memory(include_bytes!(
-            "../../../../assets/home/hero-mountains.png"
-        ))
-        .expect("bundled Home hero image must decode")
-        .to_rgba8();
+        let hero_pixels =
+            ::image::load_from_memory(include_bytes!("../../../../assets/home/hero-mountains.png"))
+                .expect("bundled Home hero image must decode")
+                .to_rgba8();
         let (hero_width, hero_height_px) = hero_pixels.dimensions();
         let image = image(iced::widget::image::Handle::from_rgba(
             hero_width,
@@ -1700,8 +1714,8 @@ impl IcedChat {
         } else {
             content_width
         };
-        let network_card =
-            crate::status_card::view_status_card_with_location(&crate::status_card::StatusCardDependency {
+        let network_card = crate::status_card::view_status_card_with_location(
+            &crate::status_card::StatusCardDependency {
                 variant,
                 content_width: card_width,
                 headline: headline.clone(),
@@ -1729,7 +1743,9 @@ impl IcedChat {
                 },
                 accent_color: btheme.colors.primary,
                 dark_mode: dep.dark_mode,
-            }, Some(&dep.local_network_info));
+            },
+            Some(&dep.local_network_info),
+        );
         #[cfg(feature = "dev-ui")]
         let network_card = crate::designer::overlay(
             crate::designer::ComponentId::HomePublicRooms,
@@ -1780,7 +1796,6 @@ impl IcedChat {
             .background_opacity(home_menu_opacity)
             .build(&theme);
 
-
         // ── Right rail: loading treatment decision (t_0441a1dc) ──
         // No skeleton/shimmer loading is used for the three rail cards, by
         // design. Every data source here is synchronously available at first
@@ -1817,9 +1832,9 @@ impl IcedChat {
                     &people_sidebar,
                     &people_responsive,
                 );
-                let columns = people_responsive.home_columns.for_tier(
-                    people_responsive.tier_for_width(people_window_width),
-                );
+                let columns = people_responsive
+                    .home_columns
+                    .for_tier(people_responsive.tier_for_width(people_window_width));
                 let allocated_width = home_people_activity::allocated_width(
                     inner_width,
                     columns,
@@ -1875,9 +1890,8 @@ impl IcedChat {
 
         // The greeting and connection summary live inside the photographic
         // hero, matching the approved fullscreen reference.
-        let page_header: iced::Element<'static, AppMessage> = Space::new()
-            .height(Length::Fixed(0.0))
-            .into();
+        let page_header: iced::Element<'static, AppMessage> =
+            Space::new().height(Length::Fixed(0.0)).into();
 
         // ── Main content: section order / grid from the layout model ──
         // BORU-LAYOUT-03: every visible section renders exactly once, in
@@ -2246,8 +2260,7 @@ pub(crate) fn mesh_event_visual(tone: MeshEventTone) -> (&'static [u8], fn(&iced
 #[cfg(test)]
 mod tests {
     use super::{
-        home_connection_variant, mesh_event_tone, HomeConnectionVariant, IcedChat,
-        MeshEventTone,
+        home_connection_variant, mesh_event_tone, HomeConnectionVariant, IcedChat, MeshEventTone,
     };
     use crate::app::MeshHealth;
 
@@ -2283,11 +2296,7 @@ mod tests {
     #[test]
     fn home_connection_variant_prioritizes_transport_health() {
         assert_eq!(
-            home_connection_variant(
-                &MeshHealth::Offline("relay unavailable".into()),
-                true,
-                true,
-            ),
+            home_connection_variant(&MeshHealth::Offline("relay unavailable".into()), true, true,),
             HomeConnectionVariant::Offline
         );
         assert_eq!(

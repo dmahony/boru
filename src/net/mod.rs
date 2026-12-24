@@ -79,11 +79,8 @@ impl std::ops::Deref for Gossip {
 }
 #[derive(Debug)]
 enum LocalActorMessage {
-    Shutdown {
-        reply: oneshot::Sender<()>,
-    },
+    Shutdown { reply: oneshot::Sender<()> },
     HandleConnection(Connection),
-
 }
 
 #[allow(missing_docs)]

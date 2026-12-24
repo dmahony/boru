@@ -148,7 +148,11 @@ impl MessageStore {
                 "UPDATE messages SET delivery_state='sent'
                  WHERE msg_hash=(SELECT announcement_hash FROM direct_offer_state
                                  WHERE topic=?1 AND owner=?2 AND offer_id=?3)",
-                params![topic.as_slice(), owner.as_slice(), offer_id.as_bytes().as_slice()],
+                params![
+                    topic.as_slice(),
+                    owner.as_slice(),
+                    offer_id.as_bytes().as_slice()
+                ],
             )
             .std_context("mark direct offer sent")?;
         if changed == 0 {
@@ -163,14 +167,28 @@ impl MessageStore {
         owner: &[u8; 32],
         offer_id: FileOfferId,
     ) -> Result<Option<DirectOfferState>> {
-        self.conn.lock().unwrap().query_row(
-            "SELECT ticket_signed,poster_signed,ready_signed,local_path
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT ticket_signed,poster_signed,ready_signed,local_path
              FROM direct_offer_state WHERE topic=?1 AND owner=?2 AND offer_id=?3",
-            params![topic.as_slice(),owner.as_slice(),offer_id.as_bytes().as_slice()],
-            |r| Ok(DirectOfferState {
-                ticket: r.get(0)?, poster: r.get(1)?, ready: r.get(2)?, local_path: r.get(3)?,
-            }),
-        ).optional().std_context("read direct offer state")
+                params![
+                    topic.as_slice(),
+                    owner.as_slice(),
+                    offer_id.as_bytes().as_slice()
+                ],
+                |r| {
+                    Ok(DirectOfferState {
+                        ticket: r.get(0)?,
+                        poster: r.get(1)?,
+                        ready: r.get(2)?,
+                        local_path: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .std_context("read direct offer state")
     }
 
     /// Load all direct-offer projections for a room in one query. Room history
@@ -181,18 +199,28 @@ impl MessageStore {
         topic: &[u8; 32],
     ) -> Result<Vec<DirectOfferStateRow>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT owner, offer_id, ticket_signed, poster_signed, ready_signed, local_path
+        let mut stmt = conn
+            .prepare(
+                "SELECT owner, offer_id, ticket_signed, poster_signed, ready_signed, local_path
              FROM direct_offer_state WHERE topic = ?1",
-        ).std_context("prepare direct offer history projections")?;
-        let mut rows = stmt.query([topic.as_slice()])
+            )
+            .std_context("prepare direct offer history projections")?;
+        let mut rows = stmt
+            .query([topic.as_slice()])
             .std_context("query direct offer history projections")?;
         let mut result = Vec::new();
-        while let Some(row) = rows.next().std_context("read direct offer history projection")? {
+        while let Some(row) = rows
+            .next()
+            .std_context("read direct offer history projection")?
+        {
             let owner_vec: Vec<u8> = row.get(0).std_context("read direct offer owner")?;
             let offer_vec: Vec<u8> = row.get(1).std_context("read direct offer id")?;
-            let owner = owner_vec.try_into().map_err(|_| anyhow!("invalid direct offer owner"))?;
-            let offer_id = offer_vec.try_into().map_err(|_| anyhow!("invalid direct offer id"))?;
+            let owner = owner_vec
+                .try_into()
+                .map_err(|_| anyhow!("invalid direct offer owner"))?;
+            let offer_id = offer_vec
+                .try_into()
+                .map_err(|_| anyhow!("invalid direct offer id"))?;
             result.push(DirectOfferStateRow {
                 owner,
                 offer_id,
@@ -324,18 +352,12 @@ mod tests {
         assert_eq!(state.ready.as_deref(), Some(poster.as_ref()));
         assert_eq!(state.local_path.as_deref(), Some("/tmp/video.mp4"));
         assert_eq!(
-            store
-                .get_messages_for_topic(&topic, 100, 0)
-                .unwrap()[0]
-                .delivery_state,
+            store.get_messages_for_topic(&topic, 100, 0).unwrap()[0].delivery_state,
             "queued"
         );
         store.mark_direct_offer_sent(&topic, &owner, id).unwrap();
         assert_eq!(
-            store
-                .get_messages_for_topic(&topic, 100, 0)
-                .unwrap()[0]
-                .delivery_state,
+            store.get_messages_for_topic(&topic, 100, 0).unwrap()[0].delivery_state,
             "sent"
         );
         assert_eq!(
@@ -361,11 +383,21 @@ mod tests {
             .is_err());
         let mut forged = announcement.to_vec();
         forged[10] ^= 1;
-        assert!(store.persist_direct_offer(&topic, &forged, &[1;32], None).is_err());
+        assert!(store
+            .persist_direct_offer(&topic, &forged, &[1; 32], None)
+            .is_err());
         assert_eq!(store.delete_messages_for_topic(&topic).unwrap(), 1);
-        assert!(store.direct_offer_state(&topic, &owner, id).unwrap().is_none());
+        assert!(store
+            .direct_offer_state(&topic, &owner, id)
+            .unwrap()
+            .is_none());
         // Clearing history removes the dedup projection too, not just the card.
-        store.persist_direct_offer(&topic, &announcement, &[1;32], None).unwrap();
-        assert_eq!(store.get_messages_for_topic(&topic, 100, 0).unwrap().len(), 1);
+        store
+            .persist_direct_offer(&topic, &announcement, &[1; 32], None)
+            .unwrap();
+        assert_eq!(
+            store.get_messages_for_topic(&topic, 100, 0).unwrap().len(),
+            1
+        );
     }
 }

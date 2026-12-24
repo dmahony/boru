@@ -92,8 +92,7 @@ pub use reconnect::{keyframe_request, retry_reconnect, ReconnectOutcome, Reconne
 pub use remote_input::{
     authorize_input, authorize_nonce, build_keysym_to_keycode, device_mask_grants, map_pointer,
     normalize_to_capture, parse_devices_mask, x11_key_action, x11_pointer_actions, InputEvent,
-    NormalizedPointer, RemoteInput,
-    UnavailableInputBackend, X11Action,
+    NormalizedPointer, RemoteInput, UnavailableInputBackend, X11Action,
 };
 pub use session::{
     NegotiatedConfig, NegotiationError, NegotiationManager, NegotiationRole, NegotiationState,

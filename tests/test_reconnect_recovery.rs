@@ -25,13 +25,19 @@ async fn receiver_offline_reconnect_is_bounded_and_at_most_once() -> Result<()> 
     let mut adapter = MessagingDomainAdapter::new(RUN_ID.into());
     let (marker, sequence) = e2e(adapter.next_marker())?;
     e2e(adapter.send_marker(
-        ROOM.into(), marker.clone(), sequence, "alice".into(), "bob".into(),
+        ROOM.into(),
+        marker.clone(),
+        sequence,
+        "alice".into(),
+        "bob".into(),
     ))?;
 
     harness.setup().await?;
     harness.wait_for_connected().await?;
     harness.send_message(PeerId::Alice, marker.as_ref()).await?;
-    harness.wait_for_message(PeerId::Bob, marker.as_ref()).await?;
+    harness
+        .wait_for_message(PeerId::Bob, marker.as_ref())
+        .await?;
     e2e(adapter.observe_delivery(&marker, MessageDeliveryState::Delivered))?;
     assert!(e2e(adapter.mark_presented(&marker))?);
 
@@ -49,16 +55,24 @@ async fn receiver_offline_reconnect_is_bounded_and_at_most_once() -> Result<()> 
     assert_eq!(harness.bob.data_dir.path(), bob_dir_before);
 
     harness.send_message(PeerId::Alice, marker.as_ref()).await?;
-    harness.wait_for_message(PeerId::Bob, marker.as_ref()).await?;
+    harness
+        .wait_for_message(PeerId::Bob, marker.as_ref())
+        .await?;
     let snapshot = e2e(adapter.observe_delivery(&marker, MessageDeliveryState::Delivered))?;
-    assert_eq!(snapshot.delivery_state, Some(MessageDeliveryState::Delivered));
+    assert_eq!(
+        snapshot.delivery_state,
+        Some(MessageDeliveryState::Delivered)
+    );
     assert!(!e2e(adapter.mark_presented(&marker))?);
     let record = adapter.store().get(&marker).expect("registered marker");
     assert_eq!(record.presentation_count, 2);
     assert_eq!(record.duplicate_count, 2);
     assert_eq!(
         record.state_history,
-        vec![MessageDeliveryState::Queued, MessageDeliveryState::Delivered]
+        vec![
+            MessageDeliveryState::Queued,
+            MessageDeliveryState::Delivered
+        ]
     );
 
     harness.shutdown().await;
@@ -74,13 +88,19 @@ async fn sender_restart_reuses_profile_and_preserves_correlation() -> Result<()>
     let mut adapter = MessagingDomainAdapter::new("sender-restart".into());
     let (marker, sequence) = e2e(adapter.next_marker())?;
     e2e(adapter.send_marker(
-        "room-sender-restart".into(), marker.clone(), sequence, "alice".into(), "bob".into(),
+        "room-sender-restart".into(),
+        marker.clone(),
+        sequence,
+        "alice".into(),
+        "bob".into(),
     ))?;
 
     harness.setup().await?;
     harness.wait_for_connected().await?;
     harness.send_message(PeerId::Alice, marker.as_ref()).await?;
-    harness.wait_for_message(PeerId::Bob, marker.as_ref()).await?;
+    harness
+        .wait_for_message(PeerId::Bob, marker.as_ref())
+        .await?;
     e2e(adapter.observe_delivery(&marker, MessageDeliveryState::Delivered))?;
 
     let alice_key_before = harness.alice.public_key;
@@ -97,13 +117,21 @@ async fn sender_restart_reuses_profile_and_preserves_correlation() -> Result<()>
     let mut restored: MessagingDomainAdapter =
         serde_json::from_slice(&persisted).expect("restore correlation state");
     let restored_snapshot = restored.query_message(&marker);
-    assert_eq!(restored_snapshot.delivery_state, Some(MessageDeliveryState::Delivered));
+    assert_eq!(
+        restored_snapshot.delivery_state,
+        Some(MessageDeliveryState::Delivered)
+    );
     assert_eq!(restored_snapshot.sequence, Some(sequence));
 
     harness.send_message(PeerId::Alice, marker.as_ref()).await?;
-    harness.wait_for_message(PeerId::Bob, marker.as_ref()).await?;
+    harness
+        .wait_for_message(PeerId::Bob, marker.as_ref())
+        .await?;
     let snapshot = e2e(restored.observe_delivery(&marker, MessageDeliveryState::Delivered))?;
-    assert_eq!(snapshot.delivery_state, Some(MessageDeliveryState::Delivered));
+    assert_eq!(
+        snapshot.delivery_state,
+        Some(MessageDeliveryState::Delivered)
+    );
     assert!(restored.store().get(&marker).unwrap().duplicate_count >= 1);
 
     harness.shutdown().await;

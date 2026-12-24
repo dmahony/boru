@@ -21,15 +21,21 @@ macro_rules! opaque_id {
         pub struct $name(pub String);
 
         impl From<String> for $name {
-            fn from(value: String) -> Self { Self(value) }
+            fn from(value: String) -> Self {
+                Self(value)
+            }
         }
 
         impl From<&str> for $name {
-            fn from(value: &str) -> Self { Self(value.to_owned()) }
+            fn from(value: &str) -> Self {
+                Self(value.to_owned())
+            }
         }
 
         impl AsRef<str> for $name {
-            fn as_ref(&self) -> &str { &self.0 }
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
         }
     };
 }
@@ -50,7 +56,10 @@ pub struct SchemaVersion {
 
 impl Default for SchemaVersion {
     fn default() -> Self {
-        Self { schema: E2E_SCHEMA_NAME.to_owned(), version: E2E_SCHEMA_VERSION }
+        Self {
+            schema: E2E_SCHEMA_NAME.to_owned(),
+            version: E2E_SCHEMA_VERSION,
+        }
     }
 }
 
@@ -76,21 +85,44 @@ pub struct E2eError {
 
 impl E2eError {
     pub fn new(code: E2eErrorCode, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self {
+            code,
+            message: message.into(),
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RoomState { Created, Joining, Joined, Leaving, Left, Failed }
+pub enum RoomState {
+    Created,
+    Joining,
+    Joined,
+    Leaving,
+    Left,
+    Failed,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum MessageDeliveryState { Queued, Sent, Delivered, Seen, Failed }
+pub enum MessageDeliveryState {
+    Queued,
+    Sent,
+    Delivered,
+    Seen,
+    Failed,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TransferState { Offered, Accepted, Active, Completed, Declined, Failed }
+pub enum TransferState {
+    Offered,
+    Accepted,
+    Active,
+    Completed,
+    Declined,
+    Failed,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeSnapshot {
@@ -139,22 +171,82 @@ pub struct TransferSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum TestControlAction {
-    CreateRoom { run_id: RunId, node_alias: NodeAlias, workflow_id: WorkflowId, room_marker: RoomMarker },
-    JoinRoom { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker },
-    LeaveRoom { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker },
-    RejoinRoom { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker },
-    SendTestMessage { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker, message_marker: MessageMarker },
-    QueryMessage { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker, message_marker: MessageMarker },
-    ShareSyntheticFile { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker, transfer_marker: TransferMarker, size_bytes: u64 },
-    AcceptDownload { run_id: RunId, node_alias: NodeAlias, transfer_marker: TransferMarker },
-    QueryTransfer { run_id: RunId, node_alias: NodeAlias, transfer_marker: TransferMarker },
-    QueryNodeStatus { run_id: RunId, node_alias: NodeAlias },
-    QueryRoomStatus { run_id: RunId, node_alias: NodeAlias, room_marker: RoomMarker },
+    CreateRoom {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        workflow_id: WorkflowId,
+        room_marker: RoomMarker,
+    },
+    JoinRoom {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+    },
+    LeaveRoom {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+    },
+    RejoinRoom {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+    },
+    SendTestMessage {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+        message_marker: MessageMarker,
+    },
+    QueryMessage {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+        message_marker: MessageMarker,
+    },
+    ShareSyntheticFile {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+        transfer_marker: TransferMarker,
+        size_bytes: u64,
+    },
+    AcceptDownload {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        transfer_marker: TransferMarker,
+    },
+    QueryTransfer {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        transfer_marker: TransferMarker,
+    },
+    QueryNodeStatus {
+        run_id: RunId,
+        node_alias: NodeAlias,
+    },
+    QueryRoomStatus {
+        run_id: RunId,
+        node_alias: NodeAlias,
+        room_marker: RoomMarker,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TestActionKind { CreateRoom, JoinRoom, LeaveRoom, RejoinRoom, SendTestMessage, QueryMessage, ShareSyntheticFile, AcceptDownload, QueryTransfer, QueryNodeStatus, QueryRoomStatus }
+pub enum TestActionKind {
+    CreateRoom,
+    JoinRoom,
+    LeaveRoom,
+    RejoinRoom,
+    SendTestMessage,
+    QueryMessage,
+    ShareSyntheticFile,
+    AcceptDownload,
+    QueryTransfer,
+    QueryNodeStatus,
+    QueryRoomStatus,
+}
 
 impl TestControlAction {
     pub fn kind(&self) -> TestActionKind {
@@ -174,7 +266,13 @@ impl TestControlAction {
     }
 
     pub fn is_mutating(&self) -> bool {
-        !matches!(self, Self::QueryMessage { .. } | Self::QueryTransfer { .. } | Self::QueryNodeStatus { .. } | Self::QueryRoomStatus { .. })
+        !matches!(
+            self,
+            Self::QueryMessage { .. }
+                | Self::QueryTransfer { .. }
+                | Self::QueryNodeStatus { .. }
+                | Self::QueryRoomStatus { .. }
+        )
     }
 }
 
@@ -193,13 +291,26 @@ pub struct TestControlConfig {
 }
 
 impl Default for TestControlConfig {
-    fn default() -> Self { Self { enabled: false, bind_addr: DEFAULT_TEST_CONTROL_BIND.parse().expect("valid loopback default") } }
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_addr: DEFAULT_TEST_CONTROL_BIND
+                .parse()
+                .expect("valid loopback default"),
+        }
+    }
 }
 
 impl TestControlConfig {
-    pub fn allows_mutation(&self) -> bool { self.enabled && self.bind_addr.ip().is_loopback() }
-    pub fn accepts_bind(&self) -> bool { self.bind_addr.ip().is_loopback() }
-    pub fn is_loopback(&self) -> bool { self.bind_addr.ip().is_loopback() }
+    pub fn allows_mutation(&self) -> bool {
+        self.enabled && self.bind_addr.ip().is_loopback()
+    }
+    pub fn accepts_bind(&self) -> bool {
+        self.bind_addr.ip().is_loopback()
+    }
+    pub fn is_loopback(&self) -> bool {
+        self.bind_addr.ip().is_loopback()
+    }
 }
 
 #[cfg(test)]
@@ -209,23 +320,37 @@ mod tests {
     #[test]
     fn action_round_trip_and_mutation_gate_are_stable() {
         let action = TestControlAction::SendTestMessage {
-            run_id: "run-1".into(), node_alias: "node-a".into(),
-            room_marker: "room-1".into(), message_marker: "E2E:run-1:1".into(),
+            run_id: "run-1".into(),
+            node_alias: "node-a".into(),
+            room_marker: "room-1".into(),
+            message_marker: "E2E:run-1:1".into(),
         };
         let encoded = serde_json::to_string(&action).unwrap();
         assert!(encoded.contains("send_test_message"));
         assert!(!encoded.contains("body"));
         assert!(action.is_mutating());
-        assert_eq!(serde_json::from_str::<TestControlAction>(&encoded).unwrap(), action);
+        assert_eq!(
+            serde_json::from_str::<TestControlAction>(&encoded).unwrap(),
+            action
+        );
         assert!(!TestControlConfig::default().allows_mutation());
-        assert!(TestControlConfig { enabled: true, ..Default::default() }.allows_mutation());
+        assert!(TestControlConfig {
+            enabled: true,
+            ..Default::default()
+        }
+        .allows_mutation());
     }
 
     #[test]
     fn outcome_is_versioned_and_error_codes_are_machine_readable() {
         let outcome: ActionOutcome<()> = ActionOutcome {
-            schema: Default::default(), run_id: "r".into(), action_id: "a".into(),
-            result: Err(E2eError::new(E2eErrorCode::Timeout, "bounded operation expired")),
+            schema: Default::default(),
+            run_id: "r".into(),
+            action_id: "a".into(),
+            result: Err(E2eError::new(
+                E2eErrorCode::Timeout,
+                "bounded operation expired",
+            )),
         };
         let json = serde_json::to_value(outcome).unwrap();
         assert_eq!(json["schema"]["version"], 1);

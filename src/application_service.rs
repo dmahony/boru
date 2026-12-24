@@ -10,8 +10,8 @@ use iroh::{PublicKey, SecretKey};
 use n0_error::{Result, StdResultExt};
 
 use crate::chat_core::{message_hash, Message, MessageHash, SignedMessage};
-use crate::store::{ConversationMeta, MessageStore};
 use crate::storage::Storage;
+use crate::store::{ConversationMeta, MessageStore};
 use crate::threads::ThreadTarget;
 
 /// A validated text-send request shared by frontends.
@@ -124,8 +124,7 @@ impl ConversationApplicationService {
                 Vec<u8>,
                 [u8; 32],
                 Option<ThreadTarget>,
-            ) = postcard::from_bytes(&payload)
-                .std_context("decode pending text projection")?;
+            ) = postcard::from_bytes(&payload).std_context("decode pending text projection")?;
             let sender: [u8; 32] = sender
                 .try_into()
                 .map_err(|_| n0_error::anyerr!("invalid text projection sender"))?;
@@ -241,8 +240,10 @@ impl ConversationApplicationService {
         };
         let message_hash = message_hash(&message);
         let request_hash = *blake3::hash(
-            &[request.conversation_id.as_slice(), &postcard::to_allocvec(&message)
-                .std_context("encode text-send request")?]
+            &[
+                request.conversation_id.as_slice(),
+                &postcard::to_allocvec(&message).std_context("encode text-send request")?,
+            ]
             .concat(),
         )
         .as_bytes();
@@ -285,7 +286,10 @@ impl ConversationApplicationService {
             .ok_or_else(|| n0_error::anyerr!("admitted text message disappeared"))?;
         encoded = Bytes::from(admitted.signed_bytes);
         let envelope_hash = *blake3::hash(&encoded).as_bytes();
-        let projection_error = self.repair_pending_text_projections().err().map(|error| error.to_string());
+        let projection_error = self
+            .repair_pending_text_projections()
+            .err()
+            .map(|error| error.to_string());
 
         Ok(PreparedTextMessage {
             message_hash,
@@ -434,9 +438,10 @@ mod tests {
         };
         let conn = rusqlite::Connection::open(&store_path).unwrap();
         conn.execute_batch(
-                "CREATE TRIGGER fail_text_history BEFORE INSERT ON messages
+            "CREATE TRIGGER fail_text_history BEFORE INSERT ON messages
                  BEGIN SELECT RAISE(ABORT, 'injected history failure'); END;",
-            ).unwrap();
+        )
+        .unwrap();
         let request = || TextSendRequest {
             command_key: "recover-history".into(),
             conversation_id: [10; 32],
@@ -452,7 +457,8 @@ mod tests {
             .update_outgoing_delivery_state(prepared.event_id, "sent")
             .unwrap();
         drop(service);
-        conn.execute_batch("DROP TRIGGER fail_text_history;").unwrap();
+        conn.execute_batch("DROP TRIGGER fail_text_history;")
+            .unwrap();
         drop(conn);
         let secret_key = SecretKey::from_bytes(&[7; 32]);
         let restored = ConversationApplicationService::new(

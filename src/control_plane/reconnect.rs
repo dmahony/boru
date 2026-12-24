@@ -52,9 +52,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use iroh_base::PublicKey;
-use tracing::{info, trace};
 #[cfg(feature = "net")]
 use tracing::{debug, warn};
+use tracing::{info, trace};
 
 use crate::control_plane::connectivity::{
     reconcile, ConnectivityEvent, DesiredConnectivity, ObservedConnectivity, PeerConnectivityStore,
@@ -133,11 +133,7 @@ impl ReconnectScheduler {
 
     /// An empty scheduler with explicit limits (tests use small caps and
     /// short backoffs).
-    pub fn with_limits(
-        initial_backoff: Duration,
-        max_backoff: Duration,
-        max_peers: usize,
-    ) -> Self {
+    pub fn with_limits(initial_backoff: Duration, max_backoff: Duration, max_peers: usize) -> Self {
         let initial_backoff = initial_backoff.max(Duration::ZERO);
         Self {
             peers: HashMap::new(),
@@ -776,11 +772,8 @@ mod tests {
     /// Exponential backoff with a maximum retry cadence.
     #[test]
     fn backoff_grows_exponentially_and_caps() {
-        let scheduler = ReconnectScheduler::with_limits(
-            Duration::from_secs(2),
-            Duration::from_secs(300),
-            16,
-        );
+        let scheduler =
+            ReconnectScheduler::with_limits(Duration::from_secs(2), Duration::from_secs(300), 16);
         assert_eq!(scheduler.backoff_for(0), Duration::ZERO);
         assert_eq!(scheduler.backoff_for(1), Duration::from_secs(2));
         assert_eq!(scheduler.backoff_for(2), Duration::from_secs(4));
@@ -803,11 +796,8 @@ mod tests {
     /// next attempt further out, capped at the max cadence.
     #[test]
     fn failures_back_off_with_cap() {
-        let mut scheduler = ReconnectScheduler::with_limits(
-            Duration::from_secs(2),
-            Duration::from_secs(300),
-            16,
-        );
+        let mut scheduler =
+            ReconnectScheduler::with_limits(Duration::from_secs(2), Duration::from_secs(300), 16);
         let peer = key(0x03);
         let t0 = Instant::now();
         scheduler.schedule(peer, t0);
@@ -861,11 +851,8 @@ mod tests {
     #[test]
     #[cfg(feature = "net")]
     fn confirmation_timeout_starts_full_initial_backoff_at_failure_time() {
-        let mut scheduler = ReconnectScheduler::with_limits(
-            Duration::from_secs(2),
-            Duration::from_secs(300),
-            16,
-        );
+        let mut scheduler =
+            ReconnectScheduler::with_limits(Duration::from_secs(2), Duration::from_secs(300), 16);
         let peer = key(0x31);
         let attempt_started = Instant::now();
         scheduler.schedule(peer, attempt_started);
@@ -877,7 +864,10 @@ mod tests {
         assert!(scheduler
             .due(failed_at + Duration::from_secs(2) - Duration::from_nanos(1))
             .is_empty());
-        assert_eq!(scheduler.due(failed_at + Duration::from_secs(2)), vec![peer]);
+        assert_eq!(
+            scheduler.due(failed_at + Duration::from_secs(2)),
+            vec![peer]
+        );
     }
 
     /// A real success clears the retry/backoff state entirely; the next
@@ -885,11 +875,8 @@ mod tests {
     /// backoff).
     #[test]
     fn success_resets_backoff_state() {
-        let mut scheduler = ReconnectScheduler::with_limits(
-            Duration::from_secs(2),
-            Duration::from_secs(300),
-            16,
-        );
+        let mut scheduler =
+            ReconnectScheduler::with_limits(Duration::from_secs(2), Duration::from_secs(300), 16);
         let peer = key(0x04);
         let t0 = Instant::now();
         scheduler.schedule(peer, t0);
@@ -918,11 +905,8 @@ mod tests {
     /// entry is evicted.
     #[test]
     fn scheduler_is_bounded() {
-        let mut scheduler = ReconnectScheduler::with_limits(
-            Duration::from_secs(2),
-            Duration::from_secs(300),
-            2,
-        );
+        let mut scheduler =
+            ReconnectScheduler::with_limits(Duration::from_secs(2), Duration::from_secs(300), 2);
         let t0 = Instant::now();
         let a = key(0x10);
         let b = key(0x11);
@@ -955,10 +939,11 @@ mod tests {
 
         // Peer becomes online: queue is skipped.
         scheduler.lock().unwrap().reset(&peer);
-        connectivity
-            .lock()
-            .unwrap()
-            .apply(peer, ConnectivityEvent::EndpointConnected, Instant::now());
+        connectivity.lock().unwrap().apply(
+            peer,
+            ConnectivityEvent::EndpointConnected,
+            Instant::now(),
+        );
         assert!(
             !handle.queue_reconnect(peer),
             "an online peer must not be queued for reconnection"

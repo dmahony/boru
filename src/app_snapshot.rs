@@ -535,7 +535,10 @@ mod tests {
         assert_eq!(rooms[0].participant_count, Some(1));
 
         // An unjoined room has unknown membership, not a known zero count.
-        let unjoined = project_rooms(std::slice::from_ref(&entry), &std::collections::HashMap::new());
+        let unjoined = project_rooms(
+            std::slice::from_ref(&entry),
+            &std::collections::HashMap::new(),
+        );
         assert_eq!(unjoined[0].participant_count, None);
     }
 

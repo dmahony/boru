@@ -210,12 +210,7 @@ impl PrivateRoomTracker {
         // separator, so it cannot collide with the namespace or signing key.)
         let subkey = self.secret.subkey_encryption();
         let tracker_topic = TrackerTopicId::from_hash(&subkey);
-        encryption_keypair(
-            &tracker_topic,
-            &RotationHandle::default(),
-            subkey,
-            minute,
-        )
+        encryption_keypair(&tracker_topic, &RotationHandle::default(), subkey, minute)
     }
 
     /// Return the gossip topic this tracker is configured for.
@@ -788,8 +783,7 @@ async fn private_discover_loop(
                 let new_peers = admission.admit_batch(&peers, now);
 
                 // BORU-DHT-08: new unique candidates admitted at handoff.
-                crate::diagnostics::DHT_COUNTERS
-                    .record_unique_candidates(new_peers.len() as u64);
+                crate::diagnostics::DHT_COUNTERS.record_unique_candidates(new_peers.len() as u64);
 
                 if new_peers.is_empty() {
                     continue;

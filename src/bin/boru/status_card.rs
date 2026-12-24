@@ -178,13 +178,22 @@ pub(crate) fn view_status_card_with_location(
     let supporting = if let Some(info) = info {
         Column::new()
             .push(network_stats_footer(dep))
-            .push(fonts::type_role_text(TypeRole::SupportingText, info.addresses.clone())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-            .push(fonts::type_role_text(TypeRole::SupportingText, info.location.clone())
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph))
-            .push(iced::widget::button(fonts::type_role_text(TypeRole::Metadata, "IP Geolocation by DB-IP · CC BY 4.0 · offline"))
+            .push(
+                fonts::type_role_text(TypeRole::SupportingText, info.addresses.clone())
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            )
+            .push(
+                fonts::type_role_text(TypeRole::SupportingText, info.location.clone())
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            )
+            .push(
+                iced::widget::button(fonts::type_role_text(
+                    TypeRole::Metadata,
+                    "IP Geolocation by DB-IP · CC BY 4.0 · offline",
+                ))
                 .style(iced::widget::button::text)
-                .on_press(AppMessage::OpenUrl("https://db-ip.com/".into())))
+                .on_press(AppMessage::OpenUrl("https://db-ip.com/".into())),
+            )
             .spacing(design_tokens::SPACE_8)
             .width(Length::Fill)
             .into()
@@ -367,10 +376,7 @@ pub(crate) fn view_status_card_with_location(
                 iced::gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_4))
                     .add_stop(0.0, with_alpha(status_card_bg_top(dark_mode), opacity))
                     .add_stop(0.5, with_alpha(status_card_bg_mid(dark_mode), opacity))
-                    .add_stop(
-                        1.0,
-                        with_alpha(status_card_bg_bottom(dark_mode), opacity),
-                    ),
+                    .add_stop(1.0, with_alpha(status_card_bg_bottom(dark_mode), opacity)),
             ))),
             border: Border {
                 color: status_card_border(variant),
@@ -479,7 +485,10 @@ fn status_secondary_text(dark_mode: bool) -> Color {
 
 /// Outlined status indicator: a large circular outline, an inner ring with
 /// a faint internal glow, and the state glyph (white check when Ready).
-fn status_indicator(variant: HomeConnectionVariant, dark_mode: bool) -> iced::Element<'static, AppMessage> {
+fn status_indicator(
+    variant: HomeConnectionVariant,
+    dark_mode: bool,
+) -> iced::Element<'static, AppMessage> {
     let accent = variant_accent(variant);
     let (glyph, glyph_color) = match variant {
         HomeConnectionVariant::Ready => (
@@ -685,17 +694,34 @@ pub(crate) fn security_pill() -> iced::Element<'static, AppMessage> {
 /// Compact live Network Status summary. The counts are already derived by
 /// [`NetworkMapState`]; this widget only formats and lays them out.
 fn network_stats_footer(dep: &StatusCardDependency) -> iced::Element<'static, AppMessage> {
-
     Row::new()
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("Mesh {}", dep.health_label)).color(variant_accent(dep.variant)))
+        .push(
+            fonts::type_role_text(
+                TypeRole::SupportingText,
+                format!("Mesh {}", dep.health_label),
+            )
+            .color(variant_accent(dep.variant)),
+        )
         .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} direct", dep.direct_peers)))
+        .push(fonts::type_role_text(
+            TypeRole::SupportingText,
+            format!("{} direct", dep.direct_peers),
+        ))
         .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} relayed", dep.relayed_peers)))
+        .push(fonts::type_role_text(
+            TypeRole::SupportingText,
+            format!("{} relayed", dep.relayed_peers),
+        ))
         .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, dep.encryption_status.clone()))
+        .push(fonts::type_role_text(
+            TypeRole::SupportingText,
+            dep.encryption_status.clone(),
+        ))
         .push(fonts::type_role_text(TypeRole::Metadata, "·"))
-        .push(fonts::type_role_text(TypeRole::SupportingText, format!("{} neighbours", dep.neighbor_count)))
+        .push(fonts::type_role_text(
+            TypeRole::SupportingText,
+            format!("{} neighbours", dep.neighbor_count),
+        ))
         .spacing(design_tokens::SPACE_8)
         .width(Length::Fill)
         .wrap()
@@ -823,17 +849,25 @@ fn network_map(
 }
 
 fn map_lights_handle(dep: &StatusCardDependency, width: f32, height: f32) -> svg::Handle {
-    let mut points = dep.network_map_points.iter().map(|point| {
-        (point.node_id, point.latitude_bits, point.longitude_bits)
-    }).collect::<Vec<_>>();
+    let mut points = dep
+        .network_map_points
+        .iter()
+        .map(|point| (point.node_id, point.latitude_bits, point.longitude_bits))
+        .collect::<Vec<_>>();
     points.sort_unstable();
     let key = MapCacheKey {
         width_bits: width.to_bits(),
         height_bits: height.to_bits(),
         points,
-        accent: [dep.accent_color.r.to_bits(), dep.accent_color.g.to_bits(), dep.accent_color.b.to_bits()],
+        accent: [
+            dep.accent_color.r.to_bits(),
+            dep.accent_color.g.to_bits(),
+            dep.accent_color.b.to_bits(),
+        ],
     };
-    let mut cache = network_map_cache().lock().unwrap_or_else(|error| error.into_inner());
+    let mut cache = network_map_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if let Some(handle) = cache.get(&key) {
         return handle.clone();
     }
@@ -853,12 +887,28 @@ fn map_lights_svg(key: &MapCacheKey) -> String {
     let map_height = 724.0 * scale;
     let left = (width - map_width) / 2.0;
     let top = (height - map_height) / 2.0;
-    let points = key.points.iter().filter_map(|(_, latitude, longitude)| {
-        let (x, y) = project_point(f64::from_bits(*latitude), f64::from_bits(*longitude), map_width, map_height)?;
-        Some(ProjectedMapPoint { x: left + x, y: top + y })
-    }).collect::<Vec<_>>();
-    let [r, g, b] = key.accent.map(|bits| (f32::from_bits(bits).clamp(0.0, 1.0) * 255.0).round() as u8);
-    let mut output = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">"#);
+    let points = key
+        .points
+        .iter()
+        .filter_map(|(_, latitude, longitude)| {
+            let (x, y) = project_point(
+                f64::from_bits(*latitude),
+                f64::from_bits(*longitude),
+                map_width,
+                map_height,
+            )?;
+            Some(ProjectedMapPoint {
+                x: left + x,
+                y: top + y,
+            })
+        })
+        .collect::<Vec<_>>();
+    let [r, g, b] = key
+        .accent
+        .map(|bits| (f32::from_bits(bits).clamp(0.0, 1.0) * 255.0).round() as u8);
+    let mut output = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">"#
+    );
     // Alpha compositing increases the brightness of overlapping lights without
     // moving their geographic centres. Never jitter nearby peers on a map.
     for point in points {
@@ -955,7 +1005,11 @@ mod tests {
         let mut key = MapCacheKey {
             width_bits: 510.0f32.to_bits(),
             height_bits: 240.0f32.to_bits(),
-            points: vec![(iroh_base::SecretKey::from_bytes(&[1; 32]).public(), 0.0f64.to_bits(), 0.0f64.to_bits())],
+            points: vec![(
+                iroh_base::SecretKey::from_bytes(&[1; 32]).public(),
+                0.0f64.to_bits(),
+                0.0f64.to_bits(),
+            )],
             accent: [0.0f32.to_bits(), 1.0f32.to_bits(), 0.0f32.to_bits()],
         };
         let lit = map_lights_svg(&key);
@@ -964,7 +1018,11 @@ mod tests {
         assert!(!lit.contains("data:image"));
         key.points.clear();
         assert!(!map_lights_svg(&key).contains("<circle"));
-        key.points.push((iroh_base::SecretKey::from_bytes(&[2; 32]).public(), f64::NAN.to_bits(), 0.0f64.to_bits()));
+        key.points.push((
+            iroh_base::SecretKey::from_bytes(&[2; 32]).public(),
+            f64::NAN.to_bits(),
+            0.0f64.to_bits(),
+        ));
         assert!(!map_lights_svg(&key).contains("<circle"));
     }
 
@@ -1107,11 +1165,15 @@ mod tests {
         let key = MapCacheKey {
             width_bits: 1000.0f32.to_bits(),
             height_bits: 500.0f32.to_bits(),
-            points: (1..=8).map(|byte| (
-                iroh_base::SecretKey::from_bytes(&[byte; 32]).public(),
-                0.0f64.to_bits(),
-                0.0f64.to_bits(),
-            )).collect(),
+            points: (1..=8)
+                .map(|byte| {
+                    (
+                        iroh_base::SecretKey::from_bytes(&[byte; 32]).public(),
+                        0.0f64.to_bits(),
+                        0.0f64.to_bits(),
+                    )
+                })
+                .collect(),
             accent: [1.0f32.to_bits(); 3],
         };
         let svg = map_lights_svg(&key);
@@ -1122,17 +1184,18 @@ mod tests {
     #[test]
     fn city_lights_match_registered_artwork_at_different_sizes() {
         let map = ::image::load_from_memory(include_bytes!("../../../assets/status/world-map.png"))
-            .unwrap().to_rgba8();
+            .unwrap()
+            .to_rgba8();
         // Inland city fixtures across hemispheres, plus ocean controls: tests
         // the actual raster registration, not just the projection's midpoint.
         for (latitude, longitude, land) in [
             (-35.28, 149.13, true), // Canberra
-            (48.86, 2.35, true),   // Paris
-            (39.90, 116.41, true), // Beijing
+            (48.86, 2.35, true),    // Paris
+            (39.90, 116.41, true),  // Beijing
             (-15.79, -47.88, true), // Brasilia
-            (41.88, -87.63, true), // Chicago
-            (0.0, -140.0, false),  // Pacific
-            (-30.0, -20.0, false), // Atlantic
+            (41.88, -87.63, true),  // Chicago
+            (0.0, -140.0, false),   // Pacific
+            (-30.0, -20.0, false),  // Atlantic
         ] {
             let (x, y) = project_point(latitude, longitude, 1448.0, 724.0).unwrap();
             assert_eq!(map.get_pixel(x as u32, y as u32)[3] > 50, land);
@@ -1140,8 +1203,11 @@ mod tests {
                 let key = MapCacheKey {
                     width_bits: width.to_bits(),
                     height_bits: height.to_bits(),
-                    points: vec![(iroh_base::SecretKey::from_bytes(&[1; 32]).public(),
-                        latitude.to_bits(), longitude.to_bits())],
+                    points: vec![(
+                        iroh_base::SecretKey::from_bytes(&[1; 32]).public(),
+                        latitude.to_bits(),
+                        longitude.to_bits(),
+                    )],
                     accent: [1.0f32.to_bits(); 3],
                 };
                 let scale = (f64::from(width) / 1448.0).min(f64::from(height) / 724.0);

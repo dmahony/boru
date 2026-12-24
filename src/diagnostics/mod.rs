@@ -54,8 +54,8 @@ use crate::control_plane::advertisement::RoomVisibility;
 use crate::TopicId;
 
 // ── Submodules ─────────────────────────────────────────────
-mod counters;
 mod companion;
+mod counters;
 #[cfg(test)]
 mod counters_tests;
 mod events;
@@ -69,8 +69,8 @@ mod store;
 mod tests;
 
 // ── Re-exports (public facade, BORU-CORE-002) ──────────────
-pub use counters::*;
 pub use companion::*;
+pub use counters::*;
 pub use events::*;
 pub use gui::*;
 pub use probes::*;

@@ -3,24 +3,24 @@ use super::*;
 use iced::advanced::{layout, widget::Tree};
 use iced::{Font, Pixels, Size};
 
-#[path = "toolbar_tests.rs"]
-mod toolbar_tests;
-#[path = "ticket_tests.rs"]
-mod ticket_tests;
+#[path = "accessibility_tests.rs"]
+mod accessibility_tests;
 #[path = "action_tests.rs"]
 mod action_tests;
 #[path = "card_tests.rs"]
 mod card_tests;
+#[path = "performance_tests.rs"]
+mod performance_tests;
 #[path = "responsive_tests.rs"]
 mod responsive_tests;
 #[path = "spotlight_tests.rs"]
 mod spotlight_tests;
 #[path = "state_tests.rs"]
 mod state_tests;
-#[path = "accessibility_tests.rs"]
-mod accessibility_tests;
-#[path = "performance_tests.rs"]
-mod performance_tests;
+#[path = "ticket_tests.rs"]
+mod ticket_tests;
+#[path = "toolbar_tests.rs"]
+mod toolbar_tests;
 
 fn snapshot() -> DiscoverDependency {
     DiscoverDependency {

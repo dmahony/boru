@@ -434,7 +434,6 @@ where
     }
 }
 
-
 /// A room advertisement broadcast into the directory topic.
 ///
 /// Peers can use this to discover public rooms without needing an
@@ -787,7 +786,14 @@ impl<'de> Deserialize<'de> for SignedMessage {
 
         deserializer.deserialize_struct(
             "SignedMessage",
-            &["from", "data", "signature", "sent_at", "compression", "message_id"],
+            &[
+                "from",
+                "data",
+                "signature",
+                "sent_at",
+                "compression",
+                "message_id",
+            ],
             SignedMessageVisitor,
         )
     }
@@ -862,10 +868,9 @@ impl SignedMessage {
     }
 
     /// Verify and decode a message while also returning its stable address.
-    pub fn verify_and_decode_with_id(
-        bytes: &[u8],
-    ) -> Result<(PublicKey, Message, u64, MessageId)> {
-        let signed_message: Self = postcard::from_bytes(bytes).std_context("decode signed message")?;
+    pub fn verify_and_decode_with_id(bytes: &[u8]) -> Result<(PublicKey, Message, u64, MessageId)> {
+        let signed_message: Self =
+            postcard::from_bytes(bytes).std_context("decode signed message")?;
         let (from, message, sent_at) = Self::verify_and_decode(bytes)?;
         let embedded = *signed_message.message_id.as_ref();
         let id = if embedded == [0; 32] {
@@ -1102,23 +1107,34 @@ impl ManagedRoomInvitation {
         if self.version != 1 || self.ticket.topic != self.bootstrap.group_id {
             return Err(anyhow::anyhow!("managed invitation version or topic mismatch").into());
         }
-        self.bootstrap.verify(self.ticket.topic, self.bootstrap.owner)
+        self.bootstrap
+            .verify(self.ticket.topic, self.bootstrap.owner)
             .map_err(|e| anyhow::anyhow!("invalid managed invitation bootstrap: {e}"))?;
         let bytes = postcard::to_stdvec(self).std_context("encode managed invitation")?;
-        Ok(format!("{}{}", Self::PREFIX, data_encoding::BASE64URL_NOPAD.encode(&bytes)))
+        Ok(format!(
+            "{}{}",
+            Self::PREFIX,
+            data_encoding::BASE64URL_NOPAD.encode(&bytes)
+        ))
     }
 
     /// Decode and cryptographically validate an owner-bound invitation.
     pub fn parse(input: &str) -> Result<Self> {
-        let encoded = input.trim().strip_prefix(Self::PREFIX)
+        let encoded = input
+            .trim()
+            .strip_prefix(Self::PREFIX)
             .ok_or_else(|| anyhow::anyhow!("not a managed-room invitation"))?;
-        let bytes = data_encoding::BASE64URL_NOPAD.decode(encoded.as_bytes())
+        let bytes = data_encoding::BASE64URL_NOPAD
+            .decode(encoded.as_bytes())
             .std_context("decode managed invitation encoding")?;
-        let invitation: Self = postcard::from_bytes(&bytes).std_context("decode managed invitation")?;
+        let invitation: Self =
+            postcard::from_bytes(&bytes).std_context("decode managed invitation")?;
         if invitation.version != 1 || invitation.ticket.topic != invitation.bootstrap.group_id {
             return Err(anyhow::anyhow!("managed invitation version or topic mismatch").into());
         }
-        invitation.bootstrap.verify(invitation.ticket.topic, invitation.bootstrap.owner)
+        invitation
+            .bootstrap
+            .verify(invitation.ticket.topic, invitation.bootstrap.owner)
             .map_err(|e| anyhow::anyhow!("invalid managed invitation bootstrap: {e}"))?;
         Ok(invitation)
     }
@@ -1151,20 +1167,27 @@ impl ManagedRoomInvitationV2 {
     pub fn encode(&self) -> Result<String> {
         self.validate()?;
         let bytes = postcard::to_stdvec(self).std_context("encode managed invitation v2")?;
-        Ok(format!("{}{}", Self::PREFIX, data_encoding::BASE64URL_NOPAD.encode(&bytes)))
+        Ok(format!(
+            "{}{}",
+            Self::PREFIX,
+            data_encoding::BASE64URL_NOPAD.encode(&bytes)
+        ))
     }
 
     /// Decode and verify the topic, pinned owner, and recipient-specific event.
     pub fn parse(input: &str) -> Result<Self> {
-        let encoded = input.trim().strip_prefix(Self::PREFIX)
+        let encoded = input
+            .trim()
+            .strip_prefix(Self::PREFIX)
             .ok_or_else(|| anyhow::anyhow!("not a managed-room v2 invitation"))?;
         if encoded.len() > Self::MAX_ENCODED_LEN {
             return Err(anyhow::anyhow!("managed invitation is too large").into());
         }
-        let bytes = data_encoding::BASE64URL_NOPAD.decode(encoded.as_bytes())
+        let bytes = data_encoding::BASE64URL_NOPAD
+            .decode(encoded.as_bytes())
             .std_context("decode managed invitation v2 encoding")?;
-        let invitation: Self = postcard::from_bytes(&bytes)
-            .std_context("decode managed invitation v2")?;
+        let invitation: Self =
+            postcard::from_bytes(&bytes).std_context("decode managed invitation v2")?;
         invitation.validate()?;
         Ok(invitation)
     }
@@ -1176,14 +1199,17 @@ impl ManagedRoomInvitationV2 {
         if self.version != 2 || self.ticket.topic != self.bootstrap.group_id {
             return Err(anyhow::anyhow!("managed invitation v2 version or topic mismatch").into());
         }
-        self.bootstrap.verify(self.ticket.topic, self.bootstrap.owner)
+        self.bootstrap
+            .verify(self.ticket.topic, self.bootstrap.owner)
             .map_err(|e| anyhow::anyhow!("invalid managed invitation bootstrap: {e}"))?;
-        let mut initial = crate::authorization::AuthorizationState::new(self.ticket.topic, self.bootstrap.owner);
+        let mut initial =
+            crate::authorization::AuthorizationState::new(self.ticket.topic, self.bootstrap.owner);
         for event in &self.events {
             if event.group_id != self.ticket.topic {
                 return Err(anyhow::anyhow!("managed invitation event topic mismatch").into());
             }
-            initial.apply(event)
+            initial
+                .apply(event)
                 .map_err(|e| anyhow::anyhow!("invalid managed invitation event: {e}"))?;
         }
         let Some(admission) = self.events.last() else {
@@ -1191,7 +1217,10 @@ impl ManagedRoomInvitationV2 {
         };
         if admission.actor != self.bootstrap.owner
             || admission.target != self.recipient
-            || !matches!(admission.action, crate::authorization::AuthorizationAction::Admit { .. })
+            || !matches!(
+                admission.action,
+                crate::authorization::AuthorizationAction::Admit { .. }
+            )
         {
             return Err(anyhow::anyhow!("managed invitation admission binding mismatch").into());
         }
@@ -1536,14 +1565,16 @@ mod tests {
             1,
             other.public(),
             AuthorizationAction::Admit { role: Role::Member },
-        ).unwrap();
+        )
+        .unwrap();
         let admission = AuthorizationEvent::sign(
             &owner,
             topic,
             2,
             recipient.public(),
             AuthorizationAction::Admit { role: Role::Member },
-        ).unwrap();
+        )
+        .unwrap();
         let invitation = ManagedRoomInvitationV2 {
             version: 2,
             ticket: Ticket::new(topic, Vec::new()),
@@ -1552,15 +1583,23 @@ mod tests {
             events: vec![prior_admission, admission],
         };
         let encoded = invitation.encode().unwrap();
-        assert_eq!(ManagedRoomInvitationV2::parse(&encoded).unwrap(), invitation);
+        assert_eq!(
+            ManagedRoomInvitationV2::parse(&encoded).unwrap(),
+            invitation
+        );
 
         let mut substituted = invitation.clone();
         substituted.recipient = other.public();
         assert!(substituted.encode().is_err());
-        assert!(ManagedRoomInvitation::parse(&ManagedRoomInvitation {
-            version: 1,
-            ticket: Ticket::new(topic, Vec::new()),
-            bootstrap: invitation.bootstrap.clone(),
-        }.encode().unwrap()).is_ok());
+        assert!(ManagedRoomInvitation::parse(
+            &ManagedRoomInvitation {
+                version: 1,
+                ticket: Ticket::new(topic, Vec::new()),
+                bootstrap: invitation.bootstrap.clone(),
+            }
+            .encode()
+            .unwrap()
+        )
+        .is_ok());
     }
 }

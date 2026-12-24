@@ -8,9 +8,7 @@ use super::CatalogueHandler;
 use std::sync::Arc;
 
 use crate::catalogue_limits::{MAX_CATALOGUE_FILES, MAX_COLLECTIONS, MAX_FILE_SIZE_BYTES};
-use crate::catalogue_model::{
-    CatalogueView, SignedCatalogueCursor, SignedFileCatalogue,
-};
+use crate::catalogue_model::{CatalogueView, SignedCatalogueCursor, SignedFileCatalogue};
 use crate::catalogue_policy::validate_catalogue_view;
 use crate::catalogue_protocol::CatalogErrorCode;
 use crate::catalogue_rate_limits::MAX_CONCURRENT_CATALOGUE_CONNECTIONS;

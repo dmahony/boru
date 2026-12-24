@@ -9,12 +9,12 @@ use std::time::Instant;
 
 use iroh::PublicKey;
 
+use crate::authorization::{AuthorizationEvent, AuthorizationState, Permission};
 use crate::chat_callbacks::ChatCallbacks;
 use crate::chat_core::protocol::MessageHash;
+use crate::chat_core::typing::TypingState;
 use crate::chat_core::{ChatEntry, Composer, StatusContext, Ticket};
 use crate::friends::{FriendId, FriendsStore};
-use crate::chat_core::typing::TypingState;
-use crate::authorization::{AuthorizationEvent, AuthorizationState, Permission};
 use crate::proto::TopicId;
 
 // ── App state ─────────────────────────────────────────────────────────────────
@@ -197,13 +197,29 @@ impl ChatCallbacks for AppState {
         _name: &str,
         signed_bytes: Option<Vec<u8>>,
     ) {
-        let (Some(topic), Some(bytes)) = (topic, signed_bytes) else { return; };
-        if !matches!(super::SignedMessage::verify_and_decode(&bytes),
-            Ok((_, super::Message::FileOffer { .. } | super::Message::FileOfferReady { .. }, _))) {
+        let (Some(topic), Some(bytes)) = (topic, signed_bytes) else {
+            return;
+        };
+        if !matches!(
+            super::SignedMessage::verify_and_decode(&bytes),
+            Ok((
+                _,
+                super::Message::FileOffer { .. } | super::Message::FileOfferReady { .. },
+                _
+            ))
+        ) {
             return;
         }
-        let result = crate::store::MessageStore::open(&self.friends.data_dir().join("message_store.db"))
-            .and_then(|store| store.persist_direct_offer(topic.as_bytes(), &bytes, self.local_public.as_bytes(), None));
+        let result =
+            crate::store::MessageStore::open(&self.friends.data_dir().join("message_store.db"))
+                .and_then(|store| {
+                    store.persist_direct_offer(
+                        topic.as_bytes(),
+                        &bytes,
+                        self.local_public.as_bytes(),
+                        None,
+                    )
+                });
         if let Err(error) = result {
             tracing::warn!(%error, "failed to persist direct offer history");
         }
@@ -213,7 +229,12 @@ impl ChatCallbacks for AppState {
         self.local_public
     }
 
-    fn room_allows(&self, topic: Option<TopicId>, peer: &PublicKey, permission: Permission) -> bool {
+    fn room_allows(
+        &self,
+        topic: Option<TopicId>,
+        peer: &PublicKey,
+        permission: Permission,
+    ) -> bool {
         let Some(topic) = topic else {
             return true;
         };
@@ -222,8 +243,14 @@ impl ChatCallbacks for AppState {
             .is_some_and(|state| state.allows(peer, permission))
     }
 
-    fn apply_room_authorization(&mut self, topic: Option<TopicId>, event: AuthorizationEvent) -> bool {
-        let Some(topic) = topic else { return false; };
+    fn apply_room_authorization(
+        &mut self,
+        topic: Option<TopicId>,
+        event: AuthorizationEvent,
+    ) -> bool {
+        let Some(topic) = topic else {
+            return false;
+        };
         let Some(state) = self.room_authorization.get_mut(&topic) else {
             return false;
         };
@@ -401,12 +428,7 @@ impl ChatCallbacks for AppState {
         }
     }
 
-    fn on_typing(
-        &mut self,
-        topic: Option<crate::proto::TopicId>,
-        peer: PublicKey,
-        active: bool,
-    ) {
+    fn on_typing(&mut self, topic: Option<crate::proto::TopicId>, peer: PublicKey, active: bool) {
         let Some(topic) = topic else { return };
         if active {
             self.typing.set(topic, peer, Instant::now());
@@ -447,5 +469,3 @@ impl ChatCallbacks for AppState {
         let _ = (event_id, state);
     }
 }
-
-
