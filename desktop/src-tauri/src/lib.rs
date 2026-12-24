@@ -133,7 +133,8 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         send_message,
         mark_read,
         commands::open_room::open_room,
-        file_offers_list, file_offer_get, select_external_file
+        file_offers_list, file_offer_get, select_external_file,
+        shared_file_permissions_list, shared_file_permission_grant, shared_file_permission_revoke, shared_file_unshare
     ]
 }
 
@@ -178,6 +179,159 @@ async fn file_offer_get(state: State<'_, AppState>, content_hash: String) -> Res
         .map_err(db_error)?.map(|row| to_file_offer(runtime, row)).transpose()).await
 }
 
+/// These rows are unsigned local policy state from this installation's SQLite database.
+/// They are not signed attestations and do not represent peer-authoritative permissions.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedFilePermissionDto {
+    content_hash: String,
+    grantor_user_id: String,
+    grantee_user_id: String,
+    permission: String,
+    created_at_ms: u64,
+    expires_at_ms: Option<u64>,
+    provenance: &'static str,
+}
+
+fn to_permission_dto(row: boru_core::storage::SharedFilePermission) -> SharedFilePermissionDto {
+    SharedFilePermissionDto {
+        content_hash: row.content_hash,
+        grantor_user_id: row.grantor_user_id,
+        grantee_user_id: row.grantee_user_id,
+        permission: row.permission,
+        created_at_ms: row.created_at_ms,
+        expires_at_ms: row.expires_at_ms,
+        provenance: "unsignedLocalPolicy",
+    }
+}
+
+#[tauri::command]
+async fn shared_file_permissions_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<SharedFilePermissionDto>, bridge::AppError> {
+    with_runtime(state, |runtime| {
+        runtime
+            .storage()
+            .list_permissions_for_grantor(&local_profile_id(runtime))
+            .map(|rows| rows.into_iter().map(to_permission_dto).collect())
+            .map_err(db_error)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PermissionGrantRequest {
+    content_hash: String,
+    grantee_user_id: String,
+    permission: String,
+    expires_at_ms: Option<u64>,
+}
+
+fn validate_permission_grant(
+    request: &PermissionGrantRequest,
+) -> Result<boru_core::rings::RingPermission, bridge::AppError> {
+    let permission =
+        boru_core::rings::RingPermission::from_str(&request.permission).ok_or_else(|| {
+            bridge::AppError::InvalidParam {
+                field: "permission".into(),
+                reason: "must be read, write, or delete".into(),
+            }
+        })?;
+    if request.content_hash.is_empty() || request.grantee_user_id.is_empty() {
+        return Err(bridge::AppError::InvalidParam {
+            field: "grant".into(),
+            reason: "content hash and grantee are required".into(),
+        });
+    }
+    if let Some(expires) = request.expires_at_ms {
+        let expires = i64::try_from(expires).map_err(|_| bridge::AppError::InvalidParam {
+            field: "expiresAtMs".into(),
+            reason: "timestamp is outside SQLite integer range".into(),
+        })?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(db_error)?
+            .as_millis();
+        if expires as u128 <= now {
+            return Err(bridge::AppError::InvalidParam {
+                field: "expiresAtMs".into(),
+                reason: "must be a future timestamp".into(),
+            });
+        }
+    }
+    Ok(permission)
+}
+
+#[tauri::command]
+async fn shared_file_permission_grant(
+    state: State<'_, AppState>,
+    request: PermissionGrantRequest,
+) -> Result<(), bridge::AppError> {
+    let permission = validate_permission_grant(&request)?;
+    with_runtime(state, move |runtime| {
+        runtime
+            .storage()
+            .grant_permission(
+                &request.content_hash,
+                &local_profile_id(runtime),
+                &request.grantee_user_id,
+                permission.as_str(),
+                request.expires_at_ms,
+            )
+            .map_err(db_error)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PermissionRevokeRequest {
+    content_hash: String,
+    grantee_user_id: String,
+    permission: String,
+}
+
+#[tauri::command]
+async fn shared_file_permission_revoke(
+    state: State<'_, AppState>,
+    request: PermissionRevokeRequest,
+) -> Result<bool, bridge::AppError> {
+    let permission =
+        boru_core::rings::RingPermission::from_str(&request.permission).ok_or_else(|| {
+            bridge::AppError::InvalidParam {
+                field: "permission".into(),
+                reason: "must be read, write, or delete".into(),
+            }
+        })?;
+    with_runtime(state, move |runtime| {
+        runtime
+            .storage()
+            .revoke_permission(
+                &request.content_hash,
+                &local_profile_id(runtime),
+                &request.grantee_user_id,
+                permission.as_str(),
+            )
+            .map_err(db_error)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn shared_file_unshare(
+    state: State<'_, AppState>,
+    content_hash: String,
+) -> Result<bool, bridge::AppError> {
+    with_runtime(state, move |runtime| {
+        runtime
+            .storage()
+            .delete_shared_file(&content_hash, &local_profile_id(runtime))
+            .map_err(db_error)
+    })
+    .await
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExternalFileRequest { path: String, display_filename: String, description: Option<String>, reference: bool }
@@ -197,6 +351,79 @@ fn validate_selected_file(path: &std::path::Path, name: &str, description: Optio
 #[cfg(test)]
 mod file_offer_bridge_tests {
     use super::*;
+
+    #[test]
+    fn permission_dto_marks_local_unsigned_provenance_and_mutations_are_scoped() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = boru_core::storage::Storage::open(dir.path()).unwrap();
+        storage
+            .put_file_object("hash", 4, "text/plain", "file.bin", b"data")
+            .unwrap();
+        storage
+            .upsert_shared_file("hash", "owner", "hash", "file.bin", None, false)
+            .unwrap();
+        storage
+            .upsert_shared_file("hash", "other-owner", "hash", "file.bin", None, false)
+            .unwrap();
+        storage
+            .grant_permission("hash", "owner", "peer", "read", None)
+            .unwrap();
+        storage
+            .grant_permission("hash", "other-owner", "peer", "write", None)
+            .unwrap();
+        let row = storage
+            .list_permissions_for_grantor("owner")
+            .unwrap()
+            .remove(0);
+        let dto = to_permission_dto(row);
+        assert_eq!(dto.provenance, "unsignedLocalPolicy");
+        assert_eq!(dto.permission, "read");
+        assert_eq!(dto.grantee_user_id, "peer");
+        assert!(storage
+            .revoke_permission("hash", "owner", "peer", "read")
+            .unwrap());
+        assert!(!storage
+            .revoke_permission("hash", "owner", "peer", "read")
+            .unwrap());
+        assert_eq!(
+            storage
+                .list_permissions_for_grantor("other-owner")
+                .unwrap()
+                .len(),
+            1
+        );
+        storage
+            .grant_permission("hash", "owner", "peer", "delete", None)
+            .unwrap();
+        assert!(storage.delete_shared_file("hash", "owner").unwrap());
+        assert!(storage
+            .list_permissions_for_grantor("owner")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            storage
+                .list_permissions_for_grantor("other-owner")
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn permission_grants_accept_only_known_rights_and_future_sqlite_timestamps() {
+        let request = |permission: &str, expires_at_ms| PermissionGrantRequest {
+            content_hash: "hash".into(),
+            grantee_user_id: "peer".into(),
+            permission: permission.into(),
+            expires_at_ms,
+        };
+        assert!(validate_permission_grant(&request("read", None)).is_ok());
+        assert!(validate_permission_grant(&request("write", Some(u64::MAX))).is_err());
+        assert!(validate_permission_grant(&request("rename", None)).is_err());
+        assert!(validate_permission_grant(&request("delete", Some(0))).is_err());
+        let far_future = i64::MAX as u64;
+        assert!(validate_permission_grant(&request("delete", Some(far_future))).is_ok());
+    }
 
     #[test]
     fn validates_selected_regular_file_and_rejects_bad_name() {
