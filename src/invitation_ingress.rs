@@ -8,12 +8,23 @@ pub const MAX_INVITATION_URI_LEN: usize = 1_100_000;
 pub const MAX_INVITATION_FILE_LEN: usize = 1_100_000;
 
 /// Return one verified invitation's display-only metadata. This does not contain ticket or secret data.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct VerifiedInvitation {
     /// Room owner public-key display string.
     pub owner: String,
     /// Invitation recipient public-key display string.
     pub recipient: String,
+    // Kept private: callers can only consume the cryptographically verified
+    // value returned by this module; external payloads are never re-parsed.
+    invitation: ManagedRoomInvitationV2,
+}
+
+impl VerifiedInvitation {
+    /// Consume the validated invitation after the caller's explicit approval.
+    /// The typed value includes the already-verified bootstrap ticket.
+    pub fn into_invitation(self) -> ManagedRoomInvitationV2 {
+        self.invitation
+    }
 }
 
 /// Parse and cryptographically verify a strict Boru invitation URI.
@@ -75,6 +86,7 @@ fn validate_payload(
     Ok(VerifiedInvitation {
         owner: invitation.bootstrap.owner.fmt_short().to_string(),
         recipient: invitation.recipient.fmt_short().to_string(),
+        invitation,
     })
 }
 

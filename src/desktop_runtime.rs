@@ -212,11 +212,21 @@ impl RoomEventPublisher {
 impl RoomSenderSession {
     /// Subscribe to a room once, retain the sender, and keep the receiver in a pump.
     pub async fn join(&self, conversation_id: [u8; 32]) -> Result<()> {
+        self.join_with_bootstrap(conversation_id, Vec::new()).await
+    }
+
+    /// Subscribe using already-validated endpoint-bearing invitation peers.
+    pub async fn join_with_bootstrap(
+        &self,
+        conversation_id: [u8; 32],
+        bootstrap: Vec<iroh::EndpointAddr>,
+    ) -> Result<()> {
         let topic = crate::TopicId::from_bytes(conversation_id);
         if self.senders.lock().await.contains_key(&topic) {
             return Ok(());
         }
-        let (sender, receiver) = self.gossip.subscribe(topic, Vec::new()).await?.split();
+        let bootstrap = bootstrap.into_iter().map(|addr| addr.id).collect();
+        let (sender, receiver) = self.gossip.subscribe(topic, bootstrap).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
         // One pump per topic, spawned with a child token so runtime shutdown
