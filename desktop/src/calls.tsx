@@ -7,6 +7,15 @@ type ActiveCall = { callId: string; peerId: string; callKind: CallKind; audioMut
 type State = { incoming: CallEvent | null; outgoing: { callId: string; peerId: string; callKind: CallKind } | null; active: ActiveCall | null; status: string; error: string };
 const initial: State = { incoming: null, outgoing: null, active: null, status: "", error: "" };
 
+export function formatCallError(cause: unknown, operation = "Call") {
+  const detail = typeof cause === "string" ? cause : cause instanceof Error ? cause.message : String(cause);
+  const text = detail.toLowerCase();
+  if (/permission|denied|notallowed|access is denied/.test(text)) return `${operation} needs microphone/camera permission. Allow access for Boru in your system privacy settings, then try again.`;
+  if (/suspend|notreadable|busy|in use|temporarily unavailable/.test(text)) return `${operation} cannot use the media device right now. Close other apps using the microphone/camera, reconnect the device, then try again.`;
+  if (/notfound|no camera|no device|device not found|unavailable/.test(text)) return `${operation} cannot find a usable microphone/camera. Connect or enable a device in system settings, then try again.`;
+  return `${operation} failed. Check microphone/camera permissions and device availability, then try again.`;
+}
+
 export function reduceCallState(state: State, event: CallEvent): State {
   if (event.kind === "incoming") return { ...state, incoming: event, outgoing: null, status: "Incoming call", error: "" };
   if (event.kind === "outgoingRinging" && event.callId) return { ...state, incoming: null, outgoing: { callId: event.callId, peerId: event.peerId ?? "", callKind: state.outgoing && state.outgoing.callId === event.callId ? state.outgoing.callKind : "Voice" }, status: "Ringing…", error: "" };
@@ -14,7 +23,7 @@ export function reduceCallState(state: State, event: CallEvent): State {
   if (event.kind === "active" && event.callId) return { ...state, incoming: null, outgoing: null, active: { callId: event.callId, peerId: event.peerId ?? "", callKind: event.callKind ?? "Voice", audioMuted: false, videoEnabled: false }, status: "Call active", error: "" };
   if (event.kind === "mediaStateChanged") return state;
   if (event.kind === "failed" && !event.callId) return { ...state, error: event.reason || "Call action failed" };
-  if ((event.kind === "ended" || event.kind === "failed") && (state.active?.callId === event.callId || state.incoming?.callId === event.callId || state.outgoing?.callId === event.callId)) return { ...initial, status: event.kind === "ended" ? "Call ended" : "Call failed", error: event.kind === "failed" ? (event.reason || "Call could not be established") : "" };
+  if ((event.kind === "ended" || event.kind === "failed") && (state.active?.callId === event.callId || state.incoming?.callId === event.callId || state.outgoing?.callId === event.callId)) return { ...initial, status: event.kind === "ended" ? "Call ended" : "Call failed", error: event.kind === "failed" ? (/device|permission|audio|camera|microphone|media/i.test(event.reason ?? "") ? formatCallError(event.reason, "Call") : (event.reason || "Call could not be established")) : "" };
   return state;
 }
 
@@ -33,7 +42,7 @@ export function CallsPanel() {
       if (inFlight.current) return;
       inFlight.current = true;
       try { const event = await invoke<CallEvent | null>("poll_call_event"); if (live && event) { setState(current => reduceCallState(current, event)); if (event.kind === "ended" || event.kind === "failed") { setMuted(false); setDeafened(false); setCameraEnabled(false); } } }
-      catch (cause) { if (live) setState(current => ({ ...current, error: `Call status unavailable: ${String(cause)}` })); }
+      catch (cause) { if (live) setState(current => ({ ...current, error: formatCallError(cause, "Call status") })); }
       finally { inFlight.current = false; }
     };
     void poll();
@@ -43,13 +52,13 @@ export function CallsPanel() {
   async function action(name: string, request: object): Promise<boolean> {
     setBusy(true); setState(current => ({ ...current, error: "" }));
     try { await invoke(name, { request }); return true; }
-    catch (cause) { setState(current => ({ ...current, error: `Call action failed: ${String(cause)}` })); return false; }
+    catch (cause) { setState(current => ({ ...current, error: formatCallError(cause, "Call action") })); return false; }
     finally { setBusy(false); }
   }
   async function start() {
     setBusy(true); setState(current => ({ ...current, error: "" }));
     try { const result = await invoke<{ callId: string }>("start_call", { request: { peerId: peerId.trim(), kind } }); setState(current => ({ ...current, outgoing: { callId: result.callId, peerId: peerId.trim(), callKind: kind }, status: "Starting call…" })); }
-    catch (cause) { setState(current => ({ ...current, error: `Call could not start. Check peer authorization and microphone/camera permission or device availability. ${String(cause)}` })); }
+    catch (cause) { setState(current => ({ ...current, outgoing: null, active: null, incoming: null, status: "", error: formatCallError(cause, "Call") })); }
     finally { setBusy(false); }
   }
   const callId = state.active?.callId ?? state.incoming?.callId ?? state.outgoing?.callId;
