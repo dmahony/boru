@@ -152,6 +152,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discovery_event_on_separate_task_is_joined_before_waiting_broadcast() {
+        let (sender, ops) = mock(false);
+        let discovered = peer();
+        let discovery_sender = sender.clone();
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(1);
+        let discovery_task = tokio::spawn(async move {
+            // Mirrors NewDiscoveredPeers/BackgroundSubscribed handling: record
+            // discovery synchronously before acknowledging the event.
+            discovery_sender.note_discovery([discovered]);
+            event_tx.send(discovered).await.unwrap();
+        });
+
+        let broadcast_sender = sender.clone();
+        let (broadcast_tx, broadcast_rx) = tokio::sync::oneshot::channel();
+        let broadcast_task = tokio::spawn(async move {
+            broadcast_rx.await.unwrap();
+            broadcast_sender.broadcast(Bytes::from_static(b"chat payload")).await.unwrap();
+        });
+
+        // Channel handoff establishes that the discovery handler has run before
+        // releasing the independent send task; no scheduler timing is assumed.
+        assert_eq!(event_rx.recv().await, Some(discovered));
+        broadcast_tx.send(()).unwrap();
+        discovery_task.await.unwrap();
+        broadcast_task.await.unwrap();
+        assert_eq!(*ops.events.lock().unwrap(), ["join", "broadcast"]);
+        assert_eq!(ops.joins.load(Ordering::SeqCst), 1);
+        assert_eq!(ops.sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn concurrent_sends_join_one_discovery_batch_once() {
         let (sender, ops) = mock(false);
         sender.note_discovery([peer()]);
