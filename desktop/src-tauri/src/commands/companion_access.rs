@@ -137,6 +137,7 @@ impl CompanionAccessError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use boru_core::{companion_protocol::CompanionLinkManager, store::MessageStore};
 
     #[test]
     fn error_json_is_stable_and_contains_no_error_details() {
@@ -147,6 +148,12 @@ mod tests {
             serde_json::to_string(&error).unwrap(),
             r#"{"code":"persistence_failed"}"#
         );
+        let value = serde_json::to_value(&error).unwrap();
+        let object = value.as_object().unwrap();
+        assert_eq!(object.len(), 1);
+        assert_eq!(object.get("code").unwrap(), "persistence_failed");
+        assert!(!value.to_string().contains("secret"));
+        assert!(!value.to_string().contains("SQL"));
         let decoded: CompanionAccessError =
             serde_json::from_str(r#"{"code":"persistence_failed"}"#).unwrap();
         assert_eq!(decoded, error);
@@ -161,5 +168,83 @@ mod tests {
         let json = serde_json::to_value(response).unwrap();
         assert_eq!(json["invitationPayload"], "opaque-secret");
         assert!(json.get("secret").is_none());
+    }
+
+    fn hex_bytes(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn pending_claim(
+        manager: &CompanionLinkManager,
+        device: iroh::EndpointId,
+        name: &str,
+    ) -> boru_core::companion_protocol::CompanionInvitation {
+        let invitation = manager
+            .create_invitation("host".into(), vec![], 1_000)
+            .unwrap();
+        manager
+            .claim(&invitation.encode().unwrap(), device, name, 1_001)
+            .unwrap();
+        invitation
+    }
+
+    #[test]
+    fn pending_claim_status_reports_pending_and_typed_shape() {
+        let manager = CompanionLinkManager::new(None, true);
+        let device = iroh::SecretKey::generate().public();
+        let invitation = pending_claim(&manager, device, "Phone");
+        assert_eq!(manager.claim_status(&invitation.invitation_id), "pending");
+
+        let response = ClaimStatusResponse {
+            pending: true,
+            device_name: Some("Phone".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            serde_json::json!({"pending": true, "deviceName": "Phone"})
+        );
+    }
+
+    #[test]
+    fn approval_response_corresponds_to_durable_registration() {
+        let store = MessageStore::memory().unwrap();
+        let manager = CompanionLinkManager::new(Some(store.clone()), true);
+        let device = iroh::SecretKey::generate().public();
+        let invitation = pending_claim(&manager, device, "Tablet");
+
+        assert!(manager.approve(invitation.invitation_id, true).unwrap());
+        let response = ApproveCompanionResponse {
+            registration_id: hex_bytes(&invitation.invitation_id),
+        };
+        let stored = store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .expect("approval must persist registration");
+        assert_eq!(stored.registration_id, invitation.invitation_id);
+        assert_eq!(stored.device_id, device.as_bytes());
+        assert_eq!(response.registration_id, hex_bytes(&stored.registration_id));
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            serde_json::json!({"registrationId": hex_bytes(&invitation.invitation_id)})
+        );
+    }
+
+    #[test]
+    fn denial_settles_pending_claim_without_registering_device() {
+        let store = MessageStore::memory().unwrap();
+        let manager = CompanionLinkManager::new(Some(store.clone()), true);
+        let device = iroh::SecretKey::generate().public();
+        let invitation = pending_claim(&manager, device, "Phone");
+
+        assert!(!manager.deny(invitation.invitation_id).unwrap());
+        assert_eq!(manager.claim_status(&invitation.invitation_id), "rejected");
+        assert!(store
+            .device_registration(&invitation.invitation_id)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            serde_json::to_value(DenyCompanionResponse { denied: true }).unwrap(),
+            serde_json::json!({"denied": true})
+        );
     }
 }
