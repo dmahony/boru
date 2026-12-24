@@ -6,9 +6,11 @@
 //! only after the complete archive and bundle layout have been validated.
 
 use flate2::read::GzDecoder;
+#[cfg(unix)]
+use std::fs::File;
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Cursor, Write},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -283,6 +285,9 @@ pub fn materialize_windows_zip(
         .open(marker)?;
     marker_file.write_all(digest.as_bytes())?;
     marker_file.sync_all()?;
+    // Close the marker handle before renaming the directory: an open handle
+    // inside the tree makes MoveFileEx fail with ERROR_ACCESS_DENIED on Windows.
+    drop(marker_file);
     sync_tree(&staging_dir)?;
     fs::rename(&staging_dir, &final_slot).map_err(|error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
@@ -650,7 +655,9 @@ fn sync_tree(path: &Path) -> Result<(), BundleError> {
         }
         sync_directory(path)?;
     } else if metadata.file_type().is_file() {
-        File::open(path)?.sync_all()?;
+        // FlushFileBuffers (sync_all) needs write access on Windows, so a
+        // read-only handle fails with ERROR_ACCESS_DENIED. Open for writing.
+        OpenOptions::new().write(true).open(path)?.sync_all()?;
     } else {
         return Err(BundleError::InvalidArchive(
             "unsupported file type in materialized bundle".into(),
