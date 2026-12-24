@@ -26,13 +26,41 @@ application data directory.
 ## Release producer and metadata
 
 Build the ZIP from the Windows portable executable plus its runtime files, with
-exactly the `Boru/` root. Sign the ZIP with Tauri's updater signing tool using
-a release-only private key supplied by CI secret storage; do not check in the
-private key or put it in a developer environment file. Configure the matching
-Tauri updater public key in the release build's `plugins.updater.pubkey` and
-configure the updater endpoint in `plugins.updater.endpoints`. The signing key
-is the Tauri updater key (not the Authenticode certificate used optionally for
-Windows executable reputation).
+exactly the `Boru/` root. Use the Tauri CLI's external minisign-based updater
+signer (not an app-side signer): `tauri signer sign --private-key "$TAURI_SIGNING_PRIVATE_KEY" --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" Boru-windows-x86_64.zip`.
+The environment variables above are placeholders supplied by protected CI
+secret storage; do not check in the private key or put it in a developer
+configuration file. The command's signature output must be attached to the
+manifest entry for those exact ZIP bytes. Configure the matching Tauri updater
+public key in the release build's `plugins.updater.pubkey` and configure the
+updater endpoint in `plugins.updater.endpoints`. The signing key is the Tauri
+updater key (not the Authenticode certificate used optionally for Windows
+executable reputation).
+
+The manifest JSON contract is:
+
+```json
+{
+  "version": "2.0.0",
+  "notes": "Release notes",
+  "pub_date": "2026-12-24T00:00:00Z",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://updates.example.invalid/Boru-windows-x86_64.zip",
+      "signature": "<Tauri signer output for the exact ZIP bytes>"
+    }
+  }
+}
+```
+
+`version` is SemVer; `notes` is text; `pub_date` is RFC 3339 UTC; each
+`platforms` entry carries the target-specific `url` and minisign `signature`.
+The updater plugin verifies that signature before exposing a `StagedUpdate`.
+The Windows materializer accepts only the resulting private-constructor
+`VerifiedCandidate`, so raw downloads and installer outcomes cannot enter the
+slot-activation path. CI should fail closed if either the ZIP or signature is
+missing and should publish the manifest only after verifying that the URL
+resolves to the bytes that were signed.
 
 Publish the signed payload and a Tauri updater JSON document. The document's
 `version` is the exact SemVer release, `notes` is release text, `pub_date` is an
