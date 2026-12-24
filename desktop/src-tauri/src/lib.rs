@@ -4,6 +4,7 @@ pub mod settings;
 pub mod rooms;
 mod list_rooms;
 pub mod commands;
+pub mod notify;
 #[cfg(feature = "diagnostics-test")]
 mod diagnostics_test;
 mod page_cancel;
@@ -571,6 +572,7 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 pub fn run() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
