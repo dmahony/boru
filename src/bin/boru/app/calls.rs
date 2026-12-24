@@ -1114,6 +1114,9 @@ impl IcedChat {
                             }
                             self.calls_state.active_call_id = None;
                             self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                            self.calls_state.call_audio_muted = false;
+                            self.calls_state.call_audio_deafened = false;
+                            self.calls_state.call_camera_enabled = false;
                             self.calls_state.outgoing_call_peer = None;
                             self.calls_state.outgoing_call_status = None;
                             self.calls_state.call_started_at = None;
@@ -1151,6 +1154,9 @@ impl IcedChat {
                                 }
                                 self.calls_state.active_call_id = None;
                                 self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                                self.calls_state.call_audio_muted = false;
+                                self.calls_state.call_audio_deafened = false;
+                                self.calls_state.call_camera_enabled = false;
                                 self.calls_state.outgoing_call_status = Some(match reason {
                                     boru_core::call::manager::CallError::Rejected => {
                                         OutgoingCallStatus::Declined
@@ -1230,6 +1236,9 @@ impl IcedChat {
                     }
                     self.calls_state.active_call_id = None;
                     self.calls_state.realtime_media.stop_track(MediaTrack::Voice);
+                    self.calls_state.call_audio_muted = false;
+                    self.calls_state.call_audio_deafened = false;
+                    self.calls_state.call_camera_enabled = false;
                     self.calls_state.outgoing_call_peer = None;
                     self.calls_state.outgoing_call_status = None;
                     self.calls_state.call_started_at = None;

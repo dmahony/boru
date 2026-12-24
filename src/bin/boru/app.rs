@@ -22851,8 +22851,27 @@ mod tests {
         app.update(AppMessage::StartVoiceCall(peer));
         app.update(AppMessage::CallStarted(Ok(call_id3)));
         assert_eq!(app.calls_state.active_call_id, Some(call_id3));
+        app.calls_state.call_audio_muted = true;
+        app.calls_state.call_audio_deafened = true;
+        app.calls_state.call_camera_enabled = true;
+        app.calls_state.realtime_media.begin(call_id3, peer);
+        app.calls_state
+            .realtime_media
+            .set_track(
+                boru_core::call::session::MediaTrack::Voice,
+                boru_core::call::session::TrackState::Active,
+            );
         app.update(AppMessage::HangUp(call_id3));
         assert!(app.calls_state.active_call_id.is_none());
+        assert_eq!(
+            app.calls_state
+                .realtime_media
+                .track(boru_core::call::session::MediaTrack::Voice),
+            boru_core::call::session::TrackState::Stopped
+        );
+        assert!(!app.calls_state.call_audio_muted);
+        assert!(!app.calls_state.call_audio_deafened);
+        assert!(!app.calls_state.call_camera_enabled);
         assert!(app.calls_state.outgoing_call_peer.is_none());
         assert!(app.calls_state.outgoing_call_status.is_none());
         assert_eq!(
