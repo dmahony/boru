@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { ipcInvoke as invoke } from "./ipc-metrics";
 
 export interface RoomSummary { id: string; name: string; lastMessageSummary: string | null; unreadCount: number }
 export interface MessageDto { id: string; conversationId: string; senderId: string; timestampMs: number; kind: string; body: string; deliveryStatus: string | null; attachmentHandle: string | null }

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { ipcInvoke as invoke } from "./ipc-metrics";
 
 export interface WindowGeometry { x: number; y: number; width: number; height: number }
 export interface UiPreferences {
