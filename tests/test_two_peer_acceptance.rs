@@ -48,20 +48,36 @@ fn required_path(variable: &str) -> PathBuf {
     let path = std::env::var_os(variable)
         .unwrap_or_else(|| panic!("{variable} must point at a built `boru` executable"));
     let path = PathBuf::from(path);
-    assert!(path.is_file(), "{variable} does not exist: {}", path.display());
+    assert!(
+        path.is_file(),
+        "{variable} does not exist: {}",
+        path.display()
+    );
     path
 }
 
 fn binary_sha256(path: &Path) -> String {
     let output = std::process::Command::new("sha256sum")
-        .arg(path).output().expect("run sha256sum");
-    assert!(output.status.success(), "sha256sum failed for {}", path.display());
-    String::from_utf8(output.stdout).expect("sha256sum output is UTF-8")
-        .split_whitespace().next().expect("sha256 digest").to_string()
+        .arg(path)
+        .output()
+        .expect("run sha256sum");
+    assert!(
+        output.status.success(),
+        "sha256sum failed for {}",
+        path.display()
+    );
+    String::from_utf8(output.stdout)
+        .expect("sha256sum output is UTF-8")
+        .split_whitespace()
+        .next()
+        .expect("sha256 digest")
+        .to_string()
 }
 
 fn required_revision(variable: &str) -> String {
-    std::env::var(variable).unwrap_or_else(|_| panic!("{variable} must identify the source revision used to build the executable"))
+    std::env::var(variable).unwrap_or_else(|_| {
+        panic!("{variable} must identify the source revision used to build the executable")
+    })
 }
 
 fn free_tcp_port() -> u16 {
@@ -240,8 +256,14 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
     let ac = wait_mcp(a_addr, Duration::from_secs(180));
     let bc = wait_mcp(b_addr, Duration::from_secs(180));
 
-    let a_node = ac.node_status().unwrap()["node_id"].as_str().unwrap().to_string();
-    let b_node = bc.node_status().unwrap()["node_id"].as_str().unwrap().to_string();
+    let a_node = ac.node_status().unwrap()["node_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let b_node = bc.node_status().unwrap()["node_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(a_node, b_node);
     record(&mut evidence, "node_ids", json!({"a": a_node, "b": b_node}));
 
@@ -256,15 +278,19 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
         .expect("A sends friend request");
     record(&mut evidence, "friend_request_sent", sent);
 
-    let pending = wait_until("receiver pending friend request", Duration::from_secs(180), || {
-        let ids = bc.pending_friend_requests().ok()?;
-        let ids = ids.get("pending_request_ids")?.as_array()?.clone();
-        if ids.is_empty() {
-            None
-        } else {
-            Some(ids)
-        }
-    });
+    let pending = wait_until(
+        "receiver pending friend request",
+        Duration::from_secs(180),
+        || {
+            let ids = bc.pending_friend_requests().ok()?;
+            let ids = ids.get("pending_request_ids")?.as_array()?.clone();
+            if ids.is_empty() {
+                None
+            } else {
+                Some(ids)
+            }
+        },
+    );
     record(&mut evidence, "pending_friend_requests", json!(pending));
     let request_id = pending[0].as_str().expect("request id string").to_string();
 
@@ -325,8 +351,14 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
         Some(topic.as_str()),
         "both processes must be on the same direct topic"
     );
-    assert!(a_neighbors >= 1, "A must have a live gossip neighbor: {a_state}");
-    assert!(b_neighbors >= 1, "B must have a live gossip neighbor: {b_state}");
+    assert!(
+        a_neighbors >= 1,
+        "A must have a live gossip neighbor: {a_state}"
+    );
+    assert!(
+        b_neighbors >= 1,
+        "B must have a live gossip neighbor: {b_state}"
+    );
     record(
         &mut evidence,
         "connected_membership",
@@ -351,35 +383,36 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
     ac.set_composer(&marker).expect("A sets composer");
     ac.submit_composer("submit-a").expect("A submits composer");
 
-    let row = wait_until("recipient persisted message row", Duration::from_secs(120), || {
-        let store = bc.received_messages(&a_node, &topic, 50).ok()?;
-        store
-            .get("messages")?
-            .as_array()?
-            .iter()
-            .find(|m| {
-                m.get("body")
-                    .and_then(Value::as_str)
-                    .map(|body| body.contains(&marker))
-                    .unwrap_or(false)
-            })
-            .cloned()
-    });
+    let row = wait_until(
+        "recipient persisted message row",
+        Duration::from_secs(120),
+        || {
+            let store = bc.received_messages(&a_node, &topic, 50).ok()?;
+            store
+                .get("messages")?
+                .as_array()?
+                .iter()
+                .find(|m| {
+                    m.get("body")
+                        .and_then(Value::as_str)
+                        .map(|body| body.contains(&marker))
+                        .unwrap_or(false)
+                })
+                .cloned()
+        },
+    );
     assert_eq!(row["sender"].as_str(), Some(a_node.as_str()));
     assert_eq!(row["topic"].as_str(), Some(topic.as_str()));
 
     // Record (do not fabricate) sender-side ACK telemetry for this hash.
-    let ack = ac
-        .delivery_telemetry(&topic, 500)
-        .ok()
-        .and_then(|t| {
-            t.get("entries")?.as_array()?.iter().find_map(|e| {
-                let matches_hash = e.get("message_hash").and_then(Value::as_str)
-                    == row.get("msg_hash").and_then(Value::as_str);
-                (e.get("kind").and_then(Value::as_str) == Some("ack_received") && matches_hash)
-                    .then(|| e.clone())
-            })
-        });
+    let ack = ac.delivery_telemetry(&topic, 500).ok().and_then(|t| {
+        t.get("entries")?.as_array()?.iter().find_map(|e| {
+            let matches_hash = e.get("message_hash").and_then(Value::as_str)
+                == row.get("msg_hash").and_then(Value::as_str);
+            (e.get("kind").and_then(Value::as_str) == Some("ack_received") && matches_hash)
+                .then(|| e.clone())
+        })
+    });
     assert!(
         ack.is_none(),
         "unexpected AckReceived for the direct-topic gossip path: {ack:?}"
@@ -401,20 +434,24 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
     );
     bc.set_composer(&marker_rev).expect("B sets composer");
     bc.submit_composer("submit-b").expect("B submits composer");
-    let row_rev = wait_until("reverse-direction persisted row", Duration::from_secs(120), || {
-        let store = ac.received_messages(&b_node, &topic, 50).ok()?;
-        store
-            .get("messages")?
-            .as_array()?
-            .iter()
-            .find(|m| {
-                m.get("body")
-                    .and_then(Value::as_str)
-                    .map(|body| body.contains(&marker_rev))
-                    .unwrap_or(false)
-            })
-            .cloned()
-    });
+    let row_rev = wait_until(
+        "reverse-direction persisted row",
+        Duration::from_secs(120),
+        || {
+            let store = ac.received_messages(&b_node, &topic, 50).ok()?;
+            store
+                .get("messages")?
+                .as_array()?
+                .iter()
+                .find(|m| {
+                    m.get("body")
+                        .and_then(Value::as_str)
+                        .map(|body| body.contains(&marker_rev))
+                        .unwrap_or(false)
+                })
+                .cloned()
+        },
+    );
     assert_eq!(row_rev["sender"].as_str(), Some(b_node.as_str()));
     record(
         &mut evidence,
@@ -423,39 +460,51 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
     );
 
     // ── Real file share / catalogue / download ────────────────────────────
-    let fixture = a_root.path().join(format!("fixture-{}.bin", std::process::id()));
+    let fixture = a_root
+        .path()
+        .join(format!("fixture-{}.bin", std::process::id()));
     let payload: Vec<u8> = b"boru-independent-peer-fixture\n".repeat(97);
     std::fs::write(&fixture, &payload).expect("write fixture");
     ac.share_file(&fixture, "share-fixture")
         .expect("A shares the fixture");
-    let shared = wait_until("local shared file registration", Duration::from_secs(180), || {
-        let files = ac.local_shared_files().ok()?;
-        files
-            .get("files")?
-            .as_array()?
-            .iter()
-            .find(|f| {
-                f.get("display_name").and_then(Value::as_str)
-                    == fixture.file_name().and_then(|n| n.to_str())
-            })
-            .cloned()
-    });
+    let shared = wait_until(
+        "local shared file registration",
+        Duration::from_secs(180),
+        || {
+            let files = ac.local_shared_files().ok()?;
+            files
+                .get("files")?
+                .as_array()?
+                .iter()
+                .find(|f| {
+                    f.get("display_name").and_then(Value::as_str)
+                        == fixture.file_name().and_then(|n| n.to_str())
+                })
+                .cloned()
+        },
+    );
     let content_hash = shared["content_hash"].as_str().unwrap().to_string();
     ac.grant_file_access(&content_hash, &b_node)
         .expect("A grants B read access");
-    let catalogue = wait_until("peer catalogue with files", Duration::from_secs(180), || {
-        let c = bc.browse_catalogue(&a_node).ok()?;
-        if c.get("file_count").and_then(Value::as_u64).unwrap_or(0) > 0 {
-            Some(c)
-        } else {
-            None
-        }
-    });
+    let catalogue = wait_until(
+        "peer catalogue with files",
+        Duration::from_secs(180),
+        || {
+            let c = bc.browse_catalogue(&a_node).ok()?;
+            if c.get("file_count").and_then(Value::as_u64).unwrap_or(0) > 0 {
+                Some(c)
+            } else {
+                None
+            }
+        },
+    );
     assert!(
         catalogue
             .get("files")
             .and_then(Value::as_array)
-            .map(|files| files.iter().any(|f| f["content_hash"] == content_hash.as_str()))
+            .map(|files| files
+                .iter()
+                .any(|f| f["content_hash"] == content_hash.as_str()))
             .unwrap_or(false),
         "catalogue must list the shared file: {catalogue}"
     );
@@ -471,7 +520,10 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
         }
     });
     assert_eq!(status["state"].as_str(), Some("complete"), "{status}");
-    assert_eq!(status["bytes_downloaded"].as_i64(), Some(payload.len() as i64));
+    assert_eq!(
+        status["bytes_downloaded"].as_i64(),
+        Some(payload.len() as i64)
+    );
     assert_eq!(status["content_hash"].as_str(), Some(content_hash.as_str()));
     record(
         &mut evidence,
@@ -488,7 +540,10 @@ fn run_two_peer_acceptance(a_bin: &Path, b_bin: &Path, binaries: Value) {
         format!("127.0.0.1:{reopen_mcp}").parse().unwrap(),
         Duration::from_secs(180),
     );
-    let b2_node = bc2.node_status().unwrap()["node_id"].as_str().unwrap().to_string();
+    let b2_node = bc2.node_status().unwrap()["node_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(b2_node, b_node, "reopen must reuse the persisted identity");
     let rows_after = wait_until("message row after reopen", Duration::from_secs(120), || {
         let store = bc2.received_messages(&a_node, &topic, 50).ok()?;
@@ -548,7 +603,6 @@ struct PeerPair {
     bc: McpClient,
     a_node: String,
     b_node: String,
-    topic: String,
 }
 
 fn setup_connected_friends(a_bin: &Path, b_bin: &Path, evidence: &mut Value) -> PeerPair {
@@ -661,7 +715,11 @@ fn setup_connected_friends(a_bin: &Path, b_bin: &Path, evidence: &mut Value) -> 
         if let Ok(state) = ac.iced_state() {
             if state.get("active_screen").and_then(Value::as_str) == Some("Chat")
                 && state.get("active_room").and_then(Value::as_str).is_some()
-                && state.get("neighbor_count").and_then(Value::as_u64).unwrap_or(0) >= 1
+                && state
+                    .get("neighbor_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    >= 1
             {
                 a_state = Some(state);
                 break;
@@ -677,7 +735,11 @@ fn setup_connected_friends(a_bin: &Path, b_bin: &Path, evidence: &mut Value) -> 
         if let Ok(state) = bc.iced_state() {
             if state.get("active_screen").and_then(Value::as_str) == Some("Chat")
                 && state.get("active_room").and_then(Value::as_str).is_some()
-                && state.get("neighbor_count").and_then(Value::as_u64).unwrap_or(0) >= 1
+                && state
+                    .get("neighbor_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    >= 1
             {
                 b_state = Some(state);
                 break;
@@ -712,7 +774,6 @@ fn setup_connected_friends(a_bin: &Path, b_bin: &Path, evidence: &mut Value) -> 
         bc,
         a_node,
         b_node,
-        topic,
     }
 }
 
@@ -846,20 +907,21 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
             let poll_until = Instant::now() + Duration::from_secs(8);
             while Instant::now() < poll_until {
                 if let Ok(status) = pair.ac.dm_status(&pair.b_node, 50) {
-                    if let Some(row) = status
-                        .get("messages")
-                        .and_then(Value::as_array)
-                        .and_then(|rows| {
-                            rows.iter()
-                                .find(|m| {
-                                    m["plaintext"]
-                                        .as_str()
-                                        .map(|p| p.contains(&marker))
-                                        .unwrap_or(false)
-                                        && m["acknowledged"].as_bool() == Some(false)
-                                })
-                                .cloned()
-                        })
+                    if let Some(row) =
+                        status
+                            .get("messages")
+                            .and_then(Value::as_array)
+                            .and_then(|rows| {
+                                rows.iter()
+                                    .find(|m| {
+                                        m["plaintext"]
+                                            .as_str()
+                                            .map(|p| p.contains(&marker))
+                                            .unwrap_or(false)
+                                            && m["acknowledged"].as_bool() == Some(false)
+                                    })
+                                    .cloned()
+                            })
                     {
                         queued_row = Some((row, attempt + 1));
                         break;
@@ -898,7 +960,10 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(b2_node, pair.b_node, "reopen must reuse the persisted identity");
+    assert_eq!(
+        b2_node, pair.b_node,
+        "reopen must reuse the persisted identity"
+    );
 
     let mut samples: Vec<Value> = Vec::new();
     let mut delivered: Option<(String, Value, Value, Value)> = None;
@@ -1010,7 +1075,10 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
         .expect("pending envelope id")
         .to_string();
     assert_eq!(mailbox_entry["from"].as_str(), Some(pair.a_node.as_str()));
-    assert_eq!(mailbox_entry["recipient"].as_str(), Some(pair.b_node.as_str()));
+    assert_eq!(
+        mailbox_entry["recipient"].as_str(),
+        Some(pair.b_node.as_str())
+    );
     record(
         &mut evidence,
         "offline_delivery_acknowledged",
@@ -1034,16 +1102,20 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
         format!("127.0.0.1:{reopen2_mcp}").parse().unwrap(),
         Duration::from_secs(180),
     );
-    let mailbox_after = wait_until("durable inbox after restart", Duration::from_secs(120), || {
-        let mailbox = bc3.mailbox_status().ok()?;
-        let entry = mailbox
-            .get("entries")?
-            .as_array()?
-            .iter()
-            .find(|e| e["message_id"].as_str() == Some(envelope_id.as_str()))?
-            .clone();
-        Some(entry)
-    });
+    let mailbox_after = wait_until(
+        "durable inbox after restart",
+        Duration::from_secs(120),
+        || {
+            let mailbox = bc3.mailbox_status().ok()?;
+            let entry = mailbox
+                .get("entries")?
+                .as_array()?
+                .iter()
+                .find(|e| e["message_id"].as_str() == Some(envelope_id.as_str()))?
+                .clone();
+            Some(entry)
+        },
+    );
     record(
         &mut evidence,
         "recipient_durable_inbox_after_restart",
@@ -1066,17 +1138,24 @@ fn run_offline_relay_acceptance(a_bin: &Path, b_bin: &Path) {
         .as_str()
         .unwrap()
         .to_string();
-    assert_eq!(a2_node, pair.a_node, "sender reopen must reuse persisted identity");
-    let dm_after = wait_until("sender durable ack row after restart", Duration::from_secs(120), || {
-        let status = ac2.dm_status(&pair.b_node, 50).ok()?;
-        let row = status
-            .get("messages")?
-            .as_array()?
-            .iter()
-            .find(|m| m["message_id"].as_str() == queued_row["message_id"].as_str())?
-            .clone();
-        (row["acknowledged"].as_bool() == Some(true)).then_some(row)
-    });
+    assert_eq!(
+        a2_node, pair.a_node,
+        "sender reopen must reuse persisted identity"
+    );
+    let dm_after = wait_until(
+        "sender durable ack row after restart",
+        Duration::from_secs(120),
+        || {
+            let status = ac2.dm_status(&pair.b_node, 50).ok()?;
+            let row = status
+                .get("messages")?
+                .as_array()?
+                .iter()
+                .find(|m| m["message_id"].as_str() == queued_row["message_id"].as_str())?
+                .clone();
+            (row["acknowledged"].as_bool() == Some(true)).then_some(row)
+        },
+    );
     record(
         &mut evidence,
         "sender_durable_ack_after_restart",
@@ -1149,7 +1228,10 @@ fn run_secure_tunnel_acceptance(a_bin: &Path, b_bin: &Path) {
         .as_str()
         .expect("tunnel id")
         .to_string();
-    assert_eq!(shared_entry["target"].as_str(), Some(format!("127.0.0.1:{echo_port}").as_str()));
+    assert_eq!(
+        shared_entry["target"].as_str(),
+        Some(format!("127.0.0.1:{echo_port}").as_str())
+    );
     record(
         &mut evidence,
         "tunnel_shared",
@@ -1181,16 +1263,20 @@ fn run_secure_tunnel_acceptance(a_bin: &Path, b_bin: &Path) {
     pair.bc
         .accept_tunnel_request(&tunnel_id, "accept-tunnel")
         .expect("B accepts the tunnel request");
-    let b_connected = wait_until("B binds the receiver loopback listener", Duration::from_secs(120), || {
-        let state = pair.bc.iced_state().ok()?;
-        let entry = state
-            .get("received_tunnels")?
-            .as_array()?
-            .iter()
-            .find(|t| t["tunnel_id"].as_str() == Some(tunnel_id.as_str()))?
-            .clone();
-        (entry["connected"].as_bool() == Some(true)).then_some(entry)
-    });
+    let b_connected = wait_until(
+        "B binds the receiver loopback listener",
+        Duration::from_secs(120),
+        || {
+            let state = pair.bc.iced_state().ok()?;
+            let entry = state
+                .get("received_tunnels")?
+                .as_array()?
+                .iter()
+                .find(|t| t["tunnel_id"].as_str() == Some(tunnel_id.as_str()))?
+                .clone();
+            (entry["connected"].as_bool() == Some(true)).then_some(entry)
+        },
+    );
     let local_addr = b_connected["local_addr"]
         .as_str()
         .expect("receiver local listener address")
@@ -1204,14 +1290,22 @@ fn run_secure_tunnel_acceptance(a_bin: &Path, b_bin: &Path) {
 
     // Push real bytes through the tunnel: test client -> B loopback listener ->
     // tunnel -> A TunnelService -> A's local echo target -> back.
-    let marker = format!("tunnel-echo-{}-{}", std::process::id(), std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).unwrap().as_secs());
+    let marker = format!(
+        "tunnel-echo-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    );
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10))
         .expect("connect to receiver loopback listener");
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .expect("set tunnel read timeout");
-    stream.write_all(marker.as_bytes()).expect("write tunnel marker");
+    stream
+        .write_all(marker.as_bytes())
+        .expect("write tunnel marker");
     stream.flush().ok();
     let mut buf = vec![0u8; marker.len()];
     let mut read = 0usize;
@@ -1227,16 +1321,20 @@ fn run_secure_tunnel_acceptance(a_bin: &Path, b_bin: &Path) {
         marker.as_bytes(),
         "tunnel must echo the exact marker bytes"
     );
-    let a_during = wait_until("A observes an active tunnel connection", Duration::from_secs(30), || {
-        let state = pair.ac.iced_state().ok()?;
-        let entry = state
-            .get("shared_tunnels")?
-            .as_array()?
-            .iter()
-            .find(|t| t["tunnel_id"].as_str() == Some(tunnel_id.as_str()))?
-            .clone();
-        (entry["active_connections"].as_u64().unwrap_or(0) >= 1).then_some((entry, state))
-    });
+    let a_during = wait_until(
+        "A observes an active tunnel connection",
+        Duration::from_secs(30),
+        || {
+            let state = pair.ac.iced_state().ok()?;
+            let entry = state
+                .get("shared_tunnels")?
+                .as_array()?
+                .iter()
+                .find(|t| t["tunnel_id"].as_str() == Some(tunnel_id.as_str()))?
+                .clone();
+            (entry["active_connections"].as_u64().unwrap_or(0) >= 1).then_some((entry, state))
+        },
+    );
     drop(stream);
     record(
         &mut evidence,
@@ -1299,7 +1397,8 @@ fn run_secure_tunnel_acceptance(a_bin: &Path, b_bin: &Path) {
         }),
     );
 
-    evidence["result"] = json!("PASS (live process bytes + state readback; restart durability NOT VERIFIED)");
+    evidence["result"] =
+        json!("PASS (live process bytes + state readback; restart durability NOT VERIFIED)");
     let _ = std::fs::write(
         evidence_path(),
         serde_json::to_vec_pretty(&evidence).unwrap(),
@@ -1316,11 +1415,15 @@ fn run_secure_tunnel_acceptance(a_bin: &Path, b_bin: &Path) {
 fn two_iced_processes_exchange_message_and_file_with_reopen() {
     let bin = required_path("BORU_BIN");
     let hash = binary_sha256(&bin);
-    run_two_peer_acceptance(&bin, &bin, json!({
-        "mode": "same-version",
-        "binary": bin.display().to_string(),
-        "sha256": hash,
-    }));
+    run_two_peer_acceptance(
+        &bin,
+        &bin,
+        json!({
+            "mode": "same-version",
+            "binary": bin.display().to_string(),
+            "sha256": hash,
+        }),
+    );
 }
 
 #[test]
@@ -1334,11 +1437,15 @@ fn old_and_new_iced_executables_exchange_message_and_file_with_reopen() {
     let old_hash = binary_sha256(&old_bin);
     let new_hash = binary_sha256(&new_bin);
     assert_ne!(old_hash, new_hash, "executable hashes must differ");
-    run_two_peer_acceptance(&old_bin, &new_bin, json!({
-        "mode": "mixed-version",
-        "old": {"path": old_bin.display().to_string(), "revision": old_revision, "sha256": old_hash},
-        "new": {"path": new_bin.display().to_string(), "revision": new_revision, "sha256": new_hash},
-    }));
+    run_two_peer_acceptance(
+        &old_bin,
+        &new_bin,
+        json!({
+            "mode": "mixed-version",
+            "old": {"path": old_bin.display().to_string(), "revision": old_revision, "sha256": old_hash},
+            "new": {"path": new_bin.display().to_string(), "revision": new_revision, "sha256": new_hash},
+        }),
+    );
 }
 #[test]
 #[ignore = "launches real GUI peers; requires BORU_BIN and Xvfb"]
