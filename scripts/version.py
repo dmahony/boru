@@ -19,11 +19,15 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CARGO_TOML = REPO_ROOT / "Cargo.toml"
 STATE_FILE = REPO_ROOT / ".version-state.json"
+DESKTOP_CARGO_TOML = REPO_ROOT / "desktop/src-tauri/Cargo.toml"
+DESKTOP_PACKAGE_JSON = REPO_ROOT / "desktop/package.json"
+DESKTOP_TAURI_CONFIG = REPO_ROOT / "desktop/src-tauri/tauri.conf.json"
 
 # Bump levels (higher = more significant)
 BUMP_NONE = 0
@@ -93,6 +97,97 @@ def update_cargo_version(new_version: str, dry_run: bool = False) -> None:
     else:
         CARGO_TOML.write_text(new_text)
         print(f"  Cargo.toml: updated to {new_version}")
+
+
+def project_versions() -> dict[str, str]:
+    """Read all application version metadata; root Cargo.toml is authoritative."""
+    desktop_cargo = tomllib.loads(DESKTOP_CARGO_TOML.read_text())
+    package = json.loads(DESKTOP_PACKAGE_JSON.read_text())
+    tauri = json.loads(DESKTOP_TAURI_CONFIG.read_text())
+    return {
+        "Cargo.toml": format_version(read_cargo_version()),
+        "desktop/src-tauri/Cargo.toml": str(desktop_cargo["package"]["version"]),
+        "desktop/package.json": str(package["version"]),
+        "desktop/src-tauri/tauri.conf.json": str(tauri["version"]),
+    }
+
+
+def version_mismatches() -> list[str]:
+    versions = project_versions()
+    authoritative = versions["Cargo.toml"]
+    return [
+        f"{path} is {version}, expected {authoritative}"
+        for path, version in versions.items()
+        if version != authoritative
+    ]
+
+
+def update_desktop_versions(new_version: str, dry_run: bool = False) -> None:
+    """Synchronize Tauri and package metadata to the root Cargo version."""
+    cargo_text = DESKTOP_CARGO_TOML.read_text()
+    lines = cargo_text.splitlines(keepends=True)
+    in_package = False
+    cargo_updated = False
+    for index, line in enumerate(lines):
+        section = re.match(r"^\s*\[([^]]+)\]\s*$", line)
+        if section:
+            in_package = section.group(1) == "package"
+        if in_package and re.match(r"^version\s*=", line):
+            lines[index] = re.sub(
+                r'^(version\s*=\s*")[^"]+(".*)$',
+                rf"\g<1>{new_version}\2",
+                line,
+            )
+            cargo_updated = True
+            break
+    if not cargo_updated:
+        raise ValueError(f"could not find [package] version in {DESKTOP_CARGO_TOML}")
+
+    json_updates = []
+    for path in (DESKTOP_PACKAGE_JSON, DESKTOP_TAURI_CONFIG):
+        text = path.read_text()
+        parsed = json.loads(text)
+        if "version" not in parsed:
+            raise ValueError(f"could not find version in {path}")
+        updated = re.sub(
+            r'("version"\s*:\s*")[^"]+("\s*[,}])',
+            rf"\g<1>{new_version}\2",
+            text,
+            count=1,
+        )
+        if updated == text:
+            raise ValueError(f"could not update version in {path}")
+        json_updates.append((path, updated))
+
+    if dry_run:
+        print(f"  desktop/src-tauri/Cargo.toml: version → {new_version}")
+        for path in (DESKTOP_PACKAGE_JSON, DESKTOP_TAURI_CONFIG):
+            print(f"  {path.relative_to(REPO_ROOT)}: version → {new_version}")
+        return
+
+    DESKTOP_CARGO_TOML.write_text("".join(lines))
+    for path, updated in json_updates:
+        path.write_text(updated)
+        print(f"  {path.relative_to(REPO_ROOT)}: updated to {new_version}")
+    print(f"  desktop/src-tauri/Cargo.toml: updated to {new_version}")
+
+
+def refresh_lockfiles(dry_run: bool = False) -> None:
+    """Refresh both Rust package lockfiles after version metadata changes."""
+    manifests = (CARGO_TOML, DESKTOP_CARGO_TOML)
+    for manifest in manifests:
+        command = [
+            "cargo",
+            "metadata",
+            "--format-version",
+            "1",
+            "--manifest-path",
+            str(manifest),
+        ]
+        if dry_run:
+            print(f"  {' '.join(command)}")
+        else:
+            subprocess.run(command, cwd=REPO_ROOT, check=True, capture_output=True, text=True)
 
 
 # ── State file I/O ──────────────────────────────────────────────────────
@@ -258,6 +353,13 @@ def resolve_next_version(
 
 def cmd_check(dry_run: bool = False) -> None:
     """Check proposed version and print results."""
+    mismatches = version_mismatches()
+    if mismatches:
+        print("ERROR: application version metadata is inconsistent:", file=sys.stderr)
+        for mismatch in mismatches:
+            print(f"  - {mismatch}", file=sys.stderr)
+        sys.exit(1)
+
     state = read_state()
     if state is None:
         print("ERROR: .version-state.json not found.", file=sys.stderr)
@@ -334,6 +436,14 @@ def cmd_apply(dry_run: bool = False) -> None:
     next_str = format_version(next_ver)
 
     if current == next_ver:
+        mismatches = version_mismatches()
+        if mismatches:
+            print("Synchronizing desktop metadata to the authoritative Cargo version:")
+            update_desktop_versions(version_str, dry_run=dry_run)
+            refresh_lockfiles(dry_run=dry_run)
+            if not dry_run:
+                print("\nDesktop version metadata synchronized.")
+            return
         print(f"Version unchanged ({version_str}) — nothing to apply.")
         return
 
@@ -346,6 +456,8 @@ def cmd_apply(dry_run: bool = False) -> None:
     print("Changes to apply:")
 
     update_cargo_version(next_str, dry_run=dry_run)
+    update_desktop_versions(next_str, dry_run=dry_run)
+    refresh_lockfiles(dry_run=dry_run)
     write_state(next_str, head, dry_run=dry_run)
 
     if dry_run:

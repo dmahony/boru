@@ -165,9 +165,11 @@ cargo test --all-features
 ### Versioning
 
 The project follows [semantic versioning](https://semver.org/).
-`Cargo.toml` contains the authoritative application version. Version bumps
-are performed via `scripts/version.py`, which inspects conventional commits
-since the last recorded version change stored in `.version-state.json`.
+Root `Cargo.toml` contains the authoritative application version. The
+`scripts/version.py` workflow checks and synchronizes the Tauri crate,
+`desktop/package.json`, and `tauri.conf.json` metadata to that version. It
+inspects conventional commits since the last recorded version change in
+`.version-state.json`.
 
 **Bump rules** (below `1.0.0`):
 
@@ -186,7 +188,8 @@ highest applicable level.
    python scripts/version.py check
    ```
 
-2. Apply the version (this updates `Cargo.toml` and `.version-state.json`):
+2. Apply the version (this updates root and desktop version metadata, refreshes
+   both Rust lockfiles, and updates `.version-state.json`):
    ```sh
    python scripts/version.py apply --dry-run   # preview
    python scripts/version.py apply             # apply
@@ -199,7 +202,9 @@ highest applicable level.
 
 4. Commit the changes:
    ```sh
-   git add Cargo.toml Cargo.lock .version-state.json CHANGELOG.md
+   git add Cargo.toml Cargo.lock .version-state.json desktop/package.json \
+     desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock \
+     desktop/src-tauri/tauri.conf.json CHANGELOG.md
    git commit -m "chore: bump Boru version to <new-version>"
    ```
 

@@ -183,8 +183,9 @@ These must be configured in the repository settings:
 ## Version management
 
 Boru uses a `.version-state.json` file to track which commit the current
-version corresponds to. The authoritative application version is in
-`Cargo.toml` (`[package] version`).
+version corresponds to. Root `Cargo.toml` (`[package] version`) is
+authoritative; `scripts/version.py` checks and synchronizes the Tauri crate,
+`desktop/package.json`, and `tauri.conf.json` metadata.
 
 ### Version calculation
 
@@ -213,14 +214,16 @@ Reports the proposed version without modifying files.
 
 ```bash
 python scripts/version.py apply --dry-run   # preview
-python scripts/version.py apply             # update Cargo.toml and state
+python scripts/version.py apply             # sync all app metadata and lockfiles
 ```
 
 After applying, review the diff and commit:
 
 ```bash
 git diff
-git add Cargo.toml .version-state.json
+git add Cargo.toml Cargo.lock .version-state.json desktop/package.json \
+  desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock \
+  desktop/src-tauri/tauri.conf.json
 git commit -m "chore: bump Boru version to X.Y.Z"
 ```
 

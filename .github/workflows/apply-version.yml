@@ -66,9 +66,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # Keep Cargo.lock in step with the new workspace version.
-          cargo metadata --format-version 1 > /dev/null
-          git add Cargo.toml Cargo.lock .version-state.json
+          git add Cargo.toml Cargo.lock .version-state.json \
+            desktop/package.json desktop/src-tauri/Cargo.toml \
+            desktop/src-tauri/tauri.conf.json desktop/src-tauri/Cargo.lock
           git commit -m "chore: bump Boru version to ${NEW_VERSION}"
           git push origin main
 
