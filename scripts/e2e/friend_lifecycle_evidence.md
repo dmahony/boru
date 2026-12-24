@@ -175,3 +175,13 @@ No claim of full task acceptance is made: the requested live React/Tauri WebDriv
 | Identity/security policy preserved | **VERIFIED for this run** | No source implementation changes were made; acceptance remains partial. |
 
 No full acceptance is claimed. Implementation/fixture gaps remain as documented above; all live rows remain explicitly unverified.
+
+## Recovery verification (2026-12-24, run 11122)
+
+- Worktree: `wt/brt-prep-03`, source SHA `2d3b10c1ecfc55563c782d0930d148fb9a43c340`; clean before this evidence update. Required BRT-028 README, launcher, and WebDriver driver were read. Prerequisite signed-control/outbound/acceptance commits remain integrated.
+- Current source inspection corrects an older stale limitation: `src/desktop_runtime.rs:955-1005` already consumes `WhisperEvent::Control`, invokes `contact_control::apply_received_control` with the runtime local key and transport sender, and emits `FriendsListChanged` after Applied/Duplicate. This is source/unit evidence, not a React/Tauri live run. No duplicate receiver was added.
+- `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **PASS**, 6 tests; `bash -n scripts/e2e/friend_lifecycle_two_peer.sh`, Python compilation of both fixture Python files, and `git diff --check` — **PASS**.
+- `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 47 tests; `pnpm typecheck` — **PASS**; `pnpm build` — **PASS**, 124 modules transformed.
+- `cargo test --lib contact_control::tests -- --nocapture` — **PASS**, 5 tests; `cargo test --lib pairing_service::tests::sqlite_accept -- --nocapture` — **PASS**, 3 tests. These are isolated Rust/storage tests only.
+- `/home/dan/bin/rb check --locked --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop` — **PASS**, exit 0, 8.48s. Wrapper output compiled `boru-core v0.263.0` and `boru-desktop` from `/media/4TBA/boru-build/work-1`; existing iroh deprecation warning only. This is a build check, not a standalone source-Git-SHA readback or live run.
+- No WebDriver/Tauri process, port 4444, profile, or database was launched/opened in this run. No commit was made because no implementation/fixture change was performed. The two-Tauri WebDriver fixture and live rows below remain **NOT VERIFIED**; no full acceptance is claimed.
