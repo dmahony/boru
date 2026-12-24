@@ -1064,6 +1064,15 @@ pub enum GuiTestCommand {
         /// Peer public key as a hex string.
         conversation_id: String,
     },
+    /// Send a friend request to a peer through the normal GUI message path.
+    /// Test-only: callers must use the loopback-guarded GUI actions endpoint.
+    SendFriendRequest {
+        /// Peer public key as a hex string.
+        peer_id: String,
+    },
+    /// Open the group invite dialog through the normal GUI message path.
+    /// Test-only: callers must use the loopback-guarded GUI actions endpoint.
+    OpenInviteMemberDialog,
     /// Open the friend requests screen.
     OpenFriends,
     /// Open the settings screen.
@@ -1287,6 +1296,10 @@ impl GuiTestCommand {
             GuiTestCommand::OpenConversation { conversation_id } => {
                 validate_gui_identifier(conversation_id, "conversation_id")
             }
+            GuiTestCommand::SendFriendRequest { peer_id } => {
+                validate_gui_identifier(peer_id, "peer_id")
+            }
+            GuiTestCommand::OpenInviteMemberDialog => Ok(()),
             GuiTestCommand::SetComposerText { text } => validate_gui_text(text, "Composer text"),
             GuiTestCommand::SelectPeer { peer_id } => validate_gui_identifier(peer_id, "peer_id"),
             GuiTestCommand::ToggleDarkMode { .. } => Ok(()),
@@ -1485,6 +1498,11 @@ impl GuiTestCommand {
             // completed by the SharedFileAdded handler when registration
             // succeeds.
             GuiTestCommand::TestShareFile { .. } => None,
+            // Friend requests have no statically knowable UI state; completion is
+            // verified through the action lifecycle and request list.
+            GuiTestCommand::SendFriendRequest { .. } => None,
+            // The invite dialog's rendered state is verified by the harness.
+            GuiTestCommand::OpenInviteMemberDialog => None,
         }
     }
 }

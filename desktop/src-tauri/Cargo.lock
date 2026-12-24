@@ -630,7 +630,6 @@ dependencies = [
  "boru-core",
  "bytes",
  "iroh",
- "rusqlite",
  "serde",
  "serde_json",
  "tauri",
@@ -640,7 +639,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
 ]
 
 [[package]]

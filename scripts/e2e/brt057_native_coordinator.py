@@ -23,11 +23,13 @@ import time
 from typing import Callable
 
 try:
-    from .brt057_native_acceptance import click_accept, participant_count_optional, read_app_snapshot, room_fingerprint
+    from .brt057_native_acceptance import (click_accept, participant_count_optional, read_app_snapshot,
+                                           room_fingerprint, select_existing_profile)
     from .brt057_owner_ui import OwnerUiError, OwnerWindow
     from .brt057_peer_driver import _json_line_call, _owns_listening_socket
 except ImportError:  # Direct execution from scripts/e2e.
-    from brt057_native_acceptance import click_accept, participant_count_optional, read_app_snapshot, room_fingerprint
+    from brt057_native_acceptance import (click_accept, participant_count_optional, read_app_snapshot,
+                                          room_fingerprint, select_existing_profile)
     from brt057_owner_ui import OwnerUiError, OwnerWindow
     from brt057_peer_driver import _json_line_call, _owns_listening_socket
 
@@ -183,6 +185,12 @@ class NativeRun:
         # where the desktop resolves its app-data directory.
         profile = base / "data" / DESKTOP_DATA_SUBDIR if shared_desktop_data else base / "profile"
         profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if shared_desktop_data:
+            # The Tauri desktop resolves its app-data dir as
+            # $XDG_DATA_HOME/<bundle identifier>; point that at the exact
+            # directory the Iced recipient profile already owns so both
+            # processes use one identity.
+            env["XDG_DATA_HOME"] = str(profile.parent)
         env["BORU_DATA_DIR"] = str(profile)
         mcp_port = _free_port(self.ports)
         env["BORU_PORT"] = str(mcp_port)
@@ -374,11 +382,20 @@ def owner_room_status(port: int, room_id: str) -> dict:
     return _mcp_result(port, "boru_get_room_status", {"room_id": room_id})
 
 
-def _new_room_id(before: list[str], after: list[str]) -> str:
-    added = [value for value in after if value not in before]
-    if len(added) != 1:
+def _active_group_room(port: int) -> str:
+    """Return the open group chat's topic from the read-only GUI snapshot.
+
+    The Iced MCP host's ``boru_get_node_status`` reports only rooms that were
+    active when the process started, so the newly created group's topic is
+    read from the live GUI snapshot that the app itself publishes.
+    """
+    snapshot = _mcp_result(port, "boru_get_gui_snapshot")
+    room_id = snapshot.get("active_room")
+    if (snapshot.get("active_screen") != "Chat"
+            or not isinstance(room_id, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", room_id)):
         raise LiveFlowError("group creation did not publish exactly one room")
-    return added[0]
+    return room_id
 
 
 # ── owner UI flow ────────────────────────────────────────────────────────────
@@ -390,29 +407,12 @@ def _open_friend_requests(window, timeout: float) -> None:
     window.wait_for("SEND A FRIEND REQUEST", timeout)
 
 
-def _send_owner_friend_request(window, peer_key: str, timeout: float) -> None:
-    window.wait_for("SEND A FRIEND REQUEST", timeout)
-    # Locate the field while its placeholder is still rendered, then reuse the
-    # verified box to find the submit control on the same row after typing.
-    input_box = window.find_box("peerpublickey")
-    window.click_box(input_box)
-    window.type_text(peer_key)
-    window.click_right_of_box(input_box, "Send", threshold=FILLED_TEXT_THRESHOLD)
-    # A dispatched request clears the field (the placeholder returns) while a
-    # rejected key leaves it populated and renders an inline error.
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            window.find_token("invalidpublickey")
-        except OwnerUiError:
-            try:
-                window.find_token("peerpublickey")
-                return
-            except OwnerUiError:
-                time.sleep(0.5)
-                continue
-        raise LiveFlowError("friend request input was rejected by the application")
-    raise LiveFlowError("friend request was not dispatched by the application")
+def _send_owner_friend_request(owner_port: int, peer_key: str) -> None:
+    """Queue the guarded GUI action; the recipient flow verifies real delivery."""
+    result = _mcp_result(owner_port, "boru_gui_send_friend_request", {"peer_id": peer_key})
+    action_id = result.get("action_id")
+    if result.get("sent") is not True or not isinstance(action_id, str) or not action_id:
+        raise LiveFlowError("owner friend-request action was not accepted")
 
 
 def _accept_friend_request(window, timeout: float) -> None:
@@ -451,13 +451,52 @@ def _accept_friend_request(window, timeout: float) -> None:
 def _navigate_owner_to_friends(port: int, window, timeout: float) -> None:
     """Use the gated navigation test action only on the disposable owner.
 
-    The action opens the real Friends pane; OCR must then verify the rendered
-    pane before any subsequent owner UI action proceeds.
+    The action opens the real Friends screen; wait for its app-state postcondition
+    instead of relying on OCR of a label that may not be rendered as text.
     """
     result = _mcp_result(port, "boru_gui_navigate", {"destination": "friends"})
     if not (result.get("accepted") is True and isinstance(result.get("action_id"), str)):
         raise LiveFlowError("owner Friends pane navigation was not accepted")
-    window.wait_for("Friends", timeout)
+    wait_seconds = min(max(float(timeout), 0.001), 30.0)
+    observed = _mcp_result(
+        port,
+        "boru_gui_wait_for_state",
+        {"condition": {"type": "screen_is", "expected": "FriendRequests"},
+         "timeout_ms": int(wait_seconds * 1000)},
+        timeout=wait_seconds + 2.0,
+    )
+    if observed.get("reached") is not True:
+        raise LiveFlowError("bounded UI state did not appear")
+
+
+def _short_label(peer_key: str) -> str | None:
+    """Return the app's rendered short key label for ``peer_key``.
+
+    ``PublicKey::fmt_short`` renders the first 5 bytes of the public key as
+    lowercase hex, so the 10-hex label the owner shows for a contact with no
+    display name is derived from the recipient's own identity.
+    """
+    if not isinstance(peer_key, str) or len(peer_key) < 10:
+        return None
+    label = peer_key[:10].casefold()
+    if any(ch not in "0123456789abcdef" for ch in label):
+        return None
+    return label
+
+
+def _peer_suffix(peer_key: str) -> str | None:
+    """Return the 5-hex suffix label the friend picker renders for ``peer_key``.
+
+    ``resolve_peer_name`` falls back to the last five hex characters of the
+    peer's public key, so the invite dialog's peer row uses a different short
+    form than the sidebar's 10-hex ``fmt_short`` label.
+    """
+    if not isinstance(peer_key, str) or len(peer_key) < 5:
+        return None
+    suffix = peer_key[-5:].casefold()
+    if any(ch not in "0123456789abcdef" for ch in suffix):
+        return None
+    return suffix
 
 
 def _friend_token(window, name: str, peer_key: str, timeout: float) -> str:
@@ -468,6 +507,7 @@ def _friend_token(window, name: str, peer_key: str, timeout: float) -> str:
     opaque short identifier), so the driver reads that rendering instead of
     deriving it from the key. A display name is preferred when it is rendered.
     """
+    expected_short = _short_label(peer_key)
     deadline = time.monotonic() + timeout
     words_seen = 0
     tokens_seen = 0
@@ -488,6 +528,15 @@ def _friend_token(window, name: str, peer_key: str, timeout: float) -> str:
         tokens_seen = max(tokens_seen, len(tokens))
         if len(tokens) == 1:
             return tokens[0]
+        if expected_short is not None:
+            # Small hex text can lose a glyph to OCR; the key prefix anchors
+            # the match to the recipient's own identity.
+            try:
+                window.find_keyed_label(expected_short, offset=(0, FRIEND_PANE_TOP),
+                                        size=(CONTEXT_PANE_WIDTH, FRIEND_PANE_HEIGHT))
+                return expected_short
+            except OwnerUiError:
+                pass
         time.sleep(1.0)
     raise LiveFlowError(
         f"owner did not render the accepted friend (words={words_seen}, candidates={tokens_seen})")
@@ -506,22 +555,58 @@ def _create_group(window, group_name: str, timeout: float) -> None:
                                    size=(window.geometry()[1][2], 64))
     window.click(label[0] + 24, label[3] + 16)
     window.type_text(group_name)
-    window.wait_for_token(group_name, timeout)
+    # The typed value renders in the bounded row below its verified label; a
+    # whole-window token read cannot resolve small input text reliably.
+    window.wait_field_value(label, group_name, timeout)
     # The dialog reuses the sidebar button label; scope the click below the
     # dialog title so exactly one control matches.
     window.click_dialog_action("Create Group", threshold=FILLED_TEXT_THRESHOLD)
-    # The dialog closes only after the group exists.
-    window.wait_left_pane("Create Group", timeout)
+    # The dialog closes and the app navigates to the new group chat, where the
+    # creation system message is rendered; the Groups screen's sidebar button
+    # is no longer on screen to serve as a postcondition.
+    window.wait_for_token("createdticketcopied", timeout)
 
 
-def _invite_member(window, friend_token: str, timeout: float) -> str:
+def _open_owner_invite_dialog(port: int) -> None:
+    """Queue the guarded dialog action; rendered state is verified separately."""
+    result = _mcp_result(port, "boru_gui_open_invite_dialog")
+    if not (result.get("accepted") is True and isinstance(result.get("action_id"), str)):
+        raise LiveFlowError("owner invite dialog action was not accepted")
+
+
+def _invite_member(port: int, window, friend_token: str, peer_key: str,
+                   timeout: float) -> str:
     """Invite one friend and return the owner-issued cold-start URI."""
-    window.wait_for("Invite Member", timeout)
-    window.click_label("Invite Member")
+    _open_owner_invite_dialog(port)
     window.wait_for("Invite to Group", timeout)
-    label = window.find_box(friend_token)
-    window.click_row_toggle(label)
-    window.click_dialog_action("Send Invite", threshold=FILLED_TEXT_THRESHOLD)
+    title = window.find_box("Invite to Group")
+    _, (_, _, width, height) = window.geometry()
+    region = {"offset": (0, title[3]), "size": (width, height - title[3])}
+    label = None
+    if not FRIEND_LABEL.fullmatch(friend_token):
+        # A known display name renders verbatim in the picker row.
+        try:
+            label = window.find_box_region(friend_token, **region)
+        except OwnerUiError:
+            label = None
+    if label is None:
+        # Without a display name the picker row uses the peer's 5-hex suffix;
+        # fall back to the sidebar's 10-hex label for older layouts.
+        candidates = []
+        for candidate in (_peer_suffix(peer_key), friend_token, _short_label(peer_key)):
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+        problem: Exception | None = None
+        for expected in candidates:
+            try:
+                label = window.find_keyed_label(expected, **region)
+                break
+            except OwnerUiError as exc:
+                problem = exc
+        if label is None:
+            raise problem or OwnerUiError("keyed label is absent or not unique")
+    window.click_row_toggle(label, reach=width)
+    window.click_dialog_action_band("Send Invite")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = window.clipboard()
@@ -529,6 +614,62 @@ def _invite_member(window, friend_token: str, timeout: float) -> str:
             return value
         time.sleep(0.5)
     raise LiveFlowError("owner clipboard did not receive a cold-start invitation")
+
+
+def _decode_invitation_payload(uri: str) -> str:
+    """Strictly decode the official cold-start URI into its file payload.
+
+    Mirrors the application's strict percent-decoding: a bare ``+``, a
+    malformed escape or trailing data is rejected rather than guessed at.
+    """
+    if not isinstance(uri, str) or not uri.startswith(INVITATION_PREFIX):
+        raise LiveFlowError("owner invitation payload is invalid")
+    value = uri[len(INVITATION_PREFIX):]
+    if not value or "#" in value or "&" in value:
+        raise LiveFlowError("owner invitation payload is invalid")
+    out = bytearray()
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "%":
+            if index + 2 >= len(value) or value[index + 1] == "+" or value[index + 2] == "+":
+                raise LiveFlowError("owner invitation payload is invalid")
+            try:
+                out.append(int(value[index + 1:index + 3], 16))
+            except ValueError:
+                raise LiveFlowError("owner invitation payload is invalid") from None
+            index += 3
+        elif char == "+":
+            raise LiveFlowError("owner invitation payload is invalid")
+        else:
+            out.extend(char.encode("utf-8"))
+            index += 1
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        raise LiveFlowError("owner invitation payload is invalid") from None
+
+
+def _stage_cold_start_invitation(recipient: dict, uri: str) -> Path:
+    """Write the verified payload to a private ``.boru-invite`` file.
+
+    The desktop's documented cold-start ingress accepts an explicit
+    ``.boru-invite`` path through its argv loop; that path does not depend on
+    host scheme registration or a single-argument deep-link launch. The file
+    lives under the task-owned run root and is removed with it.
+    """
+    payload = _decode_invitation_payload(uri)
+    base = recipient.get("base")
+    if not isinstance(base, Path):
+        raise LiveFlowError("owner invitation payload is invalid")
+    directory = base / "cold-start"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(directory, 0o700)
+    path = directory / f"invitation-{secrets.token_hex(8)}.boru-invite"
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    return path
 
 
 def _snapshot_fingerprint(room_id: str) -> str:
@@ -572,43 +713,52 @@ def run_live_flow(*, boru_bin: Path, desktop_bin: Path, timeout: float = ACTION_
             recipient_window = factory(recipient)
 
         with _Stage("friend"):
-            # Minimum owner-side contact prerequisite, entirely through real UI.
-            _open_friend_requests(owner_window, timeout)
-            _send_owner_friend_request(owner_window, recipient_node_id, timeout)
+            # The guarded route queues the same AppMessage as the Send button;
+            # recipient acceptance and the owner's Friends row verify Whisper
+            # delivery rather than treating the route's queue receipt as success.
+            _send_owner_friend_request(owner["port"], recipient_node_id)
             _accept_friend_request(recipient_window, timeout)
             _navigate_owner_to_friends(owner["port"], owner_window, timeout)
             friend_marker = _friend_token(owner_window, RECIPIENT_NAME, recipient_node_id, timeout)
         if until == "friend":
-            return {"checkpoint": "friend", "distinct_endpoints": True,
+            return {"checkpoint": "friend", "owner_friend_request_action_queued": True,
+                    "distinct_endpoints": True,
                     "owner_endpoint_verified": True, "recipient_endpoint_verified": True}
 
         with _Stage("group"):
-            rooms_before = list(owner_node_status(owner["port"]).get("active_rooms") or [])
             _create_group(owner_window, "brt057-membership", timeout)
-            rooms_after = list(owner_node_status(owner["port"]).get("active_rooms") or [])
-            room_id = _new_room_id(rooms_before, rooms_after)
+            room_id = _active_group_room(owner["port"])
             fingerprint = _snapshot_fingerprint(room_id)
         if until == "group":
             return {"checkpoint": "group", "owner_room_fingerprint": fingerprint,
                     "distinct_endpoints": True, "owner_endpoint_verified": True}
 
         with _Stage("invite"):
-            uri = _invite_member(owner_window, friend_marker, timeout)
+            uri = _invite_member(owner["port"], owner_window, friend_marker,
+                                 recipient_node_id, timeout)
         if until == "invite":
             return {"checkpoint": "invite", "owner_room_fingerprint": fingerprint,
                     "owner_invitation_issued": True}
 
         with _Stage("accept"):
             # The recipient's Iced host must release the profile before the
-            # desktop identity starts on the same data directory.
+            # desktop identity starts on the same data directory. The
+            # invitation enters through the real cold-start ingress as a
+            # private `.boru-invite` file argument.
+            invitation_file = _stage_cold_start_invitation(owned.roles["recipient"], uri)
             owned.stop_role("recipient")
-            web = owned.start_webdriver(desktop_bin, timeout=timeout, app_args=[uri])
+            web = owned.start_webdriver(desktop_bin, timeout=timeout,
+                                        app_args=[str(invitation_file)])
+            # A cold start with an existing identity shows the profile chooser
+            # before the staged invitation dialog is rendered.
+            select_existing_profile(web, timeout=timeout)
             observed = accept_room_invitation(
                 owner_port=owner["port"], owner_process=owner["process"], webdriver=web,
                 room_id=room_id, fingerprint=fingerprint, timeout=timeout,
                 expected_recipient_id=recipient_node_id,
             )
         return {
+            "owner_friend_request_action_queued": True,
             "owner_endpoint_verified": True,
             "recipient_endpoint_verified": True,
             "distinct_endpoints": True,
@@ -695,11 +845,17 @@ def _safe_error_detail(exc: Exception) -> str | None:
         "desktop identity does not own the invitation",
         "group creation did not publish exactly one room",
         "owner clipboard did not receive a cold-start invitation",
+        "owner invitation payload is invalid",
+        "owner invite dialog action was not accepted",
         "native acceptance did not transition room membership",
         "label is absent or not unique in the owned window",
         "label is not unique right of the anchor",
         "label is absent right of the anchor",
         "field is absent below the anchor",
+        "field value is absent or not unique",
+        "keyed label is absent or not unique",
+        "keyed label is not high confidence",
+        "keyed label anchor is invalid",
         "control label is absent or not unique",
         "control label does not match the expected action",
         "navigation control tooltip did not render the label",
@@ -722,6 +878,21 @@ def _safe_error_detail(exc: Exception) -> str | None:
     return None
 
 
+def _native_run_root() -> Path:
+    """Return the existing canonical base for this run's disposable profiles."""
+    configured = Path(os.environ.get("BORU_BRT057_NATIVE_ROOT", "/mnt/500"))
+    if not configured.is_absolute():
+        raise LiveFlowError("disposable run root must be a canonical writable directory")
+    try:
+        resolved = configured.resolve(strict=True)
+    except OSError:
+        raise LiveFlowError("disposable run root is unavailable") from None
+    if (resolved != configured or not resolved.is_dir()
+            or not os.access(resolved, os.W_OK | os.X_OK)):
+        raise LiveFlowError("disposable run root must be a canonical writable directory")
+    return resolved
+
+
 def main() -> int:
     """Run the bounded owner/recipient native membership flow end to end."""
     import argparse
@@ -742,8 +913,12 @@ def main() -> int:
             parser.error("both application binaries must exist")
         if args.timeout <= 0:
             parser.error("timeout must be positive")
-        result = run_live_flow(boru_bin=args.boru_bin, desktop_bin=args.desktop_bin,
-                               timeout=args.timeout, until=args.until)
+        # Keep the live peer profiles under one unique, disposable owner-controlled
+        # parent instead of sharing a deployment tree or the host's default tmp.
+        with tempfile.TemporaryDirectory(prefix="brt057-disposable-", dir=_native_run_root()) as temp:
+            with NativeRun(root=Path(temp)) as owned_run:
+                result = run_live_flow(boru_bin=args.boru_bin, desktop_bin=args.desktop_bin,
+                                       timeout=args.timeout, until=args.until, run=owned_run)
         if args.until != "accept":
             print(json.dumps({"status": "checkpoint", **result}, sort_keys=True))
             return 0
@@ -765,4 +940,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

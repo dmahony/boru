@@ -92,6 +92,10 @@ pub async fn accept_staged_invitation(state: &AppState, id: &str) -> Result<(), 
         .map_err(|error| error.to_string())?;
     storage.accept_room_authorization_invitation_v2(&invitation)
         .map_err(|error| error.to_string())?;
+    // Record the joined room membership like the ticket-join lifecycle path so
+    // the read-only application snapshot reports the accepted room.
+    storage.add_room_membership(&invitation.ticket.topic)
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -176,6 +180,13 @@ fn dispatch_invitation_source(app: &tauri::AppHandle, value: &str) {
         stage_invitation_file_for_app(app, path);
     }
 }
+
+pub(crate) fn should_route_single_instance_argument(value: &str) -> bool {
+    !value
+        .get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("boru://"))
+}
+
 #[derive(Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventEnvelope {
@@ -732,7 +743,11 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             for argument in argv.iter().skip(1) {
-                dispatch_invitation_source(app, argument);
+                // The deep-link plugin owns boru:// delivery. Routing its URLs
+                // here as well duplicates a single warm-start invitation.
+                if should_route_single_instance_argument(argument) {
+                    dispatch_invitation_source(app, argument);
+                }
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
@@ -769,8 +784,20 @@ pub fn run() {
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
                 let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
                 let (mut runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
-                let discovery = match tauri::async_runtime::block_on(boru_core::discovery_service::DiscoveryService::start(runtime.gossip(), boru_core::discovery_topic::discovery_topic(boru_core::public_room::PublicNetwork::Mainnet), Vec::new(), runtime.endpoint().id(), runtime.secret_key())) {
-                    Ok(service) => Some(service.with_endpoint(runtime.endpoint().clone())),
+                let discovery = match tauri::async_runtime::block_on(async {
+                    boru_core::discovery_service::DiscoveryService::start(
+                        runtime.gossip(),
+                        boru_core::discovery_topic::discovery_topic(
+                            boru_core::public_room::PublicNetwork::Mainnet,
+                        ),
+                        Vec::new(),
+                        runtime.endpoint().id(),
+                        runtime.secret_key(),
+                    )
+                    .await
+                    .map(|service| service.with_endpoint(runtime.endpoint().clone()))
+                }) {
+                    Ok(service) => Some(service),
                     Err(error) => { eprintln!("Boru: room discovery unavailable: {error}"); None }
                 };
                 if let Some(service) = discovery.as_ref() { runtime.share_room_directory(service.room_directory()); }

@@ -184,6 +184,42 @@ fn creator_invitation_admission_appends_ordered_owner_signed_history_and_rejects
 }
 
 #[test]
+fn creator_invitation_admission_accepts_a_reloaded_policy_with_same_content() {
+    use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, AuthorizationState, Role};
+
+    let storage = Storage::memory().unwrap();
+    let owner = iroh::SecretKey::from_bytes(&[0x75; 32]);
+    let recipient = iroh::SecretKey::from_bytes(&[0x76; 32]);
+    let topic = crate::proto::TopicId::from_bytes([0x77; 32]);
+    let bootstrap = AuthorizationBootstrap::sign(&owner, topic).unwrap();
+    let initial = AuthorizationState::new(topic, owner.public());
+    storage.initialize_room_authorization_root(&topic, &bootstrap, &initial).unwrap();
+
+    // The live UI issues invitations from the policy it loads back from
+    // SQLite; hash-map byte order differs from the in-memory encoding, so the
+    // staleness check must compare policy content rather than raw bytes.
+    let (reloaded, _) = storage.load_room_authorization(&topic).unwrap().unwrap();
+    assert_eq!(reloaded, initial);
+    let admission = AuthorizationEvent::sign(
+        &owner, topic, 1, recipient.public(),
+        AuthorizationAction::Admit { role: Role::Member },
+    ).unwrap();
+    let (updated, events) = storage
+        .issue_room_invitation_admission(&topic, &reloaded, &admission)
+        .unwrap();
+    assert_eq!(updated.role_of(&recipient.public()), Some(Role::Member));
+    assert_eq!(events, vec![admission]);
+
+    // A genuinely changed policy is still rejected as stale.
+    let other = iroh::SecretKey::from_bytes(&[0x78; 32]);
+    let stale_event = AuthorizationEvent::sign(
+        &owner, topic, 1, other.public(),
+        AuthorizationAction::Admit { role: Role::Member },
+    ).unwrap();
+    assert!(storage.issue_room_invitation_admission(&topic, &reloaded, &stale_event).is_err());
+}
+
+#[test]
 fn creator_invitation_admission_cannot_reinvite_banned_or_existing_members() {
     use crate::authorization::{AuthorizationAction, AuthorizationBootstrap, AuthorizationEvent, AuthorizationState, Role};
 

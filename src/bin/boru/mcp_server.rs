@@ -35,6 +35,8 @@
 //! | `boru_gui_focus_composer` | Focus the composer (message input) |
 //! | `boru_gui_submit_composer` | Submit the current composer text through the normal GUI send path |
 //! | `boru_gui_open_conversation` | Open a direct conversation with a peer (requires `--enable-gui-test-actions`) |
+//! | `boru_gui_send_friend_request` | Send a friend request through the normal GUI action path (requires `--enable-gui-test-actions`) |
+//! | `boru_gui_open_invite_dialog` | Open the group invite dialog through the normal GUI message path (requires `--enable-gui-test-actions`) |
 //! | `boru_gui_toggle_dark_mode` | Toggle dark mode on/off (requires `--enable-gui-test-actions`) |
 //! | `boru_gui_close_dialog` | Close the currently open dialog or overlay (requires `--enable-gui-test-actions`) |
 //! | `boru_gui_set_peer_presence` | Simulate a peer's online/offline presence for header evidence (requires `--enable-gui-test-actions`) |
@@ -575,6 +577,8 @@ async fn handle_request(req: &JsonRpcRequest, state: &McpAppState) -> JsonRpcRes
         | "boru_gui_open_room"
         | "boru_gui_bootstrap_room"
         | "boru_gui_open_conversation"
+        | "boru_gui_send_friend_request"
+        | "boru_gui_open_invite_dialog"
         | "boru_gui_submit_composer"
         | "boru_gui_toggle_dark_mode"
         | "boru_gui_close_dialog"
@@ -609,6 +613,8 @@ async fn handle_request(req: &JsonRpcRequest, state: &McpAppState) -> JsonRpcRes
                 | "boru_gui_open_room"
                 | "boru_gui_bootstrap_room"
                 | "boru_gui_open_conversation"
+                | "boru_gui_send_friend_request"
+                | "boru_gui_open_invite_dialog"
                 | "boru_gui_submit_composer"
                 | "boru_gui_toggle_dark_mode"
                 | "boru_gui_close_dialog"
@@ -629,6 +635,8 @@ async fn handle_request(req: &JsonRpcRequest, state: &McpAppState) -> JsonRpcRes
                         "boru_gui_open_room" => handle_gui_open_room(req, tx),
                         "boru_gui_bootstrap_room" => handle_gui_bootstrap_room(req, tx),
                         "boru_gui_open_conversation" => handle_gui_open_conversation(req, tx),
+                        "boru_gui_send_friend_request" => handle_gui_send_friend_request(req, tx),
+                        "boru_gui_open_invite_dialog" => handle_gui_open_invite_dialog(tx),
                         "boru_gui_submit_composer" => handle_submit_composer(tx),
                         "boru_gui_toggle_dark_mode" => handle_gui_toggle_dark_mode(req, tx),
                         "boru_gui_close_dialog" => handle_gui_close_dialog(tx),
@@ -864,6 +872,8 @@ fn validate_gui_tool_params(method: &str, params: &Value) -> Result<(), String> 
             &[],
         ),
         ("boru_gui_open_conversation", &["conversation_id"], &[]),
+        ("boru_gui_send_friend_request", &["peer_id"], &[]),
+        ("boru_gui_open_invite_dialog", &[], &[]),
         ("boru_gui_submit_composer", &[], &[]),
         ("boru_gui_clear_composer", &[], &[]),
         ("boru_gui_focus_composer", &[], &[]),
@@ -1510,6 +1520,94 @@ fn handle_gui_open_conversation(
         "action_id": idempotency_key,
         "conversation_id": conversation_id,
         "note": "Open conversation command queued. Status available via boru_gui_get_action_status.",
+    }))
+}
+
+/// `boru_gui_send_friend_request` — queue the test-only friend-request action.
+///
+/// This adapter deliberately only constructs and queues the existing
+/// `SendFriendRequest` GUI command.  The Iced update loop performs the normal
+/// validation and dispatches `AppMessage::SendFriendRequest`; this route never
+/// writes friend state or sends transport messages directly.
+fn handle_gui_send_friend_request(
+    req: &JsonRpcRequest,
+    tx: boru_core::diagnostics::GuiTestHandle,
+) -> Result<Value, String> {
+    let peer_id = req
+        .params
+        .get("peer_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Missing required argument: peer_id".to_string())?;
+
+    // Keep the route's input boundary aligned with the GUI command validator,
+    // while avoiding exposure of any identity or secret material.
+    boru_core::diagnostics::GuiTestCommand::SendFriendRequest {
+        peer_id: peer_id.to_string(),
+    }
+    .validate()?;
+
+    let idempotency_key = crate::gui_test_actions::generate_action_key();
+    let command = boru_core::diagnostics::GuiTestCommand::SendFriendRequest {
+        peer_id: peer_id.to_string(),
+    };
+    let command_json =
+        serde_json::to_string(&command).map_err(|e| format!("Failed to serialize command: {e}"))?;
+    let request = boru_core::diagnostics::GuiActionRequest {
+        action_id: boru_core::diagnostics::GuiActionId(idempotency_key.clone()),
+        requested_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64,
+        command: command_json,
+    };
+
+    tx.enqueue(request).map_err(|e| match e.code {
+        boru_core::diagnostics::GuiActionErrorCode::ActionQueueFull => {
+            format!("GUI action queue is full (capacity: {})", tx.capacity())
+        }
+        _ => format!("GUI action channel error: {}", e.message),
+    })?;
+
+    Ok(serde_json::json!({
+        "sent": true,
+        "action_id": idempotency_key,
+        "peer_id": peer_id,
+        "note": "Friend request GUI command queued. Status available via boru_gui_get_action_status.",
+    }))
+}
+
+/// `boru_gui_open_invite_dialog` — queue the test-only invite-dialog action.
+///
+/// Opens the existing `Invite to Group` dialog through the normal Iced
+/// `ShowInviteMemberDialog` message path. The dialog's own controls still
+/// perform the real invitation; this route only opens it for a disposable
+/// owner profile started with `--enable-gui-test-actions`.
+fn handle_gui_open_invite_dialog(
+    tx: boru_core::diagnostics::GuiTestHandle,
+) -> Result<Value, String> {
+    let command = boru_core::diagnostics::GuiTestCommand::OpenInviteMemberDialog;
+    command.validate()?;
+    let action_id = crate::gui_test_actions::generate_action_key();
+    let command_json = serde_json::to_string(&command)
+        .map_err(|e| format!("Failed to serialize command: {e}"))?;
+    let request = boru_core::diagnostics::GuiActionRequest {
+        action_id: boru_core::diagnostics::GuiActionId(action_id.clone()),
+        requested_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64,
+        command: command_json,
+    };
+    tx.enqueue(request).map_err(|e| match e.code {
+        boru_core::diagnostics::GuiActionErrorCode::ActionQueueFull => {
+            format!("GUI action queue is full (capacity: {})", tx.capacity())
+        }
+        _ => format!("GUI action channel error: {}", e.message),
+    })?;
+    Ok(serde_json::json!({
+        "accepted": true,
+        "action_id": action_id,
+        "note": "Invite dialog GUI command queued. Status available via boru_gui_get_action_status.",
     }))
 }
 
@@ -4602,6 +4700,50 @@ mod tests {
         let response = result.unwrap();
         assert_eq!(response["sent"], true);
         assert_eq!(response["conversation_id"], valid_id);
+    }
+
+    #[tokio::test]
+    async fn test_friend_request_route_rejects_malformed_peer_id() {
+        let (tx, req) = make_test_env(json!({ "peer_id": "not a peer" }));
+        let result = handle_gui_send_friend_request(&req, tx);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("only ASCII letters"));
+    }
+
+    #[tokio::test]
+    async fn test_friend_request_route_queues_real_gui_command() {
+        let peer_id = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        let (tx, mut rx) = boru_core::diagnostics::GuiTestHandle::channel(16);
+        let req = make_request(json!({ "peer_id": peer_id }));
+        let response = handle_gui_send_friend_request(&req, tx).expect("route should queue");
+
+        assert_eq!(response["sent"], true);
+        assert_eq!(response["peer_id"], peer_id);
+        let received = rx.try_recv().expect("GUI command should be queued");
+        let command: crate::gui_test_actions::GuiTestCommand =
+            serde_json::from_str(&received.command).expect("queued command should decode");
+        assert_eq!(
+            command,
+            crate::gui_test_actions::GuiTestCommand::SendFriendRequest {
+                peer_id: peer_id.to_string()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn test_open_invite_dialog_route_queues_real_gui_command() {
+        let (tx, mut rx) = boru_core::diagnostics::GuiTestHandle::channel(16);
+        let response = handle_gui_open_invite_dialog(tx).expect("route should queue");
+
+        assert_eq!(response["accepted"], true);
+        assert!(response["action_id"].as_str().is_some_and(|id| !id.is_empty()));
+        let received = rx.try_recv().expect("GUI command should be queued");
+        let command: crate::gui_test_actions::GuiTestCommand =
+            serde_json::from_str(&received.command).expect("queued command should decode");
+        assert_eq!(
+            command,
+            crate::gui_test_actions::GuiTestCommand::OpenInviteMemberDialog
+        );
     }
 
     #[tokio::test]

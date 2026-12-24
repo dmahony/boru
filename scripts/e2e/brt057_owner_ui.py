@@ -50,6 +50,10 @@ LABEL_SCALES = (6.0,)
 MERGE_ROW_GAP = 6
 BAND_HEIGHT = 224
 BAND_OVERLAP = 64
+# A footer band clipped tight to the action text makes Tesseract stretch the
+# word boxes over the button's focus ring and lowers confidence; a small
+# vertical margin keeps the control's own glyph boxes readable.
+DIALOG_BAND_PAD = 24
 MERGE_DISTANCE = 48
 CONTEXT_PANE_WIDTH = 380
 
@@ -217,6 +221,35 @@ def locate_token(tsv: str, token: str) -> tuple[int, int, int, int]:
     if any(float(word["conf"]) < MIN_CONFIDENCE for word in hits[0]):
         raise OwnerUiError("token match is not high confidence")
     return _box(hits[0])
+
+
+# Small contact labels render the peer's 5-byte short public key in hex. At
+# that size OCR regularly substitutes one visually similar glyph ("l" for
+# "1"), so a keyed match compares against the recipient's own 40-bit key
+# prefix instead of relaxing uniqueness or position checks.
+KEYED_LABEL_MIN_CONFIDENCE = 40.0
+_HEX_CONFUSIONS = {
+    "0": {"o"},
+    "1": {"l", "i", "|", "!"},
+    "2": {"z"},
+    "5": {"s"},
+    "6": {"b", "g"},
+    "7": {"t"},
+    "8": {"b"},
+    "9": {"g", "q"},
+}
+
+
+def keyed_hex_match(text: str, expected: str) -> bool:
+    """True when ``text`` is the hex ``expected`` up to OCR glyph confusions."""
+    token = "".join(ch for ch in text.casefold() if ch.isalnum())
+    if len(token) != len(expected):
+        return False
+    for got, want in zip(token, expected):
+        if got == want or got in _HEX_CONFUSIONS.get(want, ()):
+            continue
+        return False
+    return True
 
 
 # ── PID-owned window control ─────────────────────────────────────────────────
@@ -546,6 +579,150 @@ class OwnerWindow:
         self.click(*point)
         return point
 
+    def find_field_value(self, label_box: tuple[int, int, int, int], token: str,
+                         *, scales: tuple[float, ...] = (4.0, 2.0),
+                         psm: str = "7") -> tuple[int, int, int, int]:
+        """Locate a typed value in the bounded field row under a verified label.
+
+        A text input renders its value directly below its own field label, so
+        the row is bounded from that already-verified label box. The band is
+        read in narrow horizontal chunks (a whole-window strip lets Tesseract's
+        layout analysis split the value), and the value must still be one
+        unique high-confidence token match across every chunk and scale.
+        """
+        _, (origin_x, origin_y, width, height) = self.geometry()
+        top = min(height, label_box[3] + 4)
+        label_height = max(1, label_box[3] - label_box[1])
+        band = max(34, min(48, label_height * 3))
+        bottom = min(height, top + band)
+        if bottom - top < 16:
+            raise OwnerUiError("field is absent below the anchor")
+        png, _ = self.capture()
+        found: list[tuple[int, int, int, int]] = []
+        problem: Exception | None = None
+        chunk_width, stride = 420, 380
+        offset = 0
+        while offset < width:
+            chunk = min(chunk_width, width - offset)
+            crop = [origin_x + offset, origin_y + top, chunk, bottom - top]
+            for result in ocr_word_boxes(png, crop, scales, psm):
+                scale = float(result.get("scale") or 1.0)
+                if scale <= 0:
+                    raise OwnerUiError("bounded OCR scale invalid")
+                try:
+                    hit = locate_token(result.get("tsv") or "", token)
+                except OwnerUiError as exc:
+                    problem = exc
+                    continue
+                window_box = (int(offset + hit[0] / scale), int(top + hit[1] / scale),
+                              int(offset + hit[2] / scale), int(top + hit[3] / scale))
+                if not (0 <= window_box[0] and window_box[2] <= width
+                        and top <= window_box[1] and window_box[3] <= height):
+                    continue
+                center = ((window_box[0] + window_box[2]) // 2,
+                          (window_box[1] + window_box[3]) // 2)
+                if any(abs(center[0] - ((other[0] + other[2]) // 2)) < MERGE_DISTANCE
+                       and abs(center[1] - ((other[1] + other[3]) // 2)) < MERGE_DISTANCE
+                       for other in found):
+                    continue
+                found.append(window_box)
+            if offset + chunk >= width:
+                break
+            offset += stride
+        if len(found) != 1:
+            raise problem or OwnerUiError("field value is absent or not unique")
+        return found[0]
+
+    def wait_field_value(self, label_box: tuple[int, int, int, int], token: str,
+                         timeout: float = 30.0) -> tuple[int, int]:
+        """Wait until the field under ``label_box`` renders exactly ``token``."""
+        box = self._wait(lambda: self.find_field_value(label_box, token), timeout)
+        return self._box_center(box)
+
+    def find_keyed_label(self, expected: str, *, offset: tuple[int, int] = (0, 0),
+                         size: tuple[int, int] | None = None,
+                         scales: tuple[float, ...] = (4.0, 3.0),
+                         psms: tuple[str, ...] = ("11", "6"),
+                         thresholds: tuple[int | None, ...] = (None, FILLED_TEXT_THRESHOLD),
+                         ) -> tuple[int, int, int, int]:
+        """Locate one rendered short public-key label anchored to ``expected``.
+
+        The expected value is the peer's own 10-hex short key, so a match is a
+        40-bit correlation rather than a generic label lookup. Absent,
+        duplicated or below-floor candidates still fail closed, and the region
+        is scanned in bounded chunks so Tesseract keeps the row intact. A
+        light-on-dark theme renders small contact labels that OCR reads with
+        low confidence until luminance is inverted, so the bounded region is
+        also read with the documented threshold pass; every pass keeps the same
+        uniqueness and confidence floor.
+        """
+        expected = expected.casefold()
+        if not 5 <= len(expected) <= 16 or any(ch not in "0123456789abcdef" for ch in expected):
+            raise OwnerUiError("keyed label anchor is invalid")
+        _, (origin_x, origin_y, width, height) = self.geometry()
+        left = max(0, offset[0])
+        top = max(0, offset[1])
+        region_width = width - left if size is None else min(int(size[0]), width - left)
+        region_height = height - top if size is None else min(int(size[1]), height - top)
+        if region_width <= 0 or region_height <= 0:
+            raise OwnerUiError("bounded OCR region is empty")
+        right_edge = left + region_width
+        png, _ = self.capture()
+        problem: Exception | None = None
+        for threshold in thresholds:
+            for psm in psms:
+                found: list[tuple[int, int, int, int]] = []
+                chunk_width, stride = 420, 380
+                x = left
+                while x < right_edge:
+                    chunk = min(chunk_width, right_edge - x)
+                    crop = [origin_x + x, origin_y + top, chunk, region_height]
+                    for result in ocr_word_boxes(png, crop, scales, psm, threshold):
+                        scale = float(result.get("scale") or 1.0)
+                        if scale <= 0:
+                            raise OwnerUiError("bounded OCR scale invalid")
+                        for row in csv.DictReader(io.StringIO(result.get("tsv") or ""),
+                                                  delimiter="\t", quoting=csv.QUOTE_NONE):
+                            if row.get("level") != "5" or not (row.get("text") or "").strip():
+                                continue
+                            try:
+                                confidence = float(row.get("conf") or 0)
+                            except ValueError:
+                                continue
+                            if confidence < KEYED_LABEL_MIN_CONFIDENCE:
+                                problem = problem or OwnerUiError("keyed label is not high confidence")
+                                continue
+                            if not keyed_hex_match(row["text"], expected):
+                                continue
+                            box = (int(x + int(row["left"]) / scale),
+                                   int(top + int(row["top"]) / scale),
+                                   int(x + (int(row["left"]) + int(row["width"])) / scale),
+                                   int(top + (int(row["top"]) + int(row["height"])) / scale))
+                            if not (left <= box[0] and box[2] <= width
+                                    and top <= box[1] and box[3] <= height):
+                                continue
+                            center = self._box_center(box)
+                            if any(abs(center[0] - self._box_center(other)[0]) < MERGE_DISTANCE
+                                   and abs(center[1] - self._box_center(other)[1]) < MERGE_DISTANCE
+                                   for other in found):
+                                continue
+                            found.append(box)
+                    if x + chunk >= right_edge:
+                        break
+                    x += stride
+                if len(found) == 1:
+                    return found[0]
+                if len(found) > 1:
+                    raise OwnerUiError("keyed label is absent or not unique")
+        raise problem or OwnerUiError("keyed label is absent or not unique")
+
+    def wait_keyed_label(self, expected: str, *, offset: tuple[int, int] = (0, 0),
+                         size: tuple[int, int] | None = None,
+                         timeout: float = 30.0) -> tuple[int, int, int, int]:
+        """Wait until the keyed short label renders uniquely in the region."""
+        return self._wait(lambda: self.find_keyed_label(expected, offset=offset, size=size),
+                          timeout)
+
     def find_in_left_pane(self, label: str, pane_width: int = CONTEXT_PANE_WIDTH) -> tuple[int, int]:
         """Locate ``label`` uniquely inside the left context pane.
 
@@ -572,7 +749,7 @@ class OwnerWindow:
         return self._wait(lambda: self.find_token(token), timeout)
 
     @staticmethod
-    def _wait(check, timeout: float) -> tuple[int, int]:
+    def _wait(check, timeout: float):
         deadline = time.monotonic() + timeout
         last: Exception | None = None
         while time.monotonic() < deadline:
@@ -690,8 +867,9 @@ class OwnerWindow:
         Peer rows put their toggle at the row's trailing edge. The band around
         the verified label is scanned for exactly one compact non-background
         block to the right of the text; anything else is a failure rather than a
-        guessed click. The fill at the clicked point must change, which is how
-        the caller confirms the control reacted.
+        guessed click. The detected control's own pixels must change, which is
+        how the caller confirms the control reacted (the centre pixel alone can
+        stay near-white when a checkmark draws over the fill).
         """
         from PIL import Image
 
@@ -726,12 +904,24 @@ class OwnerWindow:
             raise OwnerUiError("row toggle is absent or not unique")
         start, end = boxes[0]
         point = (label_box[2] + 2 + start + (end - start) // 2, center_y)
-        before = image.getpixel((origin_x + point[0], origin_y + point[1]))
+        patch_left = label_box[2] + 2 + start
+        patch_right = label_box[2] + 2 + end
+        patch_top = max(0, center_y - 6)
+        patch_bottom = min(height, center_y + 6)
+
+        def patch_pixels(frame, frame_x: int, frame_y: int) -> list[tuple[int, int, int]]:
+            return [frame.getpixel((frame_x + x, frame_y + y))
+                    for y in range(patch_top, patch_bottom)
+                    for x in range(patch_left, patch_right)]
+
+        before = patch_pixels(image, origin_x, origin_y)
         self.click(*point)
         png_after, (after_x, after_y, _w, _h) = self.capture()
-        after = Image.open(io.BytesIO(png_after)).convert("RGB").getpixel(
-            (after_x + point[0], after_y + point[1]))
-        if sum(abs(a - b) for a, b in zip(before, after)) < 60:
+        after_image = Image.open(io.BytesIO(png_after)).convert("RGB")
+        after = patch_pixels(after_image, after_x, after_y)
+        if (len(before) != len(after) or not before or max(
+                sum(abs(a - b) for a, b in zip(old, new))
+                for old, new in zip(before, after)) < 60):
             raise OwnerUiError("row toggle did not change state")
         return point
 
@@ -866,6 +1056,48 @@ class OwnerWindow:
     def click_dialog_action(self, label: str, *, threshold: int | None = None) -> tuple[int, int]:
         """Click a dialog action that sits on the same row as ``Cancel``."""
         return self.click_right_of("Cancel", label, threshold=threshold)
+
+    def click_dialog_action_band(self, label: str, *, anchor: str = "Cancel",
+                                 threshold: int | None = None) -> tuple[int, int]:
+        """Click a dialog action found in the footer band beside ``anchor``.
+
+        Light-surface dialog buttons do not survive luminance inversion, and
+        a strip starting exactly at the anchor's right edge can fall below the
+        confidence floor on a one-pixel crop shift. The footer row is read as
+        one bounded band from just left of the verified anchor to the window
+        edge, and the action label must still match uniquely at high
+        confidence.
+        """
+        box = self.find_box(anchor, threshold=threshold)
+        _, (origin_x, origin_y, width, height) = self.geometry()
+        top = max(0, box[1] - DIALOG_BAND_PAD)
+        bottom = min(height, box[3] + DIALOG_BAND_PAD)
+        left = max(0, box[0] - 190)
+        if width - left < 8 or bottom - top < 8:
+            raise OwnerUiError("label is absent right of the anchor")
+        png, _ = self.capture()
+        problem: Exception | None = None
+        for scale in (2.0, 3.0):
+            crop = [origin_x + left, origin_y + top, width - left, bottom - top]
+            for result in ocr_word_boxes(png, crop, (scale,), "6", threshold):
+                s = float(result.get("scale") or 1.0)
+                if s <= 0:
+                    raise OwnerUiError("bounded OCR scale invalid")
+                try:
+                    hit = locate_label(result.get("tsv") or "", label)
+                except OwnerUiError as exc:
+                    problem = exc
+                    continue
+                window_box = (int(left + hit[0] / s), int(top + hit[1] / s),
+                              int(left + hit[2] / s), int(top + hit[3] / s))
+                center = self._box_center(window_box)
+                if not (0 <= center[0] < width and 0 <= center[1] < height):
+                    continue
+                if center[0] <= box[2]:
+                    continue
+                self.click(*center)
+                return center
+        raise problem or OwnerUiError("label is absent right of the anchor")
 
     def type_text(self, text: str) -> None:
         """Type into the control that owns the caret, one character at a time.
