@@ -9,6 +9,7 @@ mod diagnostics_test;
 mod page_cancel;
 pub mod persistence;
 pub mod identity;
+mod transfers;
 mod tunnel_ipc;
 
 use std::{
@@ -132,7 +133,9 @@ fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> boo
         list_rooms,
         send_message,
         mark_read,
-        commands::open_room::open_room
+        commands::open_room::open_room,
+        transfers::pause_download, transfers::cancel_download, transfers::retry_download,
+        transfers::get_download, transfers::list_downloads
     ]
 }
 
