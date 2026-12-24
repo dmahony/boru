@@ -11121,6 +11121,27 @@ impl IcedChat {
                         }
                     }
                 }
+                // Reactions are a projection of the durable authenticated event
+                // log, not of the transient ChatEntry cache. Rebuild them after
+                // the history page has populated message-hash indexes so room
+                // reopen/reconnect produces the same display as live updates.
+                if let Some(storage) = self.storage.as_ref() {
+                    match storage.load_reaction_state() {
+                        Ok(state) => {
+                            for entry in &mut self.entries {
+                                let Some(hash) = entry.message_hash else { continue; };
+                                entry.reactions = state
+                                    .for_message(&hash)
+                                    .into_iter()
+                                    .map(|(_, emoji)| emoji)
+                                    .collect();
+                                entry.bump_gen();
+                            }
+                            self.layout_cache.borrow_mut().invalidate_all();
+                        }
+                        Err(error) => warn!(%error, "failed to restore reaction state"),
+                    }
+                }
                 self.history_saved_count = self.entries.len();
                 iced::Task::none()
             }
@@ -15851,6 +15872,47 @@ impl ChatCallbacks for IcedChat {
                 entry.bump_gen();
                 // Reaction added → height may change (REACTION_EXTRA).
                 self.layout_cache.borrow_mut().invalidate_all();
+            }
+        }
+    }
+
+    fn persist_reaction_event(&self, event: &boru_core::reactions::ReactionEvent) {
+        if let Some(storage) = self.storage.as_ref() {
+            if let Err(error) = storage.apply_reaction_event(event, now_ms().max(0) as u64) {
+                tracing::warn!(%error, "failed to persist reaction event");
+            }
+        }
+    }
+
+    fn apply_reaction_event(&mut self, event: boru_core::reactions::ReactionEvent) {
+        self.persist_reaction_event(&event);
+        let hash = event.message_id;
+        let Some(&index) = self.message_hash_to_index.get(&hash) else { return; };
+        let Some(entry) = self.entries.get_mut(index) else { return; };
+        let reactions = self.storage.as_ref()
+            .and_then(|storage| storage.load_reaction_state().ok())
+            .map(|state| state.for_message(&event.message_id).into_iter().map(|(_, emoji)| emoji).collect())
+            .unwrap_or_else(|| {
+                let mut values = entry.reactions.clone();
+                match event.op {
+                    boru_core::reactions::ReactionOp::Add => values.push(event.emoji),
+                    boru_core::reactions::ReactionOp::Remove => { if let Some(i) = values.iter().position(|v| v == &event.emoji) { values.remove(i); } }
+                }
+                values
+            });
+        entry.reactions = reactions;
+        entry.bump_gen();
+        self.layout_cache.borrow_mut().invalidate_all();
+    }
+
+    fn remove_reaction(&mut self, hash: &MessageHash, emoji: &str) {
+        if let Some(&index) = self.message_hash_to_index.get(hash) {
+            if let Some(entry) = self.entries.get_mut(index) {
+                if let Some(i) = entry.reactions.iter().position(|value| value == emoji) {
+                    entry.reactions.remove(i);
+                    entry.bump_gen();
+                    self.layout_cache.borrow_mut().invalidate_all();
+                }
             }
         }
     }
