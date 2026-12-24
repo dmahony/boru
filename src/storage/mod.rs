@@ -55,7 +55,7 @@ use crate::store::{DeliveryStatus, MessageId, OutboxRow, StoredEnvelope};
 // ── Current schema version ────────────────────────────────────────────────
 
 /// Bump every time a new migration is added.
-pub const CURRENT_SCHEMA_VERSION: u32 = 29;
+pub const CURRENT_SCHEMA_VERSION: u32 = 30;
 
 mod search;
 mod pins;
@@ -673,6 +673,37 @@ struct RecoveryRow {
 }
 
 impl Storage {
+    /// Persist profile text only when the caller proves it is editing its own profile.
+    pub fn save_local_profile_text(
+        &self,
+        owner: &PublicKey,
+        target: &PublicKey,
+        display_name: &str,
+        bio: &str,
+    ) -> Result<bool> {
+        if owner != target || display_name.chars().count() > 64 || bio.chars().count() > 140 {
+            return Ok(false);
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO local_profile_text(user_id, display_name, bio) VALUES (?1, ?2, ?3)\n                 ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name, bio=excluded.bio",
+                params![owner.as_bytes().as_slice(), display_name, bio],
+            ).std_context("save local profile text")?;
+            Ok(true)
+        })
+    }
+
+    /// Load persisted editable text for a profile without changing identity or other profile data.
+    pub fn load_profile_text(&self, user_id: &PublicKey) -> Result<Option<(String, String)>> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT display_name, bio FROM local_profile_text WHERE user_id=?1",
+                params![user_id.as_bytes().as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional().std_context("load local profile text")
+        })
+    }
+
     /// Return the raw [`rusqlite::Connection`] (locked) for advanced use.
     /// Prefer the typed repository methods when possible.
     pub fn with_conn<F, T>(&self, f: F) -> Result<T>

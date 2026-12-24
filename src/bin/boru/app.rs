@@ -12048,7 +12048,19 @@ impl IcedChat {
             | AppMessage::DownloadFailed(_)
             | AppMessage::DownloadProgress(_) => self.update_files(message),
             AppMessage::SaveProfile => {
-                // Profile persistence is disabled.
+                let profile = self.profile_store.profile();
+                if let Some(storage) = self.storage.as_ref() {
+                    match storage.save_local_profile_text(
+                        &self.local_public,
+                        &profile.user_id,
+                        &profile.display_name,
+                        &profile.bio,
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => tracing::warn!("refused unauthorized or invalid local profile update"),
+                        Err(error) => tracing::error!(%error, "failed to persist local profile text"),
+                    }
+                }
                 iced::Task::none()
             }
             // ── Inline video playback (state layer) ───────────
