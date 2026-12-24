@@ -1231,7 +1231,7 @@ fn v2_downloads_state_machine() {
     let dl = storage.get_download(id).unwrap().unwrap();
     assert_eq!(dl.state, "queued");
 
-    storage.update_download_progress(id, 512, "active").unwrap();
+    storage.update_download_progress(id, 512, "downloading").unwrap();
     let dl = storage.get_download(id).unwrap().unwrap();
     assert_eq!(dl.bytes_downloaded, 512);
 
@@ -1298,11 +1298,11 @@ fn paused_download_rejects_late_worker_progress() {
         .create_download("pause-race", "peer-b", 100)
         .unwrap();
     storage
-        .update_download_progress(id, 40, "transferring")
+        .update_download_progress(id, 40, "downloading")
         .unwrap();
     storage.pause_download(id).unwrap();
 
-    let result = storage.update_download_progress(id, 80, "transferring");
+    let result = storage.update_download_progress(id, 80, "downloading");
     assert!(
         result.is_err(),
         "stale active work must be rejected after pause"
@@ -1310,6 +1310,22 @@ fn paused_download_rejects_late_worker_progress() {
     let paused = storage.get_download(id).unwrap().unwrap();
     assert_eq!(paused.state, "paused");
     assert_eq!(paused.bytes_downloaded, 40);
+}
+
+#[test]
+fn download_progress_is_bounded_and_cannot_overwrite_terminal_state() {
+    let storage = Storage::memory().unwrap();
+    storage.put_file_object("progress-bounds", 100, "application/octet-stream", "x.bin", b"").unwrap();
+    let id = storage.create_download("progress-bounds", "peer-progress", 100).unwrap();
+    storage.update_download_progress(id, u64::MAX, "downloading").unwrap();
+    let downloading = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(downloading.bytes_downloaded, 100);
+    assert_eq!(downloading.state, "downloading");
+    storage.cancel_download(id).unwrap();
+    assert!(storage.update_download_progress(id, 50, "downloading").is_err());
+    let cancelled = storage.get_download(id).unwrap().unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert_eq!(cancelled.bytes_downloaded, 100);
 }
 
 #[test]
@@ -1321,7 +1337,7 @@ fn pause_rejects_terminal_and_unknown_downloads() {
     let id = storage
         .create_download("pause-terminal", "peer-c", 1)
         .unwrap();
-    storage.update_download_progress(id, 1, "complete").unwrap();
+    storage.complete_download(id, 1).unwrap();
     assert!(storage.pause_download(id).is_err());
     assert!(storage.pause_download(i64::MAX).is_err());
 }
@@ -1416,7 +1432,7 @@ fn resume_rejects_terminal_and_unknown_downloads() {
     let id = storage
         .create_download("resume-terminal", "peer-c", 1)
         .unwrap();
-    storage.update_download_progress(id, 1, "complete").unwrap();
+    storage.complete_download(id, 1).unwrap();
     assert!(storage.resume_download(id).is_err());
 }
 
@@ -3251,7 +3267,11 @@ fn insert_download_with_state(storage: &Storage, hash: &str, peer: &str, state: 
         .put_file_object(hash, 100, "application/octet-stream", "f.bin", b"")
         .unwrap();
     let id = storage.create_download(hash, peer, 100).unwrap();
-    storage.update_download_progress(id, 100, state).unwrap();
+    match state {
+        "complete" | "completed" => storage.complete_download(id, 100).unwrap(),
+        "failed" => storage.fail_download(id, "test failure", None).unwrap(),
+        _ => storage.update_download_progress(id, 100, state).unwrap(),
+    }
     id
 }
 
