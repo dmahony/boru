@@ -102,6 +102,9 @@ impl ConnectionDetailsViewModel {
             ConnectionDetailRow::new("Room or mesh state", self.room_or_mesh_state.clone(), None),
             ConnectionDetailRow::new("Discovery state", self.discovery_state.clone(), None),
             ConnectionDetailRow::new("Transport state", self.transport_state.clone(), None),
+            // The current endpoint diagnostics expose path kinds (direct/relay),
+            // not an authoritative NAT classification. Do not infer one.
+            ConnectionDetailRow::new("NAT type", "Unavailable (not classified)".to_string(), None),
             ConnectionDetailRow::new(
                 "Connected peers",
                 self.connected_peers_display.clone(),
@@ -784,7 +787,7 @@ mod tests {
         assert!(loading.rows().is_empty());
         assert!(empty.rows().is_empty());
         assert!(error.rows().is_empty());
-        assert_eq!(ready.rows().len(), 8);
+        assert_eq!(ready.rows().len(), 9);
         assert!(ready.can_copy_details());
         assert!(ready
             .support_summary()
@@ -856,13 +859,15 @@ mod tests {
             None,
         );
         let rows = details.rows();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 9);
+        assert_eq!(rows[5].label, "NAT type");
+        assert_eq!(rows[5].value, "Unavailable (not classified)");
         assert_eq!(rows[1].value, "Unavailable");
         assert_eq!(rows[1].copy_text, None);
-        assert_eq!(rows[6].value, "Unavailable");
-        assert_eq!(rows[6].copy_text, None);
-        assert_eq!(rows[7].value, "None");
+        assert_eq!(rows[7].value, "Unavailable");
         assert_eq!(rows[7].copy_text, None);
+        assert_eq!(rows[8].value, "None");
+        assert_eq!(rows[8].copy_text, None);
     }
 
     #[test]
