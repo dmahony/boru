@@ -65,6 +65,9 @@ pub struct DesktopRuntime {
         >,
     >,
     storage: std::sync::Arc<Storage>,
+    companion_link_manager: crate::companion_protocol::CompanionLinkManager,
+    companion_policy: crate::companion_protocol::CompanionPolicy,
+    companion_protocol: crate::companion_protocol::CompanionProtocolHandler,
     data_dir: PathBuf,
     transfer_store: std::sync::Arc<crate::transfer_state_projection::TransferStateStore>,
     ui_event_tx: broadcast::Sender<UiEvent>,
@@ -596,7 +599,7 @@ impl DesktopRuntime {
                 FRIEND_PING_ALPN,
             },
             companion_protocol::{
-                CompanionPolicy, CompanionProtocolHandler, COMPANION_ALPN,
+                CompanionLinkManager, CompanionPolicy, CompanionProtocolHandler, COMPANION_ALPN,
                 COMPANION_DEFAULT_ENABLED,
             },
             file_access_handler::{FileAccessHandler, NonceStore},
@@ -683,8 +686,11 @@ impl DesktopRuntime {
             crate::call::manager::CallBuilder::new(endpoint.clone(), secret_key.clone());
         let call_handler = call_builder.protocol_handler();
         let (call_handle, call_events_rx) = call_builder.spawn();
-        let companion =
-            CompanionProtocolHandler::new(CompanionPolicy::new(), COMPANION_DEFAULT_ENABLED);
+        let companion_link_manager =
+            CompanionLinkManager::new(Some(message_store.clone()), COMPANION_DEFAULT_ENABLED);
+        let companion_policy = CompanionPolicy::new().with_store(message_store.clone());
+        let companion = CompanionProtocolHandler::new(companion_policy.clone(), COMPANION_DEFAULT_ENABLED)
+            .with_link_manager(companion_link_manager.clone());
         #[cfg(feature = "screen-sharing")]
         let screen_share = {
             let (events_tx, events_rx) = tokio::sync::mpsc::channel(32);
@@ -709,7 +715,7 @@ impl DesktopRuntime {
             .accept(FILE_OFFER_ALPN, file_offer)
             .accept(BORU_TUNNEL_ALPN, tunnel)
             .accept(crate::call::manager::CALL_ALPN, call_handler)
-            .accept(COMPANION_ALPN, companion);
+            .accept(COMPANION_ALPN, companion.clone());
         #[cfg(feature = "screen-sharing")]
         let router_builder = router_builder.accept(
             crate::screen_share::protocol::SCREEN_SHARE_ALPN,
@@ -743,6 +749,9 @@ impl DesktopRuntime {
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
+            companion_link_manager,
+            companion_policy,
+            companion_protocol: companion,
             data_dir: runtime_data_dir,
             transfer_store: transfer_store.clone(),
             ui_event_tx,
@@ -872,6 +881,17 @@ impl DesktopRuntime {
             ),
             4096,
         );
+        let companion_link_manager = crate::companion_protocol::CompanionLinkManager::new(
+            Some(message_store.clone()),
+            crate::companion_protocol::COMPANION_DEFAULT_ENABLED,
+        );
+        let companion_policy = crate::companion_protocol::CompanionPolicy::new()
+            .with_store(message_store.clone());
+        let companion_protocol = crate::companion_protocol::CompanionProtocolHandler::new(
+            companion_policy.clone(),
+            crate::companion_protocol::COMPANION_DEFAULT_ENABLED,
+        )
+        .with_link_manager(companion_link_manager.clone());
         Ok(Self {
             endpoint: Some(endpoint),
             router: Some(router),
@@ -886,6 +906,9 @@ impl DesktopRuntime {
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
+            companion_link_manager,
+            companion_policy,
+            companion_protocol,
             data_dir: runtime_data_dir,
             transfer_store: std::sync::Arc::new(
                 crate::transfer_state_projection::TransferStateStore::new(256),
@@ -991,6 +1014,21 @@ impl DesktopRuntime {
     /// Access the shared SQLite store.
     pub fn storage(&self) -> &std::sync::Arc<Storage> {
         &self.storage
+    }
+
+    /// Access the companion link manager shared with the registered ALPN handler.
+    pub fn companion_link_manager(&self) -> &crate::companion_protocol::CompanionLinkManager {
+        &self.companion_link_manager
+    }
+
+    /// Access the companion authorization policy shared with the protocol handler.
+    pub fn companion_policy(&self) -> &crate::companion_protocol::CompanionPolicy {
+        &self.companion_policy
+    }
+
+    /// Access the companion protocol handler registered on the router.
+    pub fn companion_protocol(&self) -> &crate::companion_protocol::CompanionProtocolHandler {
+        &self.companion_protocol
     }
 
     /// Read the persisted conversation catalog.

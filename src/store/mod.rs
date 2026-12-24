@@ -671,6 +671,7 @@ fn row_to_conversation_meta(row: &rusqlite::Row) -> Result<ConversationMeta> {
 // ── Submodules ──────────────────────────────────────────────────────────
 
 mod companion;
+pub use companion::DeviceRegistration;
 mod conversation;
 mod direct_offer;
 mod history;
