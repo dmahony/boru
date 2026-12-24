@@ -75,7 +75,7 @@ use mimalloc::MiMalloc;
 static GLOBAL: MiMalloc = MiMalloc;
 
 use bytes::Bytes;
-use std::collections::HashSet;
+
 use std::io::IsTerminal;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -98,8 +98,8 @@ use boru_core::file_offer::FileOfferRegistry;
 use boru_core::file_offer_protocol::{FileOfferProtocolHandler, FILE_OFFER_ALPN};
 use boru_core::friends::{FriendId, FriendsStore};
 use boru_core::desktop_runtime::{install_inbox_replay_callbacks, spawn_outbound_provider_consumer};
-use boru_core::inbox::{inbox_message_id, InboxHandle, InboxMessageId, InboxProtocol, INBOX_ALPN};
-use boru_core::mailbox::{MailboxStore, DEFAULT_MAILBOX_TTL, MAX_SYNC_ENVELOPES};
+use boru_core::inbox::{InboxHandle, InboxProtocol, INBOX_ALPN};
+use boru_core::mailbox::DEFAULT_MAILBOX_TTL;
 use boru_core::net::{Gossip, GOSSIP_ALPN};
 use boru_core::outbox::OutboxStore;
 use boru_core::proto::TopicId;
@@ -119,7 +119,7 @@ use iroh::{
     Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey,
 };
 use iroh_blobs::{
-    provider::events::{ConnectMode, EventMask, EventSender, ProviderMessage, RequestMode},
+    provider::events::{ConnectMode, EventMask, EventSender, RequestMode},
     store::fs::FsStore,
     BlobsProtocol,
 };

@@ -134,7 +134,6 @@ use crate::terminal_view::TerminalTab;
 use boru_core::api::{GossipSender, GossipTopic};
 use boru_core::authorization::{AuthorizationEvent, AuthorizationState, Permission};
 use boru_core::backfill::{BackfillHandle, BACKFILL_TRIGGER_THRESHOLD};
-use boru_core::call::history::{event_text as call_history_text, CallHistoryOutcome};
 use boru_core::call::manager::{CallEvent, CallHandle};
 #[cfg(feature = "video-calls")]
 use boru_core::call::video::layout::contain_fit_rect;
@@ -220,8 +219,7 @@ use boru_core::transfer_state_projection::{
 use boru_core::tunnel::service::TunnelStatus;
 use boru_core::user_profile::{SharedFile, UserProfile, UserProfileStore};
 use boru_core::video_playback::{
-    validate_attachment_filename, verify_local_attachment, verify_local_attachment_unmanaged,
-    PlaybackCoordinator, VideoInstanceKey,
+    validate_attachment_filename,
 };
 use boru_core::video_poster;
 #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
@@ -605,7 +603,7 @@ pub(crate) const SPACE_2: f32 = 2.0;
 pub(crate) use crate::design_tokens::{AVATAR_CHAT_HEADER, AVATAR_MSG};
 pub(crate) use crate::design_tokens::{
     RADIUS_SM, SPACE_12, SPACE_16, SPACE_18,
-    SPACE_20, SPACE_24, SPACE_28, SPACE_4, SPACE_8,
+    SPACE_20, SPACE_24, SPACE_4, SPACE_8,
 };
 pub(crate) use crate::icon_system::{Icon, IconSize};
 pub(crate) const SPACE_6: f32 = 6.0;
