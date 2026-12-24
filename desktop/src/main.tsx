@@ -323,8 +323,8 @@ function WorkspaceApp() {
       setInvitations(current => current.filter(item => item.id !== id));
     }} onAccept={async () => {
       const id = invitations[0].id;
-      try { await invoke("accept_room_invitation", { id }); }
-      finally { setInvitations(current => current.filter(item => item.id !== id)); }
+      await invoke("accept_room_invitation", { id });
+      setInvitations(current => current.filter(item => item.id !== id));
     }} />}
   </main>;
 }
