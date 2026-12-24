@@ -102,3 +102,68 @@ propagates unchanged.
 Recorded verification runs, exit codes and artifact inventory for the happy path
 and both negative paths are in `scripts/e2e/brt028_run_log.md`.
 
+# Isolated two-peer friend-request lifecycle driver
+
+`scripts/e2e/friend_lifecycle_driver.py` is a separate opt-in driver for a
+bounded lifecycle check using two disposable Iced GUI peers. It exercises real
+discovery, sends B→A and declines the request, then sends A→B and accepts it;
+it checks the resulting incoming and outgoing statuses through read-only GUI
+snapshots. It does not use the Tauri/WebDriver flow above and does not fabricate
+or seed a friend relationship.
+
+The GUI controls are the existing loopback MCP diagnostic surface. The driver
+uses `boru_get_node_status`, `boru_get_gui_snapshot`,
+`boru_send_gui_action`, and `boru_gui_get_action_status`; peer discovery is
+checked with `boru_wait_for_peer`. The test-only `send_friend_request`,
+`accept_friend_request`, and `decline_friend_request` commands are defined by
+`GuiTestCommand` in `src/diagnostics/gui.rs` and route through normal app
+handlers. The MCP server is in `src/bin/boru/mcp_server.rs`; snapshot state
+wiring is in `src/bin/boru/app.rs` and `src/diagnostics/snapshots.rs`.
+
+## Invocation and bounds
+
+Live execution is deliberately disabled unless the downstream lifecycle gate
+authorizes it. After that gate has authorized a live run, build or select an
+executable GUI-enabled `boru` binary and run from the repository root:
+
+```sh
+BORU_FRIEND_E2E_ENABLED=1 python3 scripts/e2e/friend_lifecycle_driver.py \
+    --boru-bin /absolute/path/to/boru \
+    --artifacts-dir /absolute/path/outside/repository/friend-lifecycle
+```
+
+The binary must be executable and include the GUI/MCP diagnostic support. The
+launcher itself starts two peers with distinct temporary data, config, cache,
+state, home, runtime, and scratch directories, under separate Xvfb sessions. It
+uses no relay or DHT, binds MCP only to `127.0.0.1`, and checks that chosen
+network and MCP listeners belong to the launched peer process groups. Runtime
+and artifact directories are required to be outside the repository and are
+created with owner-only permissions. The default artifacts directory is
+`~/.hermes/cache/scratch/boru-friend-lifecycle`; `TMPDIR` selects the private
+runtime scratch parent.
+
+`--run-timeout` defaults to 300 seconds and is bounded to 60–900 seconds. The
+overall deadline is shared by MCP calls and lifecycle waits; startup readiness
+has its own maximum 120-second wait. MCP response and launcher-descriptor sizes
+are capped. The driver returns 0 only when the lifecycle passes and owned
+process cleanup completes; failures or incomplete cleanup return nonzero. The
+launcher terminates its two owned process groups, escalating from TERM to KILL
+when needed, and removes the private runtime root. Evidence is retained in a
+new per-run directory under the artifacts directory.
+
+## Evidence and limitations
+
+Each run writes `result.json` with outcome, duration, source binary SHA-256,
+redacted failure/step summaries, and a `cleanup_complete` flag. Steps record
+statuses and counts, not peer IDs or request IDs. Log copies under `logs/` are
+redacted for request identifiers and long hexadecimal identifiers and have
+owner-only file permissions; result files are also owner-only. Do not treat
+redaction as a substitute for reviewing any evidence before sharing it.
+
+This is a real two-peer lifecycle attempt, not a UI invitation-export flow.
+It requires the peers to discover one another and uses the normal friend
+request send/accept/decline paths. The harness does not establish broad network
+reliability, Tauri behavior, offline delivery, or user-facing acceptance, and
+source/unit checks alone are not live acceptance. No live peers are launched by
+the documentation update; use the downstream lifecycle gate for any authorized
+runtime acceptance.
