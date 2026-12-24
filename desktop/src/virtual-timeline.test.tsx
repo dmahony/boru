@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { MessageDto } from "./contract";
 import { VirtualTimeline } from "./virtual-timeline";
@@ -19,5 +19,16 @@ describe("VirtualTimeline", () => {
     render(<VirtualTimeline messages={messages} onLoadOlder={vi.fn()} hasOlder={false} loadingOlder={false} onNearBottomChange={vi.fn()} />);
     expect(screen.getAllByRole("article").length).toBeLessThan(100);
     expect(screen.getByTestId("message-timeline")).toBeTruthy();
+    expect(screen.getAllByRole("separator").length).toBeGreaterThan(0);
+  });
+
+  it("requests an older page once when repeated near-top scroll events fire", () => {
+    const onLoadOlder = vi.fn();
+    render(<VirtualTimeline messages={messages.slice(0, 20)} onLoadOlder={onLoadOlder} hasOlder loadingOlder={false} onNearBottomChange={vi.fn()} />);
+    const scrollers = screen.getAllByTestId("message-timeline");
+    const scroller = scrollers[scrollers.length - 1]!;
+    fireEvent.scroll(scroller);
+    fireEvent.scroll(scroller);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
   });
 });
