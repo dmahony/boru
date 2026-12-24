@@ -99,7 +99,8 @@ impl MessageStore {
              ON CONFLICT(registration_id) DO UPDATE SET
                device_id=excluded.device_id, revoked=0,
                grant_revision=device_registrations.grant_revision + 1,
-               revoked_at_ms=NULL",
+               revoked_at_ms=NULL
+             WHERE device_registrations.revoked=0",
             params![registration_id, device_id, unix_now_ms() as i64],
         )
         .std_context("register companion device")?;
@@ -564,6 +565,43 @@ mod tests {
                 .unwrap()
                 .revoked
         );
+    }
+
+    #[test]
+    fn registration_survives_store_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.db");
+        {
+            let store = MessageStore::open(&path).unwrap();
+            store.register_device(b"registration", b"device").unwrap();
+            assert!(store.authorize_companion(b"registration", b"device", 1).unwrap().is_some());
+        }
+        let reopened = MessageStore::open(&path).unwrap();
+        let registration = reopened.device_registration(b"registration").unwrap().unwrap();
+        assert_eq!(registration.device_id, b"device");
+        assert!(!registration.revoked);
+        assert!(reopened.authorize_companion(b"registration", b"device", 1).unwrap().is_some());
+    }
+
+    #[test]
+    fn revocation_survives_reopen_and_registration_cannot_be_resurrected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("companion.db");
+        {
+            let store = MessageStore::open(&path).unwrap();
+            store.register_device(b"registration", b"device").unwrap();
+            assert!(store.revoke_device(b"registration").unwrap());
+        }
+        let reopened = MessageStore::open(&path).unwrap();
+        let revoked = reopened.device_registration(b"registration").unwrap().unwrap();
+        assert!(revoked.revoked);
+        assert_eq!(revoked.grant_revision, 2);
+        assert!(reopened.authorize_companion(b"registration", b"device", 1).unwrap().is_none());
+        reopened.register_device(b"registration", b"device").unwrap();
+        let still_revoked = reopened.device_registration(b"registration").unwrap().unwrap();
+        assert!(still_revoked.revoked);
+        assert_eq!(still_revoked.grant_revision, 2);
+        assert!(reopened.authorize_companion(b"registration", b"device", 2).unwrap().is_none());
     }
 
     #[test]
