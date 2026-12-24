@@ -4,8 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 
-const { invoke, resync } = vi.hoisted(() => ({ invoke: vi.fn(), resync: vi.fn() }));
+const { invoke, resync, listen } = vi.hoisted(() => ({ invoke: vi.fn(), resync: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: vi.fn() }) }));
 vi.mock("./subscriptions", () => ({ appSubscriptions: { resync } }));
 vi.mock("./media-client", () => ({ MediaTransferError: class extends Error {}, readMediaBlob: vi.fn(), saveMediaDownload: vi.fn(), uploadMedia: vi.fn() }));
@@ -20,7 +21,7 @@ const snapshot = (rooms: RoomDto[] = [room], unread: AppSnapshotDto["unread"] = 
 });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-beforeEach(() => { invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined); });
+beforeEach(() => { listen.mockResolvedValue(vi.fn()); invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message] } : undefined); });
 
 describe("RoomView bridge interactions", () => {
   it("renders room list and snapshot-backed unread count", () => {
@@ -96,6 +97,30 @@ describe("RoomView bridge interactions", () => {
     await screen.findByText("Welcome");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onPersist).toHaveBeenCalledWith({ drafts: {} }));
+  });
+
+  it("routes notification clicks to the matching item without marking unread content read", async () => {
+    let onClick!: (event: { payload: { conversation_id: string; message_id: string; notification_id: string } }) => void;
+    listen.mockImplementation(async (_event: string, handler: typeof onClick) => { onClick = handler; return vi.fn(); });
+    const other: MessageDto = { ...message, id: "m2", body: "Second message" };
+    invoke.mockImplementation(async (command: string) => command === "open_room" ? { messages: [message, other] } : undefined);
+    render(<RoomView snapshot={snapshot()} />);
+    await waitFor(() => expect(listen).toHaveBeenCalledWith("boru://notification-clicked", expect.any(Function)));
+    onClick({ payload: { conversation_id: room.id, message_id: "m1", notification_id: "n1" } });
+    expect(await screen.findByText("Welcome")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("open_room", { conversationId: room.id });
+    expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());
+    expect(document.querySelector('[data-message-id="m1"]')?.getAttribute("data-notification-target")).toBe("true");
+  });
+
+  it("ignores stale notification conversations safely", async () => {
+    let onClick!: (event: { payload: { conversation_id: string; message_id: string; notification_id: string } }) => void;
+    listen.mockImplementation(async (_event: string, handler: typeof onClick) => { onClick = handler; return vi.fn(); });
+    render(<RoomView snapshot={snapshot()} />);
+    await waitFor(() => expect(listen).toHaveBeenCalled());
+    onClick({ payload: { conversation_id: "deadbeef", message_id: "gone", notification_id: "n2" } });
+    expect(screen.getByText("Choose a room to view its history.")).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("mark_read", expect.anything());
   });
 
   it("reopens the remembered conversation on launch without marking it read", async () => {

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { AppSnapshotDto, MessageDto, RoomDto } from "./contract";
 import { createRoot } from "react-dom/client";
 import { appSubscriptions, type SnapshotState } from "./subscriptions";
@@ -153,6 +154,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [notificationTarget, setNotificationTarget] = useState<string | null>(null);
   const resumed = useRef(false);
   const draftWrite = useRef<number | undefined>(undefined);
   const latestDraft = useRef<{ id: string; text: string } | null>(null);
@@ -190,6 +192,28 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
     finally { setLoading(false); }
   }
   useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<{ conversation_id: string; message_id: string; notification_id: string }>("boru://notification-clicked", event => {
+      const { conversation_id, message_id } = event.payload;
+      if (!conversation_id || !message_id) return;
+      const targetRoom = rooms.find(candidate => candidate.id === conversation_id);
+      if (!targetRoom) return;
+      setNotificationTarget(message_id);
+      // Notification routing is navigation only: unlike direct user selection it must not clear unread.
+      void openRoom(targetRoom, false);
+    }).then(stop => { if (active) unlisten = stop; else stop(); }).catch(cause => setError(`Notification routing unavailable: ${String(cause)}`));
+    return () => { active = false; unlisten?.(); };
+  }, [rooms]);
+  useEffect(() => {
+    if (!notificationTarget || !selected || loading) return;
+    const target = messages.find(message => message.id === notificationTarget && message.conversation_id === selected.id);
+    if (!target) { setNotificationTarget(null); return; }
+    const element = Array.from(document.querySelectorAll<HTMLElement>("[data-message-id]")).find(node => node.dataset.messageId === notificationTarget);
+    if (element && typeof element.scrollIntoView === "function") element.scrollIntoView({ block: "center", behavior: "smooth" });
+    element?.focus({ preventScroll: true });
+  }, [notificationTarget, selected, messages, loading, rooms]);
+  useEffect(() => {
     if (resumed.current || !initialConversationId) return;
     const room = rooms.find(candidate => candidate.id === initialConversationId);
     if (room) { resumed.current = true; void openRoom(room, false); }
@@ -216,7 +240,7 @@ export function RoomView({ snapshot, initialConversationId = null, drafts = {}, 
   const unread = (id: string) => snapshot.unread.find(item => item.conversation_id === id)?.count ?? 0;
   return <section className="chat-shell" aria-label="Rooms" aria-roledescription="chat">
     <nav className="room-list" aria-label="Room navigation"><h2>Rooms</h2>{rooms.length === 0 ? <p className="empty">No rooms yet.</p> : rooms.map(room => <button key={room.id} className={selected?.id === room.id ? "room active" : "room"} onClick={() => void openRoom(room)}><span>{room.name || room.id.slice(0, 12)}</span>{unread(room.id) > 0 && <b aria-label={`${unread(room.id)} unread`}>{unread(room.id)}</b>}</button>)}</nav>
-    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
+    <section className="room-chat" aria-label="Room conversation">{selected ? <><header><h2>{selected.name || selected.id}</h2><small>{selected.participant_count ?? ""} participants</small></header><div className="messages" aria-live="polite">{loading ? <p>Loading messages…</p> : messages.length === 0 ? <p className="empty">No messages yet. Start the conversation.</p> : messages.map(message => <article className="message" key={message.id} data-message-id={message.id} data-notification-target={notificationTarget === message.id ? "true" : undefined} tabIndex={notificationTarget === message.id ? -1 : undefined}><p>{message.body}</p><small>{message.sender_id === snapshot.identity?.id ? "You" : message.sender_id.slice(0, 12)} · {new Date(message.timestamp_ms).toLocaleTimeString()} {message.delivery_status && <span className="delivery">{message.delivery_status}</span>}</small></article>)}</div><form className="composer" onSubmit={send}><input aria-label="Message" placeholder="Write a message…" value={draft} onChange={event => { setDraft(event.target.value); if (selected) rememberDraft(selected.id, event.target.value); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button disabled={!draft.trim() || sending}>{sending ? "Sending…" : "Send"}</button></form></> : <div className="room-placeholder">Choose a room to view its history.</div>}{error && <p className="error" role="alert">{error}</p>}</section>
   </section>;
 }
 
