@@ -1420,6 +1420,30 @@ mod tests {
     }
 
     #[test]
+    fn optimistic_room_reconciles_with_persisted_entry_without_duplicate() {
+        let dir = temp_dir("optimistic-room-reconcile");
+        let storage = crate::storage::Storage::open(&dir).expect("open storage");
+        let topic = make_topic(0xD3);
+        let mut store = ConversationStore::empty_at(&dir);
+
+        // Accept may surface an optimistic entry before the authoritative
+        // persisted room projection is next loaded.
+        store.upsert(ConversationEntry::new_group(topic, "Pending room"));
+        assert_eq!(store.len(), 1);
+
+        store.save_to_sqlite(&storage).expect("persist accepted room");
+        let mut reloaded = ConversationStore::load_from_sqlite(&storage, &dir);
+        let mut authoritative = ConversationEntry::new_group(topic, "Persisted room");
+        authoritative.last_seen_at_unix_ms = 42;
+        reloaded.upsert(authoritative);
+
+        assert_eq!(reloaded.len(), 1, "reload must not duplicate the room");
+        let room = reloaded.find(&topic).expect("room remains present");
+        assert_eq!(room.name, "Persisted room");
+        assert_eq!(room.last_seen_at_unix_ms, 42);
+    }
+
+    #[test]
     fn deleting_conversation_survives_sqlite_reopen() {
         let dir = temp_dir("delete-reopen");
         let storage = crate::storage::Storage::open(&dir).expect("open storage");
