@@ -183,3 +183,31 @@ pub fn companion_revoke(
         changed: manager(&state)?.revoke(&id).map_err(map_error)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invitation_ids_decode_exactly_16_bytes_and_reject_bad_input() {
+        let decoded = decode_id("00112233445566778899aabbccddeeff", "invitationId").unwrap();
+        assert_eq!(decoded, [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+            0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
+        assert!(decode_id("001122", "invitationId").is_err());
+        assert!(decode_id("00112233445566778899aabbccddeefg", "invitationId").is_err());
+        assert!(decode_id("００112233445566778899aabbccddeeff", "invitationId").is_err());
+    }
+
+    #[test]
+    fn claim_status_response_has_typed_status_field() {
+        let response = ClaimStatusResponse { status: "pending".into() };
+        assert_eq!(serde_json::to_string(&response).unwrap(), r#"{"status":"pending"}"#);
+    }
+
+    #[test]
+    fn companion_errors_map_without_exposing_manager_details() {
+        use boru_core::companion_protocol::CompanionLinkError as E;
+        assert!(matches!(map_error(E::Persistence), AppError::Db(message) if message == "companion access persistence failed"));
+        assert!(matches!(map_error(E::UnknownClaim), AppError::NotFound { entity, id } if entity == "claim" && id.is_empty()));
+    }
+}
