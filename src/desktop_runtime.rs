@@ -2168,4 +2168,44 @@ mod tests {
         assert_eq!(storage.get_download(id).unwrap().unwrap().state, "cancelled");
         runtime.stop().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn durable_download_retry_and_restart_recover_persisted_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path()).await.unwrap();
+        let storage = runtime.storage().clone();
+        let peer = iroh::SecretKey::generate().public();
+        let bytes = b"restart fixture";
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        storage.put_file_object(&hash, bytes.len() as u64, "application/octet-stream", "restart.bin", bytes).unwrap();
+        let file = crate::catalogue_model::RemoteSharedFile {
+            shared_file_id: "restart-fixture".into(), display_name: "restart.bin".into(), description: None,
+            mime_type: "application/octet-stream".into(), size_bytes: bytes.len() as u64, content_hash: hash.clone(),
+            version_number: 1, updated_at_ms: 1, collection_ids: vec![], children: vec![],
+        };
+        storage.upsert_shared_file(&hash, &peer.to_string(), &file.shared_file_id, &file.display_name, None, true).unwrap();
+        let destination = dir.path().join("restart.bin");
+        let staging = dir.path().join(".restart.bin.part");
+        let id = runtime.queue_file_download(&file, peer, dir.path(), &staging, &destination).unwrap();
+        assert_eq!(runtime.download_status(id).unwrap().unwrap().state, "queued");
+        runtime.pause_file_download(id).await.unwrap();
+        assert_eq!(runtime.download_status(id).unwrap().unwrap().state, "paused");
+        runtime.resume_file_download(id).unwrap();
+        assert_eq!(runtime.download_status(id).unwrap().unwrap().state, "queued");
+        runtime.stop().await.unwrap();
+
+        let mut recovered = DesktopRuntime::start(dir.path()).await.unwrap();
+        let row = recovered.download_status(id).unwrap().expect("durable row survives restart");
+        assert_eq!(row.state, "queued");
+        assert_eq!(row.content_hash, hash);
+        assert_eq!(row.remote_peer, file_peer_text(&row.remote_peer));
+        assert_eq!(row.total_bytes, bytes.len() as u64);
+        assert_eq!(row.remote_peer.parse::<iroh::PublicKey>().unwrap().to_string(), peer.to_string());
+        recovered.stop().await.unwrap();
+    }
+
+    fn file_peer_text(value: &str) -> String {
+        let resolved: iroh::PublicKey = value.parse().expect("persisted peer remains resolvable");
+        resolved.to_string()
+    }
 }
