@@ -38,7 +38,7 @@ impl VideoRuntimeCapability {
     /// Stable fallback text used when inline playback is disabled.
     pub fn unavailable_message(&self) -> String {
         format!(
-            "Inline video playback unavailable: {} Download and external open remain available.",
+            "Inline video playback unavailable: {} Install/enable the required GStreamer runtime and codec plugins, then restart Boru. Download and external open remain available.",
             self.detail
         )
     }

@@ -1516,7 +1516,8 @@ impl InlinePlaybackError {
     pub(crate) fn message(&self) -> &'static str {
         match self.kind {
             InlinePlaybackErrorKind::UnsupportedCodec => {
-                "This packaged player cannot decode this video's format."
+                "Install/enable a GStreamer decoder plugin for this format and restart Boru, or save the attachment and open it in a system video player."
+
             }
             InlinePlaybackErrorKind::CorruptFile => "The attachment is not a valid playable video.",
             InlinePlaybackErrorKind::MissingFile => {
