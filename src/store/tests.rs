@@ -122,6 +122,44 @@ fn exact_receipt_projection_and_sidebar_preview_survive_reopen() {
     );
 }
 
+
+#[test]
+fn background_room_unread_survives_active_room_projection_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("unread.db");
+    let active = [51u8; 32];
+    let background = [52u8; 32];
+    let local = [53u8; 32];
+    let peer = [54u8; 32];
+
+    // Room A is selected; one incoming reply is delivered to background room B.
+    {
+        let store = MessageStore::open(&db_path).unwrap();
+        assert!(store.insert_chat_message(&[55u8; 32], &active, &peer, 1, "text", "active seed", None, None, &local).unwrap());
+        assert_eq!(store.get_unread_count(&active).unwrap(), Some(1));
+        store.mark_conversation_read(&active).unwrap();
+        assert_eq!(store.get_unread_count(&active).unwrap(), Some(0));
+        assert_eq!(store.get_unread_count(&background).unwrap(), None);
+        assert!(store.insert_chat_message(&[56u8; 32], &background, &peer, 2, "text", "background reply", None, None, &local).unwrap());
+        assert_eq!(store.get_unread_count(&background).unwrap(), Some(1));
+        let projection = store.list_conversation_meta(None, None, 100).unwrap();
+        assert_eq!(projection.iter().find(|m| m.conversation_id == background).unwrap().unread_count, 1);
+        let _active_projection = store.get_conversation_meta(&active).unwrap();
+        assert_eq!(store.get_unread_count(&background).unwrap(), Some(1));
+    }
+
+    // Reopening the same SQLite database is the process-restart boundary.
+    {
+        let reopened = MessageStore::open(&db_path).unwrap();
+        assert_eq!(reopened.get_unread_count(&background).unwrap(), Some(1));
+        assert_eq!(reopened.total_unread_count().unwrap(), 1);
+        assert_eq!(reopened.mark_conversation_read(&background).unwrap(), Some(1));
+    }
+    let reopened = MessageStore::open(&db_path).unwrap();
+    assert_eq!(reopened.get_unread_count(&background).unwrap(), Some(0));
+    assert_eq!(reopened.total_unread_count().unwrap(), 0);
+}
+
 #[test]
 fn recipient_ack_requires_all_outbox_recipients() {
     let store = MessageStore::memory().unwrap();
