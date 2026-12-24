@@ -10,6 +10,7 @@ mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
+pub mod update_stage;
 
 use std::{
     collections::HashMap,
@@ -571,6 +572,9 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
 pub fn run() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
     let app = tauri::Builder::default()
+        // Tauri's updater verifies each downloaded bundle against the public
+        // key in tauri.conf.json before installation.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
