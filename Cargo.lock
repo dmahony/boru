@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "boru-core"
-version = "0.247.2"
+version = "0.248.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

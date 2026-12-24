@@ -19,7 +19,7 @@
 //!   indicator. Heights are content-driven: the card grows with wrapped
 //!   text instead of clipping it.
 
-use iced::widget::{button, container, Column, Row, Space};
+use iced::widget::{button, container, Column, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Theme, Vector};
 
 use crate::app::{AppMessage, SPACE_4, SPACE_8};
@@ -116,7 +116,7 @@ pub fn quick_action_card<'a>(
     description_line_height: f32,
 ) -> Element<'a, AppMessage> {
     let content = Column::new()
-        .push(quick_action_icon(action.icon, icon_size))
+        .push(quick_action_icon(action.icon, icon_size.min(40.0)))
         // HOME-02: icon→title gap tightened from SPACE_16 to SPACE_8 so the
         // four cards sit noticeably closer together vertically.
         .push(Space::new().height(Length::Fixed(SPACE_8)))
@@ -152,14 +152,8 @@ pub fn quick_action_card<'a>(
         )
         // HOME-02: description→indicator gap tightened from SPACE_12 to
         // SPACE_8.
-        .push(Space::new().height(Length::Fixed(SPACE_8)))
-        .push(
-            Row::new()
-                .push(Space::new().width(Length::Fill))
-                .push(action_indicator())
-                .width(Length::Fill)
-                .spacing(0),
-        )
+        .push(Space::new().height(Length::Fixed(SPACE_4)))
+        .push(action_indicator())
         .spacing(0)
         .align_x(Alignment::Start)
         .width(Length::Fill);
