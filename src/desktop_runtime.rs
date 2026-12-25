@@ -1208,11 +1208,16 @@ impl DesktopRuntime {
         self.transfer_store.snapshot()
     }
 
-    /// Read the configured user profile, if available.
+    /// Read the configured user profile, including its SQLite-backed display alias.
     pub fn profile_snapshot(&self) -> Option<crate::user_profile::UserProfile> {
-        crate::user_profile::UserProfileStore::load(&self.data_dir, self.endpoint().id())
-            .ok()
-            .map(|store| store.profile().clone())
+        let mut profile =
+            crate::user_profile::UserProfileStore::load(&self.data_dir, self.endpoint().id())
+                .ok()
+                .map(|store| store.profile().clone())?;
+        if let Ok(Some(alias)) = self.storage.kv_get_read_only("identity_alias_v1") {
+            profile.display_name = alias;
+        }
+        Some(profile)
     }
 
     /// Accept an invitation and commit its signed request in SQLite before transport.
@@ -1800,6 +1805,40 @@ mod tests {
         clear_room_members, update_room_members, DesktopRuntime, DiscoveryService, PeerPath,
         PeerStatus, PeerUpdate,
     };
+
+    #[tokio::test]
+    async fn profile_snapshot_hydrates_saved_identity_alias_and_preserves_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime starts");
+
+        let original_name = runtime
+            .profile_snapshot()
+            .expect("profile loads")
+            .display_name;
+        assert_eq!(
+            original_name, "",
+            "missing alias preserves the profile default"
+        );
+
+        runtime
+            .storage()
+            .kv_set("identity_alias_v1", "Edited profile name")
+            .unwrap();
+        runtime.stop().await.unwrap();
+
+        let mut reopened = DesktopRuntime::start(dir.path())
+            .await
+            .expect("runtime reopens");
+        let reloaded_name = reopened
+            .profile_snapshot()
+            .expect("profile reloads")
+            .display_name;
+        assert_eq!(reloaded_name, "Edited profile name");
+
+        reopened.stop().await.unwrap();
+    }
 
     #[test]
     fn peer_update_round_trips_through_json() {
