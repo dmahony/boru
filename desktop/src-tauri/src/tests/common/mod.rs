@@ -57,7 +57,13 @@ impl Harness {
             cmd: command.into(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
-            url: "tauri://localhost".parse().expect("valid test URL"),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .expect("valid test URL"),
             body,
             headers: Default::default(),
             invoke_key: tauri::test::INVOKE_KEY.to_owned(),

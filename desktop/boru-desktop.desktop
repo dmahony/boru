@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Boru
+Comment=Peer-to-peer chat
+Exec=boru-desktop %U
+Icon=computer.iroh.boru.desktop
+Terminal=false
+Categories=Network;Chat;
+StartupWMClass=boru-desktop
