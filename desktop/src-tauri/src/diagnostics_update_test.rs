@@ -183,39 +183,49 @@ pub(crate) fn maybe_stage_signed_update(
     app: &tauri::AppHandle,
     data_dir: &Path,
 ) -> anyhow::Result<bool> {
-    let Some(trigger) = env::var_os(STAGE_TRIGGER_ENV) else {
-        return Ok(false);
-    };
-    anyhow::ensure!(
-        update_supervisor::is_supervised_child(),
-        "signed test staging requires a launcher-supervised child"
-    );
-    let inputs = read_stage_inputs(trigger)?;
-    anyhow::ensure!(
-        inputs.data_dir == data_dir,
-        "launcher and staging data directories differ"
-    );
+    let staged = run_if_triggered(env::var_os(STAGE_TRIGGER_ENV), |trigger| {
+        anyhow::ensure!(
+            update_supervisor::is_supervised_child(),
+            "signed test staging requires a launcher-supervised child"
+        );
+        let inputs = read_stage_inputs(trigger)?;
+        anyhow::ensure!(
+            inputs.data_dir == data_dir,
+            "launcher and staging data directories differ"
+        );
 
-    let updater = app
-        .updater_builder()
-        .pubkey(inputs.public_key)
-        .endpoints(vec![inputs.endpoint])?
-        .build()?;
-    let staged = tauri::async_runtime::block_on(async {
-        let update = updater.check().await?.ok_or_else(|| {
-            tauri_plugin_updater::Error::Network("loopback updater returned no candidate".into())
+        let updater = app
+            .updater_builder()
+            .pubkey(inputs.public_key)
+            .endpoints(vec![inputs.endpoint])?
+            .build()?;
+        let staged = tauri::async_runtime::block_on(async {
+            let update = updater.check().await?.ok_or_else(|| {
+                tauri_plugin_updater::Error::Network(
+                    "loopback updater returned no candidate".into(),
+                )
+            })?;
+            StagedUpdate::download(update, |_, _| {}, || {}).await
         })?;
-        StagedUpdate::download(update, |_, _| {}, || {}).await
+        update_supervisor::stage_signed_update(staged, &inputs.data_dir, "Boru")?;
+        Ok(())
     })?;
-    update_supervisor::stage_signed_update(staged, &inputs.data_dir, "Boru")?;
-    Ok(true)
+    Ok(staged.is_some())
+}
+
+fn run_if_triggered<T>(
+    trigger: Option<OsString>,
+    run: impl FnOnce(OsString) -> anyhow::Result<T>,
+) -> anyhow::Result<Option<T>> {
+    trigger.map(run).transpose()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_stage_inputs, selected_data_dir, validate_data_dir, validate_loopback_endpoint,
-        OneShotStageTrigger, StageInputs, DATA_DIR_ENV, STAGE_TRIGGER_ENV, STAGE_TRIGGER_VALUE,
+        parse_stage_inputs, run_if_triggered, selected_data_dir, validate_data_dir,
+        validate_loopback_endpoint, OneShotStageTrigger, StageInputs, DATA_DIR_ENV,
+        STAGE_TRIGGER_ENV, STAGE_TRIGGER_VALUE,
     };
     use std::{ffi::OsString, path::PathBuf, process::Command};
 
@@ -311,6 +321,19 @@ mod tests {
             .to_path_buf();
         assert!(validate_data_dir(root.as_path()).is_err());
         assert!(!DATA_DIR_ENV.is_empty());
+    }
+
+    #[test]
+    fn ordinary_launch_without_stage_trigger_never_enters_updater_path() {
+        let entered = std::cell::Cell::new(false);
+        let result = run_if_triggered(None, |_| {
+            entered.set(true);
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(result.is_none());
+        assert!(!entered.get());
     }
 
     #[test]
