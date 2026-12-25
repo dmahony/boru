@@ -16,11 +16,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::{Command, Stdio};
-use std::{env, io, path::Path};
+use std::{env, fs, io, path::Path};
 #[cfg(unix)]
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use std::{
-    fs,
     path::PathBuf,
     process::{Child, ExitStatus},
     time::Instant,
