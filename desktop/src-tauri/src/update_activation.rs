@@ -587,6 +587,34 @@ mod tests {
     }
 
     #[test]
+    fn update_failure_and_success_leave_user_data_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activation.json");
+        let user_data = dir.path().join("user-data.sqlite");
+        let original_data = b"persisted user data fixture";
+        fs::write(&user_data, original_data).unwrap();
+
+        // A failed candidate (missing health acknowledgement) is rolled back
+        // on restart without touching the independently stored user data.
+        let mut journal = ActivationJournal::open(&path, "v1").unwrap();
+        journal
+            .begin(&candidate("v2", "2.0", b"bundle-v2"))
+            .unwrap();
+        drop(journal);
+        let mut recovered = ActivationJournal::open(&path, "ignored").unwrap();
+        assert_eq!(recovered.state().known_good, "v1");
+        assert_eq!(fs::read(&user_data).unwrap(), original_data);
+
+        // A healthy activation promotes the slot, also without mutating data.
+        let challenge = recovered
+            .begin(&candidate("v3", "3.0", b"bundle-v3"))
+            .unwrap();
+        recovered.confirm_health(&challenge).unwrap();
+        assert_eq!(recovered.state().known_good, "v3");
+        assert_eq!(fs::read(&user_data).unwrap(), original_data);
+    }
+
+    #[test]
     fn rejects_overlapping_or_unsafe_activation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("activation.json");
