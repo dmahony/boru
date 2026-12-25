@@ -1,5 +1,16 @@
 # Friend lifecycle live-fixture evidence
 
+## Current task-worktree continuation (2026-12-25)
+
+- The task worktree began this continuation at `8e5603a0ac705a7c6bddc66fd4ca99d72fc988f9` on `wt/brt-prep-03`. Task-owned edits are present locally; no push or native app/WebDriver live run occurred, and no user profile data was accessed.
+- `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 48 tests. `pnpm typecheck` and `pnpm build` — **PASS**; Vite transformed 124 modules.
+- `cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib friend` — **PASS**, 4 selected, 42 filtered.
+- `python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v` — **PASS**, 6 tests; Python compilation and `friend_lifecycle_driver.py --help` — **PASS**.
+- `git diff --check` — **PASS**. `pnpm lint` is **NOT RUN SUCCESSFULLY**: ESLint 9 reports there is no `eslint.config.(js|mjs|cjs)`; no lint configuration was added.
+- The React/Tauri driver now has a bounded invitation/acceptance flow. It does not implement or verify decline, block/JavaScript-bypass rejection, direct-message delivery, or profile persistence after close/reopen. All four remain **NOT VERIFIED**; driver unit/source-contract tests are not live acceptance.
+- A profile-edit regression was corrected: the React `update_alias` call now sends the Tauri command's `displayName` string rather than an `alias` field (and no longer sends null for an empty input). The component test asserts the command payload. The Tauri test command table now registers `list_friend_requests`; the production invoke handler already had that command.
+- DEBSRV has Selenium 4.19.0, `tauri-driver`, `WebKitWebDriver`, and `xvfb-run`. `/home/dan/bin/rb` is absent on DEBSRV; the prescribed helper is local. No live run is claimed because exact remote `git rev-parse HEAD` and matching built-binary SHA-256 have not been read back for this task source. The provenance gate remains closed.
+
 **Current status: PARTIAL.** The latest fresh-build Boru GUI/IPC run below passed reciprocal discovery and the decline/accept lifecycle with cleanup. The historical baseline sections below describe earlier source trees. React/Tauri live E2E, block/JavaScript-bypass, DM, profile-edit, and SQLite close/reopen behavior remain **NOT VERIFIED**; do not claim downstream acceptance for those rows.
 
 The baseline and failed-run sections below are retained as historical evidence. The fresh-build run at the end supersedes them for the Boru GUI/IPC lifecycle only; it does not establish React/Tauri WebDriver or restart-persistence acceptance.
@@ -214,7 +225,14 @@ No live acceptance is claimed. The source/build provenance SHA, live artifacts, 
 - `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 47 tests; `pnpm typecheck` — **PASS**; `pnpm build` — **PASS**, 124 modules transformed.
 - `cargo test --lib contact_control::tests -- --nocapture` — **PASS**, 5 tests; `cargo test --lib pairing_service::tests::sqlite_accept -- --nocapture` — **PASS**, 3 tests. These are isolated Rust/storage tests only.
 - `/home/dan/bin/rb check --locked --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop` — **PASS**, exit 0, 8.48s. Wrapper output compiled `boru-core v0.263.0` and `boru-desktop` from `/media/4TBA/boru-build/work-1`; existing iroh deprecation warning only. This is a build check, not a standalone source-Git-SHA readback or live run.
-- No WebDriver/Tauri process, port 4444, profile, or database was launched/opened in this run. No commit was made because no implementation/fixture change was performed. The two-Tauri WebDriver fixture and live rows below remain **NOT VERIFIED**; no full acceptance is claimed.
+
+## Current continuation update (2026-12-25, decline control delivery)
+
+- Preserved the pre-existing dirty worktree; branch remains `wt/brt-prep-03` at committed HEAD `8e5603a0ac705a7c6bddc66fd4ca99d72fc988f9`. No reset, broad staging, push, app launch, profile access, or port operation occurred.
+- Implemented signed rejection delivery for the existing Tauri `decline_friend_request` command: it validates the persisted incoming request and blocked-peer state, persists the decline, signs `ContactAction::FriendRequestRejected` with the active runtime identity, and sends through the existing Whisper handle. React now distinguishes sent vs local-only accept/decline outcomes. This is implementation/component/unit evidence only; no live second-peer observation is claimed.
+- `cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib friend` — **PASS**, 4 tests. The specifically named lifecycle test also passed (1 selected). A first `--exact` invocation selected 0 tests; it is not counted as evidence.
+- `cd desktop && pnpm test -- --run` — **PASS**, 13 files / 48 tests; `pnpm typecheck` — **PASS**; `pnpm build` — **PASS**, 124 modules transformed. `git diff --check` — **PASS**; Python compilation/help and driver unit suite — **PASS**, 6 tests.
+- The current React/Tauri driver remains invitation/acceptance-only and is not a complete executable acceptance fixture. Blocking/JS bypass, DM delivery, profile close/reopen and full lifecycle remain **NOT VERIFIED live**. No `/home/dan/bin/rb` provenance run or live run was performed in this continuation; required remote source/binary provenance is still not demonstrated. No commit was made because the original full fixture acceptance has not been achieved.
 
 ## Refreshed local verification and provenance (2026-12-25)
 

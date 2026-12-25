@@ -1,8 +1,7 @@
-"""Unit contracts for the real two-peer driver; no apps or peers are started."""
+"""Source contracts for the React/Tauri driver; no apps or profiles are started."""
 from __future__ import annotations
 
 import importlib.util
-import json
 from pathlib import Path
 import unittest
 
@@ -15,87 +14,67 @@ spec.loader.exec_module(runner)
 
 
 class FriendLifecycleDriverTests(unittest.TestCase):
-    def test_action_state_reads_real_lifecycle_status_shape(self):
+    def test_relationship_parser_reads_rendered_profile_text(self):
+        self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
+        self.assertIsNone(runner.relationship_state("Peer\nConnection: online"))
+
+    def test_invitation_delivery_distinguishes_send_from_persist_only(self):
         self.assertEqual(
-            runner.action_state({"found": True, "status": {"state": "app_message_handled"}}),
-            "app_message_handled",
+            runner.invitation_delivery_state("Invitation saved and sent to peer"), "sent"
         )
         self.assertEqual(
-            runner.action_state({"found": True, "status": {"state": "Completed"}}),
-            "completed",
+            runner.invitation_delivery_state("Invitation saved for peer; transport delivery failed"),
+            "failed",
         )
-        self.assertIsNone(runner.action_state({"found": False}))
-        self.assertIsNone(runner.action_state({"found": True, "status": {"status": "processed"}}))
+        self.assertIsNone(runner.invitation_delivery_state("Invitation state is already saved"))
 
-    def test_request_lookup_requires_peer_direction_and_terminal_status(self):
-        peer_a = "a" * 64
-        peer_b = "b" * 64
-        request_id = "aaaaaaaa:bbbbbbbb:1234"
-        snapshot = {
-            "incoming_friend_requests": [
-                {"request_id": request_id, "peer_id": peer_b, "status": "Pending"},
-                {"request_id": "cccccccc:dddddddd:5678", "peer_id": peer_a, "status": "Declined"},
-            ],
-            "outgoing_friend_requests": [
-                {"request_id": "eeeeeeee:ffffffff:abcd", "peer_id": peer_b, "status": "Accepted"},
-            ],
-        }
+    def test_acceptance_delivery_distinguishes_send_from_local_persistence(self):
         self.assertEqual(
-            runner.find_request(snapshot, "incoming", peer_b, "pending")["request_id"],
-            request_id,
+            runner.acceptance_delivery_state("Friend request accepted and sent to peer"), "sent"
         )
-        self.assertIsNone(runner.find_request(snapshot, "incoming", peer_b, "accepted"))
-        self.assertIsNone(runner.find_request(snapshot, "outgoing", peer_a, "accepted"))
-        with self.assertRaises(ValueError):
-            runner.find_request(snapshot, "unknown", peer_a, "pending")
+        self.assertEqual(
+            runner.acceptance_delivery_state("Friend request accepted locally; confirmation delivery failed"),
+            "failed",
+        )
+        self.assertIsNone(runner.acceptance_delivery_state("No status"))
 
-    def test_evidence_summary_contains_state_but_no_peer_or_request_ids(self):
-        peer_id = "a" * 64
-        request_id = "aaaaaaaa:bbbbbbbb:1234"
-        snapshot = {
-            "active_screen": "FriendRequests",
-            "neighbor_count": 1,
-            "friend_count": 1,
-            "incoming_friend_requests": [
-                {"request_id": request_id, "peer_id": peer_id, "status": "Accepted"}
-            ],
-            "outgoing_friend_requests": [
-                {"request_id": request_id, "peer_id": peer_id, "status": "Declined"}
-            ],
-        }
-        summary = runner.summarize_snapshot(snapshot)
-        encoded = json.dumps(summary)
-        self.assertEqual(summary["incoming_statuses"], ["Accepted"])
-        self.assertEqual(summary["outgoing_statuses"], ["Declined"])
-        self.assertNotIn(peer_id, encoded)
-        self.assertNotIn(request_id, encoded)
+    def test_full_revision_and_binary_digests_are_required(self):
+        source = "a" * 40
+        binary = "b" * 64
+        self.assertEqual(runner.validate_sha(source, "source"), source)
+        self.assertEqual(runner.validate_sha(binary, "binary"), binary)
+        for value in ("a" * 39, "a" * 41, "g" * 64):
+            with self.subTest(value=value), self.assertRaises(runner.DriverError):
+                runner.validate_sha(value, "digest")
 
-    def test_redactor_masks_full_keys_short_ids_and_request_ids(self):
-        text = "node=0x" + "a" * 64 + " short=deadbeef request=aaaaaaaa:bbbbbbbb:1234"
-        redacted = runner.redact_text(text)
-        self.assertNotIn("a" * 64, redacted)
-        self.assertNotIn("deadbeef", redacted)
-        self.assertNotIn("aaaaaaaa:bbbbbbbb:1234", redacted)
-        self.assertIn("[REDACTED_REQUEST]", redacted)
-
-    def test_runtime_timeout_is_bounded(self):
+    def test_run_timeout_is_bounded(self):
         self.assertEqual(runner.bounded_timeout(300), 300)
         for value in (0, 59, 901):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 runner.bounded_timeout(value)
 
-    def test_obsolete_mock_and_browser_paths_are_absent(self):
+    def test_driver_uses_react_controls_and_not_mcp_or_direct_store_injection(self):
         source = MODULE.read_text(encoding="utf-8").lower()
-        for obsolete in (
+        for required in (
             "selenium",
-            "webdriver",
-            "boru_gui_friend_request_state",
-            "boru_gui_friend_request_action",
-            "boru_gui_create_test_identity",
-            "get_app_snapshot",
+            "create profile",
+            "accept invitation",
+            "get_peer_profile",
+            "xdg_data_home",
+            "remote_source_sha",
+            "remote_binary_sha256",
         ):
-            with self.subTest(obsolete=obsolete):
-                self.assertNotIn(obsolete, source)
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+        for forbidden in (
+            "boru_send_gui_action",
+            "boru_get_gui_snapshot",
+            "sqlite3",
+            "pending_pairings.json",
+            "friend_lifecycle_two_peer.sh",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
 
 
 if __name__ == "__main__":

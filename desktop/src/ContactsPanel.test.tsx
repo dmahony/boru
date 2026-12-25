@@ -33,6 +33,7 @@ describe("ContactsPanel", () => {
   it("uses validated invitation acceptance and distinguishes saved requests from transport delivery failures", async () => {
     invoke.mockImplementation((command: string) => {
       if (command === "get_contacts" || command === "list_friend_requests" || command === "list_peer_projections") return Promise.resolve([]);
+      if (command === "get_peer_profile") return Promise.resolve({ peerId: "peer-invite", relationship: "not_friend", projection: null });
       if (command === "accept_invitation") return Promise.resolve({ peerId: "peer-invite", requestId: "request-1", outcome: "requestSent", persisted: true, delivery: "failed", transportError: "whisper unavailable" });
       return Promise.resolve("ok");
     });
@@ -42,6 +43,9 @@ describe("ContactsPanel", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_invitation", { args: { invitation: "boru-chat://pair/encoded-ticket" } }));
     expect(invoke).not.toHaveBeenCalledWith("friend_request", expect.anything());
     expect((await screen.findByRole("status")).textContent).toContain("Invitation saved for peer-invite; transport delivery failed: whisper unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "View peer relationship" }));
+    expect(await screen.findByText("Relationship: not_friend")).toBeTruthy();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_peer_profile", { request: { peerId: "peer-invite" } }));
   });
 
   it("reports invitation persistence failures as errors rather than delivery failures", async () => {
@@ -66,11 +70,16 @@ describe("ContactsPanel", () => {
       if (command === "get_contacts") return Promise.resolve(friends);
       if (command === "list_friend_requests") return Promise.resolve(requests);
       if (command === "list_peer_projections") return Promise.resolve([]);
+      if (command === "get_peer_profile") return Promise.resolve({ peerId: "peer-in", relationship: "friends", projection: null });
       if (command === "accept_friend_request") {
         requests = requests.filter(r => r.requestId !== payload?.args?.requestId);
         friends = [...friends, { id: "peer-in", display_name: "Incoming", status: "accepted" as const }];
+        return Promise.resolve({ requestId: "accept-1", peerId: "peer-in", persisted: true, delivery: "sent", transportError: null });
       }
-      if (command === "decline_friend_request") requests = requests.filter(r => r.requestId !== payload?.args?.requestId);
+      if (command === "decline_friend_request") {
+        requests = requests.filter(r => r.requestId !== payload?.args?.requestId);
+        return Promise.resolve({ requestId: "decline-1", peerId: "peer-decline", persisted: true, delivery: "sent", transportError: null });
+      }
       if (command === "block_friend") { blocked = true; friends = friends.filter(c => c.id !== payload?.args?.peerId); }
       if (command === "accept_invitation" && blocked) return Promise.reject("BLOCKED_PEER");
       return Promise.resolve("ok");
@@ -79,9 +88,14 @@ describe("ContactsPanel", () => {
     expect(await screen.findByText("peer-in")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Accept" })[0]);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_friend_request", { args: { requestId: "accept-1" } }));
+    expect(await screen.findByText("Relationship: friends")).toBeTruthy();
+    expect(screen.getByText("Friend request accepted and sent to peer-in.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Friends/ }));
     await waitFor(() => expect(screen.getByText("Incoming")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("decline_friend_request", { args: { requestId: "decline-1" } }));
+    expect(await screen.findByText("Friend request declined and sent to peer-decline.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Friends/ }));
     fireEvent.click(screen.getAllByRole("button", { name: "Block" })[0]);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("block_friend", { args: { peerId: "peer-a", message: null } }));
     fireEvent.change(screen.getByLabelText("Peer invitation"), { target: { value: "peer-a" } });
@@ -111,7 +125,7 @@ describe("ContactsPanel", () => {
     fireEvent.change(screen.getByLabelText("Profile display name"), { target: { value: "Updated name" } });
     fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_alias", { displayName: "Updated name" }));
-    expect((await screen.findByRole("status")).textContent).toBe("Profile saved");
+    expect((await screen.findByRole("status")).textContent).toBe("Profile saved.");
   });
 
   it("shows the local profile and discovery empty state", async () => {
