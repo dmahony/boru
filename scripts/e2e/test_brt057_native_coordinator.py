@@ -607,7 +607,9 @@ class IncomingRequestTests(unittest.TestCase):
 
     def test_accept_clicks_the_verified_green_control(self):
         window = self._window()
-        coordinator._accept_friend_request(window, timeout=2)
+        with mock.patch.object(coordinator, "_navigate_owner_to_friends") as navigate:
+            coordinator._accept_friend_request(12345, window, timeout=2)
+        navigate.assert_called_once_with(12345, window, 2)
         self.assertIn(("recipient", "click_xy", 735, 55), window.actions)
         # The row is re-read after the click: the control must be gone.
         self.assertEqual([action for action in window.actions if action[1] == "filled"][-1],
@@ -615,18 +617,21 @@ class IncomingRequestTests(unittest.TestCase):
 
     def test_accept_refuses_a_row_whose_labels_do_not_match(self):
         labels = {self.ACCEPT: "Decline", self.DECLINE: "Accept"}
-        with self.assertRaises(coordinator.LiveFlowError):
-            coordinator._accept_friend_request(self._window(labels=labels), timeout=0.3)
+        with mock.patch.object(coordinator, "_navigate_owner_to_friends"):
+            with self.assertRaises(coordinator.LiveFlowError):
+                coordinator._accept_friend_request(12345, self._window(labels=labels), timeout=0.3)
 
     def test_accept_refuses_an_ambiguous_row(self):
         filled = {"green": [self.ACCEPT, (500, 40, 570, 70)], "red": [self.DECLINE]}
-        with self.assertRaises(coordinator.LiveFlowError):
-            coordinator._accept_friend_request(self._window(filled=filled), timeout=0.3)
+        with mock.patch.object(coordinator, "_navigate_owner_to_friends"):
+            with self.assertRaises(coordinator.LiveFlowError):
+                coordinator._accept_friend_request(12345, self._window(filled=filled), timeout=0.3)
 
     def test_accept_fails_closed_when_the_row_never_renders(self):
         window = self._window(filled={"green": [], "red": []})
-        with self.assertRaises(coordinator.LiveFlowError):
-            coordinator._accept_friend_request(window, timeout=0.3)
+        with mock.patch.object(coordinator, "_navigate_owner_to_friends"):
+            with self.assertRaises(coordinator.LiveFlowError):
+                coordinator._accept_friend_request(12345, window, timeout=0.3)
         self.assertFalse([action for action in window.actions if action[1] == "click_xy"])
 
     def test_accept_retries_until_the_row_appears(self):
@@ -642,7 +647,8 @@ class IncomingRequestTests(unittest.TestCase):
 
         window = Window("recipient", [], filled={"green": [self.ACCEPT], "red": [self.DECLINE]},
                         labels={self.ACCEPT: "Accept", self.DECLINE: "Decline"})
-        coordinator._accept_friend_request(window, timeout=5)
+        with mock.patch.object(coordinator, "_navigate_owner_to_friends"):
+            coordinator._accept_friend_request(12345, window, timeout=5)
         self.assertEqual(len(attempts), 4)  # three lookups plus the post-click re-read
         self.assertIn(("recipient", "click_xy", 735, 55), window.actions)
 

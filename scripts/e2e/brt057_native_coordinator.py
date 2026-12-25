@@ -415,16 +415,16 @@ def _send_owner_friend_request(owner_port: int, peer_key: str) -> None:
         raise LiveFlowError("owner friend-request action was not accepted")
 
 
-def _accept_friend_request(window, timeout: float) -> None:
-    """Accept the incoming request through its own verified row controls.
+def _accept_friend_request(port: int, window, timeout: float) -> None:
+    """Accept the incoming request through its verified row controls.
 
-    The incoming row is the only place these two filled buttons exist: a green
-    primary ``Accept`` immediately left of a red ``Decline``. Their rectangles
-    are bounded from the live capture, each label is read back at high
-    magnification, and the row must be gone after the click — anything else is
-    a failure rather than a click.
+    Navigate through the app's gated Friends-screen action and confirm the
+    FriendRequests postcondition. The previous New Chat OCR entry point is not
+    stable across the home layouts and can fail before the request is observed.
+    The Accept/Decline control checks below remain screenshot-derived and
+    fail-closed.
     """
-    _open_friend_requests(window, timeout)
+    _navigate_owner_to_friends(port, window, timeout)
     heading = window.find_box("Incoming Requests")
     region = {"offset": (0, heading[3] + 2)}
     deadline = time.monotonic() + timeout
@@ -717,7 +717,7 @@ def run_live_flow(*, boru_bin: Path, desktop_bin: Path, timeout: float = ACTION_
             # recipient acceptance and the owner's Friends row verify Whisper
             # delivery rather than treating the route's queue receipt as success.
             _send_owner_friend_request(owner["port"], recipient_node_id)
-            _accept_friend_request(recipient_window, timeout)
+            _accept_friend_request(recipient["port"], recipient_window, timeout)
             _navigate_owner_to_friends(owner["port"], owner_window, timeout)
             friend_marker = _friend_token(owner_window, RECIPIENT_NAME, recipient_node_id, timeout)
         if until == "friend":
