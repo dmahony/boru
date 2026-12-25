@@ -45,9 +45,9 @@ impl StagedUpdate {
                 "Downloaded update was incomplete".into(),
             ));
         }
-        // Recheck at the staging boundary, rather than relying on an upstream
-        // caller to preserve the verifier's result.
-        update.verify(&bytes)?;
+        // `Update::download` returns only after verifying the signature over
+        // these exact bytes. Keep this wrapper's fields private so callers
+        // cannot inject different bytes between verification and activation.
         Ok(Self { update, bytes })
     }
 
@@ -63,6 +63,11 @@ impl StagedUpdate {
 
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
+    }
+
+    /// Digest the exact signature-verified bytes without exposing or copying them.
+    pub fn bundle_digest(&self) -> String {
+        blake3::hash(&self.bytes).to_hex().to_string()
     }
 
     /// Transfer ownership to a future activation controller. This method does

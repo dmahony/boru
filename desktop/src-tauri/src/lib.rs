@@ -4,13 +4,18 @@ pub mod settings;
 pub mod rooms;
 mod list_rooms;
 pub mod commands;
-#[cfg(feature = "diagnostics-test")]
+#[cfg(all(feature = "diagnostics-test", debug_assertions))]
 mod diagnostics_test;
+#[cfg(all(feature = "diagnostics-test", debug_assertions))]
+mod diagnostics_update_test;
 mod page_cancel;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
 pub mod update_stage;
+pub mod update_activation;
+pub mod update_bundle;
+pub mod update_supervisor;
 
 use std::{
     collections::HashMap,
@@ -569,9 +574,49 @@ async fn media_cancel(window: tauri::WebviewWindow, state: tauri::State<'_, Medi
     tauri::async_runtime::spawn_blocking(move || registry.cancel(&owner, &handle)).await.map_err(|_| MediaIpcError::Io)?.map_err(Into::into)
 }
 
+fn should_dispatch_to_stable_launcher(is_supervised_child: bool) -> bool {
+    !is_supervised_child
+}
+
+#[cfg(test)]
+#[test]
+fn stable_launcher_dispatches_only_for_outer_process() {
+    assert!(should_dispatch_to_stable_launcher(false));
+    assert!(!should_dispatch_to_stable_launcher(true));
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if should_dispatch_to_stable_launcher(update_supervisor::is_supervised_child()) {
+        if let Err(error) = update_supervisor::run_linux_launcher() {
+            eprintln!("stable launcher failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if should_dispatch_to_stable_launcher(update_supervisor::is_supervised_child()) {
+        if let Err(error) = update_supervisor::run_macos_launcher() {
+            eprintln!("Boru stable launcher failed: {error}");
+        }
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    if should_dispatch_to_stable_launcher(update_supervisor::is_supervised_child()) {
+        if let Err(error) = update_supervisor::run_windows_launcher() {
+            eprintln!("Boru stable launcher failed: {error}");
+        }
+        return;
+    }
+    run_tauri_app();
+}
+
+fn run_tauri_app() {
     let media_registry = Arc::new(MediaHandleRegistry::new(Duration::from_secs(15 * 60), boru_core::media_handles::MAX_MEDIA_BYTES).expect("create private media directory"));
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder
         .manage(AppState {
             runtime: Arc::new(Mutex::new(None)),
             tunnel_service: Arc::new(Mutex::new(None)),
@@ -583,21 +628,81 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
-            #[cfg(feature = "diagnostics-test")]
+        .invoke_handler(tauri::generate_handler![
+            get_bootstrap,
+            list_conversations,
+            get_messages_page,
+            cancel_messages_page,
+            get_contacts,
+            get_network_status,
+            get_settings,
+            update_settings,
+            ui_preferences::load_ui_preferences,
+            ui_preferences::save_ui_preferences,
+            get_app_snapshot,
+            replay_ui_events,
+            tunnel_ipc::tunnel_list,
+            tunnel_ipc::scan_local_services,
+            tunnel_ipc::revoke_tunnel,
+            list_rooms,
+            send_message,
+            mark_read,
+            commands::open_room::open_room,
+            media_begin_upload,
+            media_write_chunk,
+            media_finish_upload,
+            media_read_chunk,
+            media_cancel,
+            identity::get_startup_state,
+            identity::list_profiles,
+            identity::select_identity,
+            identity::create_identity,
+            identity::update_alias,
+            #[cfg(all(feature = "diagnostics-test", debug_assertions))]
             diagnostics_test::test_diagnostics_ping
         ])
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+            {
+                if let Err(error) = update_supervisor::notify_app_ready() {
+                    eprintln!("Boru launcher health acknowledgement failed: {error}");
+                    if update_supervisor::is_supervised_child() {
+                        std::process::exit(1);
+                    }
+                }
+            }
+        })
         .setup(|app| {
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.
-            let data_dir: PathBuf = app
+            let default_data_dir: PathBuf = app
                 .path()
                 .app_data_dir()
                 .map_err(|error| anyhow::anyhow!("resolve Boru profile directory: {error}"))?;
+            #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+            let test_data_dir = diagnostics_update_test::data_dir_override().map_err(|error| {
+                anyhow::anyhow!("invalid diagnostics updater data directory: {error}")
+            })?;
+            #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+            if let Some(path) = test_data_dir.as_ref() {
+                std::fs::create_dir_all(path)?;
+            }
+            #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+            let data_dir =
+                diagnostics_update_test::selected_data_dir(default_data_dir, test_data_dir)?;
+            #[cfg(not(all(feature = "diagnostics-test", debug_assertions)))]
+            let data_dir = default_data_dir;
             let runtime_state = app.state::<AppState>().runtime.clone();
             *app.state::<AppState>().data_dir.lock().map_err(|_| anyhow::anyhow!("UI preferences path lock poisoned"))? = Some(data_dir.clone());
             let state = app.state::<AppState>();
             app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone(), tunnel_service: state.tunnel_service.clone(), whisper_handle: state.whisper_handle.clone(), whisper_events_rx: state.whisper_events_rx.clone(), runtime_handles: state.runtime_handles.clone() });
+            #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+            if diagnostics_update_test::maybe_stage_signed_update(app.handle(), &data_dir)? {
+                // The launcher observes the durable activation intent and starts
+                // the candidate in a fresh supervised child. Do not load the UI.
+                std::process::exit(0);
+            }
             if identity::probe(&data_dir).map_err(|error| anyhow::anyhow!("identity startup probe failed: {error}"))? == StartupState::Existing {
                 let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;

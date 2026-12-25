@@ -6,7 +6,7 @@ Use a **test-only Tauri IPC command set**, not a network MCP server. The React/T
 
 ## Build and exposure boundary
 
-The Tauri crate's `diagnostics-test` Cargo feature is opt-in and disabled by default. Test-only commands and their module are compiled and registered only under this feature. Never enable this feature for release, packaging, signing, or distribution builds. The ordinary React invoke API and its production command allowlist remain unchanged. The `test_diagnostics_ping` command is a gated skeleton to establish the seam; it is not yet a complete GUI automation API.
+The Tauri crate's `diagnostics-test` Cargo feature is opt-in and disabled by default. Test-only commands and their module are compiled and registered only under `cfg(all(feature = "diagnostics-test", debug_assertions))`. Never enable this feature for release, packaging, signing, or distribution builds. The ordinary React invoke API and its production command allowlist remain unchanged. The `test_diagnostics_ping` command is a gated skeleton to establish the seam; it is not yet a complete GUI automation API.
 
 ## Authentication and locality
 
@@ -27,6 +27,45 @@ Expose only explicit, typed operations needed by desktop tests. Prefer read-only
 | await visible state | `DesktopRuntime` sequenced UI events / existing replay cursor contract, with bounded timeout |
 
 The test interface must not expose arbitrary filesystem paths, shell execution, raw database access, key material, arbitrary runtime mutation, or a generic command dispatcher. Mutating actions should be added only as narrowly scoped wrappers around existing production commands, not by expanding those commands' semantics. Keep test credentials out of command logs and error details.
+
+## One-shot signed updater staging handoff
+
+The Windows updater fixture may opt into one staging pass only in a debug build
+with `diagnostics-test` enabled. The test runner must start the normal stable
+launcher; it must not start an unmanaged Tauri child or invoke the staging
+helper directly. The launcher forwards the trigger to the first supervised
+child, removes it from its own environment after that spawn, and reopens the
+activation journal after that child exits successfully. Candidate, known-good,
+and rollback launches therefore do not stage again.
+
+The test runner supplies these process environment values to the outer
+launcher:
+
+| Variable | Required value |
+| --- | --- |
+| `BORU_DIAGNOSTICS_UPDATE_STAGE_ONCE` | Exactly `once`; consumed by the first supervised child only. |
+| `BORU_DIAGNOSTICS_UPDATE_PUBLIC_KEY` | The fixture's test-only public signing key. Keep its private key in memory in the fixture task; never persist or log it. |
+| `BORU_DIAGNOSTICS_UPDATE_ENDPOINT` | An HTTP URL with an explicit port and a loopback IP literal (`127.0.0.1` or `[::1]`); credentials, hostnames, query strings, fragments, and non-loopback hosts are rejected. |
+| `BORU_DIAGNOSTICS_UPDATE_DATA_DIR` | An explicit absolute disposable directory owned by the fixture run. Do not use or fall back to a user's Boru profile. |
+
+The same data directory is used for the launcher's activation journal, the
+supervised child's setup, and the staged candidate. Missing or invalid fixture
+inputs fail closed. The test child uses Tauri's `UpdaterExt::updater_builder`,
+the fixture key/endpoint, `check`, `StagedUpdate::download`, and
+`stage_signed_update`; it does not call `Update::install` or bypass signature
+verification. A successful early child exit means only that the activation
+intent was staged. It is not evidence that the candidate passed native health
+or rollback acceptance; the downstream fixture and native acceptance tasks
+must verify those outcomes independently.
+
+The fixture task should generate a fresh ephemeral signing key and signed ZIP
+in memory, bind its server only to loopback, and launch the installed
+`boru-desktop` stable launcher with these values using a child-process API
+(not a shell command containing key material). The signed ZIP must match the
+Windows updater layout expected by the launcher. Preserve the complete stdout,
+stderr, process exit, activation-journal, and candidate-health observations in
+the fixture's private run directory, but redact public-key and endpoint details
+from shared task output and never record the private key.
 
 ## Future contract requirements
 

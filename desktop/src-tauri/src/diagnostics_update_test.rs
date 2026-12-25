@@ -1,0 +1,350 @@
+//! One-shot, debug-only signed updater staging protocol for native validation.
+//!
+//! Every input is supplied by the test fixture. Production updater configuration
+//! and release builds are not consulted or changed by this module.
+
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
+use tauri_plugin_updater::UpdaterExt;
+use url::{Host, Url};
+
+use crate::{update_stage::StagedUpdate, update_supervisor};
+
+pub(crate) const STAGE_TRIGGER_ENV: &str = "BORU_DIAGNOSTICS_UPDATE_STAGE_ONCE";
+const PUBLIC_KEY_ENV: &str = "BORU_DIAGNOSTICS_UPDATE_PUBLIC_KEY";
+const ENDPOINT_ENV: &str = "BORU_DIAGNOSTICS_UPDATE_ENDPOINT";
+const DATA_DIR_ENV: &str = "BORU_DIAGNOSTICS_UPDATE_DATA_DIR";
+const STAGE_TRIGGER_VALUE: &str = "once";
+const MAX_PUBLIC_KEY_BYTES: usize = 512;
+
+struct StageInputs {
+    public_key: String,
+    endpoint: Url,
+    data_dir: PathBuf,
+}
+
+impl StageInputs {
+    fn parse(
+        trigger: &OsStr,
+        public_key: &str,
+        endpoint: &str,
+        data_dir: PathBuf,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            trigger.to_str() == Some(STAGE_TRIGGER_VALUE),
+            "invalid one-shot staging trigger"
+        );
+        anyhow::ensure!(
+            !public_key.is_empty()
+                && public_key.len() <= MAX_PUBLIC_KEY_BYTES
+                && public_key.trim() == public_key
+                && !public_key.bytes().any(|byte| byte.is_ascii_whitespace()),
+            "invalid diagnostics updater public key"
+        );
+        let endpoint = validate_loopback_endpoint(endpoint)?;
+        validate_data_dir(&data_dir)?;
+        Ok(Self {
+            public_key: public_key.to_owned(),
+            endpoint,
+            data_dir,
+        })
+    }
+}
+
+/// Carry the trigger to only the first successfully spawned supervised child.
+pub(crate) struct OneShotStageTrigger(Option<OsString>);
+
+impl OneShotStageTrigger {
+    #[cfg(windows)]
+    pub(crate) fn from_environment() -> Self {
+        Self(env::var_os(STAGE_TRIGGER_ENV))
+    }
+
+    pub(crate) fn forward_to(&self, command: &mut Command) {
+        if let Some(value) = self.0.as_ref() {
+            command.env(STAGE_TRIGGER_ENV, value);
+        }
+    }
+
+    /// Consume after a successful spawn; the caller also removes it from its env.
+    pub(crate) fn consume_after_spawn(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+}
+
+pub(crate) fn launcher_data_dir_override() -> Result<Option<PathBuf>, String> {
+    if let Some(trigger) = env::var_os(STAGE_TRIGGER_ENV) {
+        return read_stage_inputs(trigger)
+            .map(|inputs| Some(inputs.data_dir))
+            .map_err(|error| error.to_string());
+    }
+    env::var_os(DATA_DIR_ENV)
+        .map(|raw| {
+            let path = PathBuf::from(raw);
+            validate_data_dir(&path).map_err(|error| error.to_string())?;
+            Ok(path)
+        })
+        .transpose()
+}
+
+pub(crate) fn data_dir_override() -> Result<Option<PathBuf>, String> {
+    launcher_data_dir_override()
+}
+
+pub(crate) fn selected_data_dir(
+    default: PathBuf,
+    explicit: Option<PathBuf>,
+) -> anyhow::Result<PathBuf> {
+    match explicit {
+        Some(path) => {
+            validate_data_dir(&path)?;
+            Ok(path)
+        }
+        None => Ok(default),
+    }
+}
+
+fn read_stage_inputs(trigger: OsString) -> anyhow::Result<StageInputs> {
+    parse_stage_inputs(
+        Some(trigger),
+        env::var(PUBLIC_KEY_ENV).ok(),
+        env::var(ENDPOINT_ENV).ok(),
+        env::var_os(DATA_DIR_ENV).map(PathBuf::from),
+    )?
+    .ok_or_else(|| anyhow::anyhow!("missing one-shot staging trigger"))
+}
+
+fn parse_stage_inputs(
+    trigger: Option<OsString>,
+    public_key: Option<String>,
+    endpoint: Option<String>,
+    data_dir: Option<PathBuf>,
+) -> anyhow::Result<Option<StageInputs>> {
+    let Some(trigger) = trigger else {
+        return Ok(None);
+    };
+    let public_key =
+        public_key.ok_or_else(|| anyhow::anyhow!("missing diagnostics updater public key"))?;
+    let endpoint =
+        endpoint.ok_or_else(|| anyhow::anyhow!("missing diagnostics updater endpoint"))?;
+    let data_dir =
+        data_dir.ok_or_else(|| anyhow::anyhow!("missing diagnostics updater data directory"))?;
+    StageInputs::parse(&trigger, &public_key, &endpoint, data_dir).map(Some)
+}
+
+fn validate_loopback_endpoint(raw: &str) -> anyhow::Result<Url> {
+    let endpoint = Url::parse(raw)?;
+    anyhow::ensure!(
+        endpoint.scheme() == "http",
+        "endpoint must use loopback HTTP"
+    );
+    anyhow::ensure!(
+        endpoint.port().is_some(),
+        "endpoint must include an explicit port"
+    );
+    anyhow::ensure!(
+        endpoint.username().is_empty()
+            && endpoint.password().is_none()
+            && endpoint.query().is_none()
+            && endpoint.fragment().is_none(),
+        "endpoint must not contain credentials, query, or fragment"
+    );
+    let is_loopback = match endpoint.host() {
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        Some(Host::Domain(_)) => false,
+        None => false,
+    };
+    anyhow::ensure!(is_loopback, "endpoint host must be loopback");
+    Ok(endpoint)
+}
+
+fn validate_data_dir(path: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(path.is_absolute(), "data directory must be absolute");
+    anyhow::ensure!(
+        !path
+            .components()
+            .any(|component| component == Component::ParentDir),
+        "data directory must not contain parent traversal"
+    );
+    anyhow::ensure!(
+        path.components()
+            .any(|component| matches!(component, Component::Normal(_))),
+        "filesystem root cannot be used as the test data directory"
+    );
+    Ok(())
+}
+
+pub(crate) fn maybe_stage_signed_update(
+    app: &tauri::AppHandle,
+    data_dir: &Path,
+) -> anyhow::Result<bool> {
+    let Some(trigger) = env::var_os(STAGE_TRIGGER_ENV) else {
+        return Ok(false);
+    };
+    anyhow::ensure!(
+        update_supervisor::is_supervised_child(),
+        "signed test staging requires a launcher-supervised child"
+    );
+    let inputs = read_stage_inputs(trigger)?;
+    anyhow::ensure!(
+        inputs.data_dir == data_dir,
+        "launcher and staging data directories differ"
+    );
+
+    let updater = app
+        .updater_builder()
+        .pubkey(inputs.public_key)
+        .endpoints(vec![inputs.endpoint])?
+        .build()?;
+    let staged = tauri::async_runtime::block_on(async {
+        let update = updater.check().await?.ok_or_else(|| {
+            tauri_plugin_updater::Error::Network("loopback updater returned no candidate".into())
+        })?;
+        StagedUpdate::download(update, |_, _| {}, || {}).await
+    })?;
+    update_supervisor::stage_signed_update(staged, &inputs.data_dir, "Boru")?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        parse_stage_inputs, selected_data_dir, validate_data_dir, validate_loopback_endpoint,
+        OneShotStageTrigger, StageInputs, DATA_DIR_ENV, STAGE_TRIGGER_ENV, STAGE_TRIGGER_VALUE,
+    };
+    use std::{ffi::OsString, path::PathBuf, process::Command};
+
+    fn disposable_data_dir() -> PathBuf {
+        std::env::temp_dir().join("boru-updater-test")
+    }
+
+    #[test]
+    fn accepts_only_loopback_http_endpoints_with_explicit_ports() {
+        assert!(validate_loopback_endpoint("http://127.0.0.1:43127/update").is_ok());
+        assert!(validate_loopback_endpoint("http://[::1]:43127/update").is_ok());
+        for endpoint in [
+            "https://127.0.0.1:43127/update",
+            "http://192.0.2.1:43127/update",
+            "http://localhost:43127/update",
+            "http://localhost.evil.example:43127/update",
+            "http://127.0.0.1/update",
+            "http://user@127.0.0.1:43127/update",
+            "http://127.0.0.1:43127/update?target=windows",
+            "http://127.0.0.1:43127/update#fragment",
+        ] {
+            assert!(validate_loopback_endpoint(endpoint).is_err(), "{endpoint}");
+        }
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_test_inputs_and_never_falls_back() {
+        let trigger = OsString::from(STAGE_TRIGGER_VALUE);
+        let valid_key = Some("public-key".to_owned());
+        let valid_endpoint = Some("http://127.0.0.1:43127/update".to_owned());
+        let valid_data_dir = Some(disposable_data_dir());
+        assert!(parse_stage_inputs(None, None, None, None)
+            .expect("ordinary launch has no fixture inputs")
+            .is_none());
+        assert!(parse_stage_inputs(
+            Some(trigger.clone()),
+            None,
+            valid_endpoint.clone(),
+            valid_data_dir.clone()
+        )
+        .is_err());
+        assert!(parse_stage_inputs(
+            Some(trigger.clone()),
+            valid_key.clone(),
+            None,
+            valid_data_dir.clone()
+        )
+        .is_err());
+        assert!(parse_stage_inputs(
+            Some(trigger.clone()),
+            valid_key.clone(),
+            valid_endpoint.clone(),
+            None
+        )
+        .is_err());
+        assert!(StageInputs::parse(
+            &trigger,
+            "public-key",
+            "http://127.0.0.1:43127/update",
+            disposable_data_dir()
+        )
+        .is_ok());
+        assert!(StageInputs::parse(
+            &OsString::from("wrong"),
+            "public-key",
+            "http://127.0.0.1:43127/update",
+            disposable_data_dir()
+        )
+        .is_err());
+        assert!(StageInputs::parse(
+            &trigger,
+            "",
+            "http://127.0.0.1:43127/update",
+            disposable_data_dir()
+        )
+        .is_err());
+        assert!(StageInputs::parse(
+            &trigger,
+            "public-key",
+            "http://example.com:43127/update",
+            disposable_data_dir()
+        )
+        .is_err());
+        assert!(validate_data_dir(PathBuf::from("relative/test").as_path()).is_err());
+        assert!(
+            validate_data_dir(std::env::temp_dir().join("..").join("boru-test").as_path()).is_err()
+        );
+        let root = std::env::current_dir()
+            .unwrap()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        assert!(validate_data_dir(root.as_path()).is_err());
+        assert!(!DATA_DIR_ENV.is_empty());
+    }
+
+    #[test]
+    fn stage_trigger_is_forwarded_once_across_relaunches() {
+        let mut trigger = OneShotStageTrigger(Some(OsString::from(STAGE_TRIGGER_VALUE)));
+        let mut first = Command::new("boru-desktop");
+        trigger.forward_to(&mut first);
+        let expected = OsString::from(STAGE_TRIGGER_VALUE);
+        assert_eq!(
+            first
+                .get_envs()
+                .find(|(name, _)| *name == STAGE_TRIGGER_ENV)
+                .and_then(|(_, value)| value),
+            Some(expected.as_os_str())
+        );
+        assert!(trigger.consume_after_spawn());
+        assert!(!trigger.consume_after_spawn());
+
+        let mut relaunch = Command::new("boru-desktop");
+        trigger.forward_to(&mut relaunch);
+        assert!(relaunch
+            .get_envs()
+            .all(|(name, _)| name != STAGE_TRIGGER_ENV));
+    }
+
+    #[test]
+    fn explicit_test_data_directory_is_selected_without_user_profile_fallback() {
+        let default = std::env::temp_dir().join("user/boru-profile");
+        let explicit = disposable_data_dir();
+        assert_eq!(
+            selected_data_dir(default.clone(), Some(explicit.clone())).unwrap(),
+            explicit
+        );
+        assert_eq!(selected_data_dir(default.clone(), None).unwrap(), default);
+        assert!(selected_data_dir(default, Some(PathBuf::from("relative/test"))).is_err());
+    }
+}
