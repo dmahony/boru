@@ -1,5 +1,19 @@
 pub(crate) mod common;
 mod ui_preferences_contract;
+
+#[tokio::test]
+async fn friend_lifecycle_commands_are_shared_with_production_handler() {
+    // Constructing this concrete Wry handler type-checks production registration;
+    // the mock harness then exercises the identical shared command expansion.
+    let _production_handler = super::production_command_handler();
+
+    let harness = common::Harness::new().await;
+    let invitation = harness.invoke("create_peer_invitation", serde_json::json!({}));
+    assert!(
+        invitation.is_ok(),
+        "create_peer_invitation should be registered by the shared handler: {invitation:?}"
+    );
+}
 mod bridge_events_inbound_unread;
 
 #[test]

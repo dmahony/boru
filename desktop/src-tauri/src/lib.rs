@@ -192,31 +192,60 @@ mod test_fixture;
 #[cfg(test)]
 mod tests;
 
-#[cfg_attr(not(test), allow(dead_code))]
+macro_rules! app_command_handler {
+    ($($runtime_only:path),* $(,)?) => {
+        tauri::generate_handler![
+            get_bootstrap,
+            list_conversations,
+            get_messages_page,
+            cancel_messages_page,
+            list_friend_requests,
+            get_contacts,
+            get_network_status,
+            get_settings,
+            update_settings,
+            ui_preferences::load_ui_preferences,
+            ui_preferences::save_ui_preferences,
+            get_app_snapshot,
+            replay_ui_events,
+            list_peer_projections,
+            get_peer_profile,
+            start_direct_message,
+            tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
+            list_rooms,
+            send_message,
+            mark_read,
+            commands::open_room::open_room,
+            friend_request,
+            accept_friend_request,
+            decline_friend_request,
+            block_friend,
+            accept_invitation,
+            create_peer_invitation,
+            identity::get_startup_state,
+            identity::list_profiles,
+            identity::select_identity,
+            identity::create_identity,
+            identity::update_alias,
+            $($runtime_only,)*
+            #[cfg(feature = "diagnostics-test")]
+            diagnostics_test::test_diagnostics_ping
+        ]
+    };
+}
+
+#[cfg(test)]
 fn command_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
-    tauri::generate_handler![
-        get_bootstrap,
-        list_conversations,
-        get_messages_page,
-        cancel_messages_page,
-        list_friend_requests,
-        get_contacts,
-        get_network_status,
-        get_settings,
-        update_settings,
-        ui_preferences::load_ui_preferences,
-        ui_preferences::save_ui_preferences,
-        get_app_snapshot,
-        replay_ui_events,
-        list_peer_projections,
-        get_peer_profile,
-        start_direct_message,
-        tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel,
-        list_rooms,
-        send_message,
-        mark_read,
-        commands::open_room::open_room
-        , friend_request, accept_friend_request, decline_friend_request, block_friend, accept_invitation, create_peer_invitation
+    app_command_handler!()
+}
+
+fn production_command_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    app_command_handler![
+        media_begin_upload,
+        media_write_chunk,
+        media_finish_upload,
+        media_read_chunk,
+        media_cancel,
     ]
 }
 
@@ -1045,10 +1074,7 @@ pub fn run() {
             data_dir: Arc::new(Mutex::new(None)),
         })
         .manage(MediaState(media_registry))
-        .invoke_handler(tauri::generate_handler![get_bootstrap, list_conversations, get_messages_page, cancel_messages_page, get_contacts, get_network_status, get_settings, update_settings, ui_preferences::load_ui_preferences, ui_preferences::save_ui_preferences, get_app_snapshot, replay_ui_events, list_peer_projections, list_friend_requests, get_peer_profile, start_direct_message, tunnel_ipc::tunnel_list, tunnel_ipc::scan_local_services, tunnel_ipc::revoke_tunnel, list_rooms, send_message, mark_read, commands::open_room::open_room, accept_invitation, media_begin_upload, media_write_chunk, media_finish_upload, media_read_chunk, media_cancel, identity::get_startup_state, identity::list_profiles, identity::select_identity, identity::create_identity, identity::update_alias,
-            #[cfg(feature = "diagnostics-test")]
-            diagnostics_test::test_diagnostics_ping
-        ])
+        .invoke_handler(production_command_handler())
         .setup(|app| {
             // Tauri's application config directory is stable across launches;
             // do not create a new identity when a window is recreated.
