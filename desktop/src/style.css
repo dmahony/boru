@@ -129,6 +129,20 @@ button:focus-visible, input:focus-visible { outline: 2px solid #79d6bd; outline-
   .room-chat { padding: .7rem; }
 }
 
+.contacts-panel { max-width: 980px; margin: 1.5rem auto; padding: 1.25rem; display: grid; gap: .8rem; border: 1px solid #2d3a46; border-radius: 1rem; background: var(--surface); }
+.contacts-header, .peer-row, .contacts-tabs, .peer-request-form { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.contacts-header { justify-content: space-between; }
+.contacts-panel h2, .contacts-panel h3, .contacts-header p { margin: 0; }
+.contacts-tabs { border-bottom: 1px solid #2d3a46; padding-bottom: .6rem; }
+.contacts-panel button { color: var(--text); background: #24323d; border: 1px solid #40515e; border-radius: .5rem; padding: .5rem .75rem; cursor: pointer; }
+.contacts-panel button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.peer-row { padding: .65rem; border: 1px solid #2d3a46; border-radius: .6rem; }
+.peer-name { margin-right: auto; overflow-wrap: anywhere; }
+.peer-badge { padding: .2rem .5rem; border-radius: 999px; background: #293943; font-size: .8rem; }
+.peer-badge.connected { color: #8ce8d1; }.peer-badge.disconnected { color: var(--muted); }
+.peer-request-form input { min-width: 20rem; flex: 1; padding: .6rem; }
+.profile-card { padding: 1rem; border: 1px solid #2d3a46; border-radius: .7rem; overflow-wrap: anywhere; }
+
 /* ── BRT-033: accessibility additions on top of the app-shell styles ── */
 ::selection { color: #10201c; background: #8ce8d1; }
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {

@@ -1,0 +1,87 @@
+"""Source contracts for the React/Tauri driver; no apps or profiles are started."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import unittest
+
+MODULE = Path(__file__).with_name("friend_lifecycle_driver.py")
+spec = importlib.util.spec_from_file_location("friend_lifecycle_driver", MODULE)
+if spec is None or spec.loader is None:
+    raise RuntimeError("could not load friend lifecycle driver")
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+
+
+class FriendLifecycleDriverTests(unittest.TestCase):
+    def test_relationship_parser_reads_rendered_profile_text(self):
+        self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
+        self.assertIsNone(runner.relationship_state("Peer\nConnection: online"))
+
+    def test_invitation_delivery_distinguishes_send_from_persist_only(self):
+        self.assertEqual(
+            runner.invitation_delivery_state("Invitation saved and sent to peer"), "sent"
+        )
+        self.assertEqual(
+            runner.invitation_delivery_state("Invitation saved for peer; transport delivery failed"),
+            "failed",
+        )
+        self.assertIsNone(runner.invitation_delivery_state("Invitation state is already saved"))
+
+    def test_acceptance_delivery_distinguishes_send_from_local_persistence(self):
+        self.assertEqual(
+            runner.acceptance_delivery_state("Friend request accepted and sent to peer"), "sent"
+        )
+        self.assertEqual(
+            runner.acceptance_delivery_state("Friend request accepted locally; confirmation delivery failed"),
+            "failed",
+        )
+        self.assertIsNone(runner.acceptance_delivery_state("No status"))
+
+    def test_full_revision_and_binary_digests_are_required(self):
+        source = "a" * 40
+        binary = "b" * 64
+        self.assertEqual(runner.validate_sha(source, "source"), source)
+        self.assertEqual(runner.validate_sha(binary, "binary"), binary)
+        for value in ("a" * 39, "a" * 41, "g" * 64):
+            with self.subTest(value=value), self.assertRaises(runner.DriverError):
+                runner.validate_sha(value, "digest")
+
+    def test_run_timeout_is_bounded(self):
+        self.assertEqual(runner.bounded_timeout(300), 300)
+        for value in (0, 59, 901):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                runner.bounded_timeout(value)
+
+    def test_driver_uses_observed_react_controls_and_read_only_profile_view(self):
+        source = MODULE.read_text(encoding="utf-8").lower()
+        product = MODULE.parents[2] / "desktop/src/ContactsPanel.tsx"
+        ui = product.read_text(encoding="utf-8").lower()
+        for label in (
+            "accept invitation",
+            "refresh",
+            "my profile",
+            "view peer relationship",
+            "refresh relationship",
+        ):
+            with self.subTest(ui_label=label):
+                self.assertIn(label, ui)
+                self.assertIn(label, source)
+        self.assertIn('aria-label="peer invitation"', ui)
+        self.assertIn('aria-label="generated peer invitation"', ui)
+        self.assertIn('article classname="profile-card"', ui)
+        self.assertIn("get_peer_profile", ui)
+        self.assertIn("get_peer_profile", source)
+        for forbidden in (
+            "boru_send_gui_action",
+            "boru_get_gui_snapshot",
+            "sqlite3",
+            "pending_pairings.json",
+            "friend_lifecycle_two_peer.sh",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+
+if __name__ == "__main__":
+    unittest.main()
