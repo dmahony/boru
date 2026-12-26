@@ -262,6 +262,7 @@ use boru_core::diagnostics::GuiActionState;
 use boru_core::diagnostics::GuiTestCommand;
 use boru_core::diagnostics::IcedMessageJournal;
 use boru_core::diagnostics::IcedStateSnapshot;
+use boru_core::diagnostics::FriendRequestSummary;
 use boru_core::diagnostics::DEFAULT_ACTION_STATE_TIMEOUT_MS;
 use boru_core::directory::{DirectoryStore, LegacyAdmitOutcome};
 use iced::Color;
@@ -5812,6 +5813,26 @@ async fn generate_shared_by_me_thumbnail(
 
 
 
+fn load_profile_store(
+    data_dir: &std::path::Path,
+    local_public: PublicKey,
+    storage: Option<&Storage>,
+) -> UserProfileStore {
+    let mut profile_store = UserProfileStore::empty_at(data_dir, local_public);
+    if let Some(storage) = storage {
+        match storage.load_profile_text(&local_public) {
+            Ok(Some((display_name, bio))) => {
+                let profile = profile_store.profile_mut();
+                profile.display_name = display_name;
+                profile.bio = bio;
+            }
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "failed to load local profile text"),
+        }
+    }
+    profile_store
+}
+
 impl IcedChat {
     /// Detect OS reduced-motion preference.
     ///
@@ -6170,6 +6191,7 @@ impl IcedChat {
             boru_downloads_dir,
             file_indexer,
         );
+        let profile_store = load_profile_store(&data_dir, local_public, storage.as_ref());
         Self {
             screen: Screen::ChatList,
             keep_running: app_settings.keep_running,
@@ -6464,7 +6486,7 @@ impl IcedChat {
             files_state,
 
             profile_cache: HashMap::new(),
-            profile_store: UserProfileStore::empty_at(&data_dir, local_public),
+            profile_store,
             settings_state: settings::SettingsState::new(
                 &app_settings,
                 profile_image_handle,
@@ -9637,6 +9659,39 @@ impl IcedChat {
                 }
                 Ok(())
             }
+            GuiTestCommand::SendFriendRequest { peer_id } => {
+                let peer = peer_id.parse::<PublicKey>().map_err(|_| {
+                    error(
+                        GuiActionErrorCode::InvalidArgument,
+                        "Invalid peer_id for SendFriendRequest".to_string(),
+                    )
+                })?;
+                if peer == self.local_public
+                    || (!self.neighbors.contains(&peer) && !self.discovered_peers.contains(&peer))
+                {
+                    return Err(error(
+                        GuiActionErrorCode::UnknownPeer,
+                        "SendFriendRequest requires a currently discovered peer".to_string(),
+                    ));
+                }
+                Ok(())
+            }
+            GuiTestCommand::AcceptFriendRequest { request_id }
+            | GuiTestCommand::DeclineFriendRequest { request_id } => {
+                let local_peer_id = self.local_public.to_string();
+                let is_pending_incoming = self
+                    .friend_request_store
+                    .list_incoming_by_status(&local_peer_id, FriendRequestStatus::Pending)
+                    .into_iter()
+                    .any(|request| request.id == *request_id);
+                if !is_pending_incoming {
+                    return Err(error(
+                        GuiActionErrorCode::UnknownPeer,
+                        format!("No pending incoming friend request `{request_id}`"),
+                    ));
+                }
+                Ok(())
+            }
             GuiTestCommand::SetPeerPresence { peer_id, .. } => {
                 let peer = peer_id.parse::<PublicKey>().map_err(|_| {
                     error(
@@ -9691,6 +9746,7 @@ impl IcedChat {
             #[cfg(feature = "dev-ui")]
             Screen::Gallery => ("Gallery", None),
         };
+        let local_peer_id = self.local_public.to_string();
         let snapshot = IcedStateSnapshot {
             node_id: self.local_public.to_string(),
             version: version_tag(),
@@ -9703,6 +9759,26 @@ impl IcedChat {
             mesh_health: format!("{:?}", self.mesh_health),
             online_friend_count: 0,
             friend_count: self.friends.iter().count(),
+            incoming_friend_requests: self
+                .friend_request_store
+                .list_incoming(&local_peer_id)
+                .into_iter()
+                .map(|request| FriendRequestSummary {
+                    request_id: request.id.clone(),
+                    peer_id: request.requester.clone(),
+                    status: request.status,
+                })
+                .collect(),
+            outgoing_friend_requests: self
+                .friend_request_store
+                .list_outgoing(&local_peer_id)
+                .into_iter()
+                .map(|request| FriendRequestSummary {
+                    request_id: request.id.clone(),
+                    peer_id: request.recipient.clone(),
+                    status: request.status,
+                })
+                .collect(),
             total_entry_count: self.entries.len(),
             dark_mode: self.dark_mode,
             composer_text: self.composer_text.clone(),
@@ -9729,6 +9805,8 @@ impl IcedChat {
                 && last.mesh_health == snapshot.mesh_health
                 && last.online_friend_count == snapshot.online_friend_count
                 && last.friend_count == snapshot.friend_count
+                && last.incoming_friend_requests == snapshot.incoming_friend_requests
+                && last.outgoing_friend_requests == snapshot.outgoing_friend_requests
                 && last.total_entry_count == snapshot.total_entry_count
                 && last.dark_mode == snapshot.dark_mode
                 && last.composer_text == snapshot.composer_text
@@ -12048,7 +12126,15 @@ impl IcedChat {
             | AppMessage::DownloadFailed(_)
             | AppMessage::DownloadProgress(_) => self.update_files(message),
             AppMessage::SaveProfile => {
-                // Profile persistence is disabled.
+                let profile = self.profile_store.profile();
+                if let Some(storage) = self.storage.as_ref() {
+                    if let Err(error) = storage.save_local_profile_text(
+                        &self.local_public, &profile.user_id,
+                        &profile.display_name, &profile.bio,
+                    ) {
+                        tracing::error!(%error, "failed to persist local profile text");
+                    }
+                }
                 iced::Task::none()
             }
             // ── Inline video playback (state layer) ───────────
@@ -12333,6 +12419,81 @@ impl IcedChat {
                         .set_state(&action_id, GuiActionState::AppMessageQueued);
                     self.pending_open_conversation_action = Some((action_id, peer));
                     return iced::Task::done(AppMessage::OpenConversation(peer));
+                }
+
+                if let GuiTestCommand::SendFriendRequest { peer_id } = &command {
+                    if let Err(error) = self.validate_gui_test_command(&command) {
+                        let _ = self.gui_action_history.set_error(&action_id, error);
+                        let _ = self
+                            .gui_action_history
+                            .set_state(&action_id, GuiActionState::Rejected);
+                        return iced::Task::none();
+                    }
+                    let peer = match peer_id.parse::<PublicKey>() {
+                        Ok(peer) => peer,
+                        Err(_) => {
+                            let _ = self.gui_action_history.set_error(
+                                &action_id,
+                                GuiActionError::new(
+                                    GuiActionErrorCode::InvalidArgument,
+                                    "Invalid peer_id for SendFriendRequest".to_string(),
+                                ),
+                            );
+                            let _ = self
+                                .gui_action_history
+                                .set_state(&action_id, GuiActionState::Rejected);
+                            return iced::Task::none();
+                        }
+                    };
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    // Route through the production user action. The returned
+                    // task performs the genuine signed Whisper control send;
+                    // the driver separately verifies recipient persistence.
+                    let send_task = self.update(AppMessage::SendFriendRequest(peer));
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageHandled);
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::Completed);
+                    return send_task;
+                }
+
+                let friend_request_action = match &command {
+                    GuiTestCommand::AcceptFriendRequest { request_id } => {
+                        Some((request_id.clone(), true))
+                    }
+                    GuiTestCommand::DeclineFriendRequest { request_id } => {
+                        Some((request_id.clone(), false))
+                    }
+                    _ => None,
+                };
+                if let Some((request_id, accept)) = friend_request_action {
+                    if let Err(error) = self.validate_gui_test_command(&command) {
+                        let _ = self.gui_action_history.set_error(&action_id, error);
+                        let _ = self
+                            .gui_action_history
+                            .set_state(&action_id, GuiActionState::Rejected);
+                        return iced::Task::none();
+                    }
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageQueued);
+                    let app_message = if accept {
+                        AppMessage::FriendRequestAccept(request_id)
+                    } else {
+                        AppMessage::FriendRequestDecline(request_id)
+                    };
+                    let action_task = self.update(app_message);
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::AppMessageHandled);
+                    let _ = self
+                        .gui_action_history
+                        .set_state(&action_id, GuiActionState::Completed);
+                    return action_task;
                 }
 
                 if matches!(command, GuiTestCommand::GoToChatList) {
@@ -18519,6 +18680,19 @@ mod tests {
     use super::*;
     use boru_core::call::manager::{CallEndReason, CallError};
 
+    #[test]
+    fn local_profile_store_hydrates_editable_text_from_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let local_public = SecretKey::generate().public();
+        let storage = Storage::open(dir.path()).unwrap();
+        assert!(storage.save_local_profile_text(&local_public, &local_public, "Ada", "hello").unwrap());
+        let profile_store = load_profile_store(dir.path(), local_public, Some(&storage));
+        assert_eq!(profile_store.profile().user_id, local_public);
+        assert_eq!(profile_store.profile().display_name, "Ada");
+        assert_eq!(profile_store.profile().bio, "hello");
+        assert!(!profile_store.profile().file_sharing_enabled);
+    }
+
     #[cfg(all(feature = "video-playback", not(target_os = "windows")))]
     #[test]
     fn inline_video_controls_only_invalidate_layout_on_visibility_change() {
@@ -19368,6 +19542,29 @@ mod tests {
         );
 
         assert_eq!(peers, vec![second]);
+    }
+
+    #[test]
+    fn discovered_peer_update_is_visible_to_peer_diagnostics_without_claiming_connection() {
+        let (_runtime, mut app) = build_prewarm_test_app();
+        let peer = SecretKey::generate().public();
+        let peer_id = peer.to_string();
+        assert!(DIAGNOSTICS.peer_state(&peer_id).is_none());
+
+        drop(app.update(AppMessage::NewDiscoveredPeers(DiscoveredPeersUpdate {
+            added: vec![peer],
+            removed: Vec::new(),
+        })));
+
+        let state = DIAGNOSTICS
+            .peer_state(&peer_id)
+            .expect("app-dispatched discovery should be visible to MCP peer waits");
+        assert!(state.discovered);
+        assert_eq!(
+            state.connection_state,
+            boru_core::diagnostics::ConnectionDiagnosticState::NotStarted,
+            "discovery alone must not claim transport connectivity"
+        );
     }
 
     #[test]
@@ -24792,6 +24989,8 @@ mod tests {
                 mesh_health: String::new(),
                 online_friend_count: 0,
                 friend_count: 0,
+                incoming_friend_requests: Vec::new(),
+                outgoing_friend_requests: Vec::new(),
                 total_entry_count: 0,
                 dark_mode: false,
                 composer_text: String::new(),
@@ -24988,6 +25187,8 @@ mod tests {
                 mesh_health: String::new(),
                 online_friend_count: 0,
                 friend_count: 0,
+                incoming_friend_requests: Vec::new(),
+                outgoing_friend_requests: Vec::new(),
                 total_entry_count: 0,
                 dark_mode: false,
                 composer_text: String::new(),
@@ -25279,6 +25480,38 @@ mod tests {
         let _ = app.view();
 
         drop(runtime);
+    }
+
+    #[test]
+    fn gui_test_friend_request_requires_discovery_and_uses_real_send_handler() {
+        use boru_core::diagnostics::{GuiActionId, GuiActionRequest, GuiTestCommand};
+
+        let (_runtime, mut app, local_public, peer_public) = build_join_request_test_app();
+        let peer_id = peer_public.to_string();
+        let command = GuiTestCommand::SendFriendRequest {
+            peer_id: peer_id.clone(),
+        };
+
+        assert!(app.validate_gui_test_command(&command).is_err());
+        app.discovered_peers.push(peer_public);
+        assert!(app.validate_gui_test_command(&command).is_ok());
+
+        let action_id = GuiActionId("friend_lifecycle_test".to_string());
+        let action = GuiActionRequest {
+            action_id: action_id.clone(),
+            requested_at_ms: chrono::Utc::now().timestamp_millis(),
+            command: serde_json::to_string(&command).expect("serialize command"),
+        };
+        let _network_task = app.update(AppMessage::GuiTestActionReceived(action));
+
+        let outgoing = app.friend_request_store.list_outgoing(&local_public.to_string());
+        assert_eq!(outgoing.len(), 1);
+        assert_eq!(outgoing[0].recipient, peer_id);
+        let status = app
+            .gui_action_history
+            .get(&action_id)
+            .expect("GUI action recorded");
+        assert_eq!(status.state, GuiActionState::Completed);
     }
 
     // ── Download progress lifecycle tests ──────────────────────────
