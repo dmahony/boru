@@ -34,6 +34,14 @@ class DriverError(RuntimeError):
     """A bounded UI assertion failed; messages must not contain peer data."""
 
 
+def create_webdriver_session(webdriver: Any, remote_connection: Any, endpoint: str, options: Any) -> Any:
+    remote_connection.set_timeout(60)
+    try:
+        return webdriver.Remote(command_executor=endpoint, options=options)
+    finally:
+        remote_connection.set_timeout(10)
+
+
 def bounded_timeout(value: int) -> int:
     if not MIN_RUN_TIMEOUT_SECONDS <= value <= MAX_RUN_TIMEOUT_SECONDS:
         raise ValueError(
@@ -304,7 +312,9 @@ class ReactLifecycleRun:
         options.set_capability("tauri:options", {"application": str(self.binary)})
         options.set_capability("timeouts", {"implicit": 0, "pageLoad": 30000, "script": 30000})
         endpoint = f"http://127.0.0.1:{port}"
-        web = self.webdriver.Remote(command_executor=endpoint, options=options)
+        from selenium.webdriver.remote.remote_connection import RemoteConnection
+
+        web = create_webdriver_session(self.webdriver, RemoteConnection, endpoint, options)
         self.sessions[-1]["web"] = web
         self.create_identity(web)
         self.record(f"fresh_identity_created_{label.lower()}")

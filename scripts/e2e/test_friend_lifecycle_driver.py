@@ -5,6 +5,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 MODULE = Path(__file__).with_name("friend_lifecycle_driver.py")
 spec = importlib.util.spec_from_file_location("friend_lifecycle_driver", MODULE)
@@ -15,6 +16,33 @@ spec.loader.exec_module(runner)
 
 
 class FriendLifecycleDriverTests(unittest.TestCase):
+    def test_webdriver_session_uses_startup_timeout_then_restores_command_timeout(self):
+        remote_connection = Mock()
+        web = object()
+        webdriver = Mock()
+        webdriver.Remote.return_value = web
+
+        result = runner.create_webdriver_session(webdriver, remote_connection, "http://127.0.0.1:1234", object())
+
+        self.assertIs(result, web)
+        self.assertEqual(
+            remote_connection.set_timeout.call_args_list,
+            [unittest.mock.call(60), unittest.mock.call(10)],
+        )
+
+    def test_webdriver_session_restores_timeout_when_startup_fails(self):
+        remote_connection = Mock()
+        webdriver = Mock()
+        webdriver.Remote.side_effect = TimeoutError("NEW_SESSION timed out")
+
+        with self.assertRaisesRegex(TimeoutError, "NEW_SESSION timed out"):
+            runner.create_webdriver_session(webdriver, remote_connection, "http://127.0.0.1:1234", object())
+
+        self.assertEqual(
+            remote_connection.set_timeout.call_args_list,
+            [unittest.mock.call(60), unittest.mock.call(10)],
+        )
+
     def test_failure_details_preserve_type_message_and_traceback(self):
         try:
             raise runner.DriverError("WebDriver handshake timed out")
