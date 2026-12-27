@@ -237,7 +237,7 @@ class ReactLifecycleRun:
         )
         button.click()
 
-    def _start_peer(self, label: str, port: int) -> Any:
+    def _start_peer(self, label: str, port: int, native_port: int) -> Any:
         profile = self.runtime_root / label.lower()
         for directory in ("home", "data", "config", "cache", "state", "runtime", "tmp", "logs"):
             (profile / directory).mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -261,7 +261,7 @@ class ReactLifecycleRun:
         log = (profile / "logs" / "tauri-driver.log").open("wb")
         try:
             process = subprocess.Popen(
-                [tauri_driver, "--native-driver", native_driver, "--port", str(port)],
+                [tauri_driver, "--native-driver", native_driver, "--port", str(port), "--native-port", str(native_port)],
                 cwd=profile,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -281,7 +281,7 @@ class ReactLifecycleRun:
                     process.kill()
                     process.wait(timeout=3)
             raise DriverError(f"could not establish ownership of {label} tauri-driver process group")
-        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "port": port, "web": None})
+        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "port": port, "native_port": native_port, "web": None})
         wait_until(
             lambda: process.poll() is None and self._tcp_open(port),
             f"{label} tauri-driver readiness",
@@ -393,15 +393,15 @@ class ReactLifecycleRun:
         )
 
     def run(self) -> None:
-        ports = (free_tcp_port(), free_tcp_port())
-        while ports[0] == ports[1]:
-            ports = (ports[0], free_tcp_port())
+        ports = tuple(dict.fromkeys(free_tcp_port() for _ in range(4)))
+        while len(ports) < 4:
+            ports = tuple(dict.fromkeys((*ports, free_tcp_port())))
         if shutil.which("ss") is None:
             raise DriverError("ss is required to verify WebDriver port ownership")
         if any(not port_is_free(port) for port in ports):
             raise DriverError("a selected ephemeral WebDriver port is occupied; refusing to attach or launch")
-        peer_a = self._start_peer("A", ports[0])
-        peer_b = self._start_peer("B", ports[1])
+        peer_a = self._start_peer("A", ports[0], ports[1])
+        peer_b = self._start_peer("B", ports[2], ports[3])
         identity_a, identity_b = self.own_profile_id(peer_a), self.own_profile_id(peer_b)
         if identity_a == identity_b:
             raise DriverError("two disposable profiles rendered the same identity")
@@ -496,6 +496,7 @@ class ReactLifecycleRun:
     def restart_peer(self, label: str) -> Any:
         session = next(item for item in self.sessions if item["name"] == label)
         port = session["port"]
+        native_port = session["native_port"]
         web = session.get("web")
         if web is not None:
             web.quit()
@@ -507,9 +508,9 @@ class ReactLifecycleRun:
                 if not group_wait(pgid, ticks, 3):
                     raise DriverError(f"{label} process group did not stop for restart")
         self.sessions.remove(session)
-        if not port_is_free(port):
-            raise DriverError(f"{label} WebDriver port remained occupied before restart")
-        return self._start_peer(label, port)
+        if not port_is_free(port) or not port_is_free(native_port):
+            raise DriverError(f"{label} WebDriver ports remained occupied before restart")
+        return self._start_peer(label, port, native_port)
 
     def _button_in(self, element: Any, name: str) -> Any:
         return next((button for button in element.find_elements(self.By.TAG_NAME, "button") if button.text.strip() == name and button.is_enabled()), False)
@@ -544,7 +545,7 @@ class ReactLifecycleRun:
                 complete = False
             if group_has_owned_process(pgid, start_ticks):
                 complete = False
-            if not port_is_free(session["port"]):
+            if not port_is_free(session["port"]) or not port_is_free(session["native_port"]):
                 complete = False
         return complete
 
