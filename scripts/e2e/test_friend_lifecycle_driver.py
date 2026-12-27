@@ -44,6 +44,25 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertEqual(target.parent.stat().st_mode & 0o777, 0o700)
 
+    def test_button_prefix_matches_icon_decorated_navigation_label(self):
+        class Button:
+            text = "♙ People"
+
+            @staticmethod
+            def is_enabled():
+                return True
+
+        class Web:
+            @staticmethod
+            def find_elements(by, selector):
+                self.assertEqual((by, selector), ("tag name", "button"))
+                return [Button()]
+
+        lifecycle = runner.ReactLifecycleRun.__new__(runner.ReactLifecycleRun)
+        lifecycle.By = type("By", (), {"TAG_NAME": "tag name"})
+        self.assertEqual(lifecycle._button(Web(), "People", prefix=True).text, "♙ People")
+        self.assertFalse(lifecycle._button(Web(), "People"))
+
     def test_relationship_parser_reads_rendered_profile_text(self):
         self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
         self.assertIsNone(runner.relationship_state("Peer\nConnection: online"))

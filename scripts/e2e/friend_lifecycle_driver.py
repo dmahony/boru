@@ -219,7 +219,7 @@ class ReactLifecycleRun:
     def _button(self, web: Any, name: str, *, prefix: bool = False) -> Any:
         for button in web.find_elements(self.By.TAG_NAME, "button"):
             label = button.text.strip()
-            if (label.startswith(name) if prefix else label == name) and button.is_enabled():
+            if (name in label if prefix else label == name) and button.is_enabled():
                 return button
         return False
 
@@ -322,7 +322,7 @@ class ReactLifecycleRun:
             self.click_button(web, "Create profile")
             self.click_button(web, "Confirm and create")
         try:
-            wait_until(lambda: self._button(web, "People"), "opened profile workspace", self.deadline, timeout=90)
+            wait_until(lambda: self._button(web, "People", prefix=True), "opened profile workspace", self.deadline, timeout=90)
         except DriverError as exc:
             try:
                 rendered = web.find_element(self.By.TAG_NAME, "body").text
@@ -331,7 +331,7 @@ class ReactLifecycleRun:
             raise DriverError(f"{exc}; rendered body={rendered[:4000]!r}") from exc
 
     def own_profile_id(self, web: Any) -> str:
-        self.click_button(web, "People")
+        self.click_button(web, "People", prefix=True)
         self.click_button(web, "My profile")
         element = wait_until(
             lambda: next(iter(web.find_elements(self.By.CSS_SELECTOR, ".profile-card small")), False),
