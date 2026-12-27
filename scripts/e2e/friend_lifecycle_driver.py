@@ -238,6 +238,7 @@ class ReactLifecycleRun:
             os.chmod(profile / directory, 0o700)
         env = os.environ.copy()
         env.update({
+            "BORU_DESKTOP_LOG": str(profile / "logs" / "desktop.log"),
             "HOME": str(profile / "home"),
             "XDG_DATA_HOME": str(profile / "data"),
             "XDG_CONFIG_HOME": str(profile / "config"),
@@ -320,7 +321,14 @@ class ReactLifecycleRun:
         else:
             self.click_button(web, "Create profile")
             self.click_button(web, "Confirm and create")
-        wait_until(lambda: self._button(web, "People"), "opened profile workspace", self.deadline, timeout=90)
+        try:
+            wait_until(lambda: self._button(web, "People"), "opened profile workspace", self.deadline, timeout=90)
+        except DriverError as exc:
+            try:
+                rendered = web.find_element(self.By.TAG_NAME, "body").text
+            except Exception as diagnostic_exc:
+                rendered = f"diagnostic unavailable: {type(diagnostic_exc).__name__}: {diagnostic_exc}"
+            raise DriverError(f"{exc}; rendered body={rendered[:4000]!r}") from exc
 
     def own_profile_id(self, web: Any) -> str:
         self.click_button(web, "People")
@@ -535,12 +543,12 @@ class ReactLifecycleRun:
 def retain_driver_logs(runtime_root: Path, evidence_dir: Path) -> list[str]:
     """Copy tauri-driver output into the durable evidence directory."""
     retained: list[str] = []
-    for source in sorted(runtime_root.glob("*/logs/tauri-driver.log")):
+    for source in sorted(runtime_root.glob("*/logs/*.log")):
         label = source.parents[1].name
         destination_dir = evidence_dir / "driver-logs"
         destination_dir.mkdir(mode=0o700, exist_ok=True)
         os.chmod(destination_dir, 0o700)
-        destination = destination_dir / f"{label}-tauri-driver.log"
+        destination = destination_dir / f"{label}-{source.name}"
         shutil.copy2(source, destination)
         os.chmod(destination, 0o600)
         retained.append(str(destination))
