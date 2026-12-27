@@ -53,7 +53,27 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 runner.bounded_timeout(value)
 
-    def test_driver_uses_observed_react_controls_and_read_only_profile_view(self):
+    def test_driver_contracts_cover_full_lifecycle_and_restart(self):
+        source = MODULE.read_text(encoding="utf-8").lower()
+        for required in (
+            "friend_request_declined_via_react",
+            "friend_request_accepted_via_react",
+            "javascript_bypass_rejected_with_blocked_peer",
+            "direct_message_started_and_sent",
+            "remote_peer_rendered_dm_receipt",
+            "profile_updated_through_react",
+            "profile_update_persisted_after_restart",
+            "blocked_relationship_persisted_after_restart",
+            "dm_history_persisted_after_restart",
+            "restart_peer(",
+            "window.__tauri_internals__.invoke",
+            "blocked_peer",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+
+
+    def test_driver_uses_shipped_react_controls_for_profile_and_relationship(self):
         source = MODULE.read_text(encoding="utf-8").lower()
         product = MODULE.parents[2] / "desktop/src/ContactsPanel.tsx"
         ui = product.read_text(encoding="utf-8").lower()
@@ -63,6 +83,7 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             "my profile",
             "view peer relationship",
             "refresh relationship",
+            "save profile",
         ):
             with self.subTest(ui_label=label):
                 self.assertIn(label, ui)
@@ -71,7 +92,6 @@ class FriendLifecycleDriverTests(unittest.TestCase):
         self.assertIn('aria-label="generated peer invitation"', ui)
         self.assertIn('article classname="profile-card"', ui)
         self.assertIn("get_peer_profile", ui)
-        self.assertIn("get_peer_profile", source)
         for forbidden in (
             "boru_send_gui_action",
             "boru_get_gui_snapshot",

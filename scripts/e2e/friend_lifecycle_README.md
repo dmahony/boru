@@ -1,8 +1,8 @@
-# React/Tauri two-peer invitation and acceptance fixture
+# React/Tauri two-peer friend-lifecycle fixture
 
-`scripts/e2e/friend_lifecycle_driver.py` is an opt-in Linux WebDriver runner for the bounded invitation-and-acceptance slice. It opens two separate Tauri apps with independent WebDriver sessions and drives the shipped React controls: normal first-run identity creation, invitation generation on A, invitation submission on B, incoming-request refresh/accept on A, and a read-only profile refresh on B. It does not use Boru MCP, Iced GUI actions, direct SQLite seeding, or mocked IPC.
+`scripts/e2e/friend_lifecycle_driver.py` is an opt-in Linux WebDriver runner that launches two independent Tauri/WebView processes with distinct, disposable XDG roots and normal first-run-created identities. Its UI flow submits and declines an invitation, submits and accepts a reverse invitation, verifies the relationship in the other WebView, edits the display name through My profile, starts a DM through the accepted-friend UI, sends a unique message and requires that message to render in the other peer, blocks the relationship, and makes a direct JavaScript-originated Tauri command attempt that must fail with `BLOCKED_PEER`. It then closes and relaunches peer A against the same disposable roots and checks profile display name and DM history survive restart.
 
-This is not full friend-lifecycle acceptance. Decline, blocking/bypass rejection, direct-message delivery, and profile persistence after close/reopen remain NOT VERIFIED. A passing runner result must not complete the task while the original acceptance rows remain open.
+The runner does not seed SQLite, use Boru MCP/Iced GUI actions, or mock IPC. The JS bypass step invokes the registered Tauri command from WebView JavaScript after the UI block; the assertion is the typed backend rejection. A remote DM receipt is only recorded after the exact unique body appears in peer B's message view.
 
 ## Safety and provenance gates
 
@@ -15,11 +15,11 @@ The runner refuses to start unless all of these hold:
 - `tauri-driver`, `WebKitWebDriver`, Selenium, and an X display are available. Run under `xvfb-run -a` on the isolated build host.
 - The artifact directory and `TMPDIR` are outside the repository.
 
-The driver checks each listener PID against the process group it started, quits each WebDriver session, terminates only its owned groups, verifies both ports are free afterward, and removes the disposable profile roots only after cleanup succeeds. Evidence omits peer IDs and invitation contents. If cleanup fails, the result is failed and the private runtime root is retained for manual cleanup.
+Each listener PID is checked against the process group started by this run. The runner quits each WebDriver session, terminates only owned process groups, verifies both ports are free afterward, and removes the private runtime root only after cleanup succeeds. Evidence omits peer IDs, profile names, and invitation contents. If cleanup fails, the result is failed and the private runtime root is retained for manual cleanup. A driver/test-contract pass is not a live E2E result.
 
 ## Build and invocation
 
-Run `/home/dan/bin/rb` from this exact task worktree for the required DEBSRV check/build. Before launching, record the exact remote source SHA and built-binary hash, then use those readbacks in the command:
+Run `/home/dan/bin/rb` from this exact task worktree for the DEBSRV check/build. Before launch, record the exact remote source SHA and built-binary hash, then use those readbacks:
 
 ```sh
 /home/dan/bin/rb check --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop
@@ -32,10 +32,10 @@ xvfb-run -a env BORU_FRIEND_E2E_ENABLED=1 \
     --remote-source-sha <exact-debsrv-git-rev-parse-head> \
     --remote-binary-sha256 <exact-debsrv-sha256sum> \
     --artifacts-dir /path/outside/the/repository/friend-react-e2e \
-    --run-timeout 300
+    --run-timeout 600
 ```
 
-`--run-timeout` is bounded from 60 to 900 seconds. The runner never derives or guesses the remote revision/hash. It creates fresh identities only through the normal React onboarding flow and writes evidence to a private, run-specific `result.json` outside the repository.
+`--run-timeout` is bounded from 60 to 900 seconds. The runner never derives or guesses the remote revision/hash. It creates new identities only through React onboarding and writes private per-run `result.json` evidence outside the repository.
 
 ## Safe checks (no app or profile launch)
 
@@ -46,4 +46,4 @@ python3 scripts/e2e/friend_lifecycle_driver.py --help
 git diff --check
 ```
 
-These checks validate driver contracts and syntax only. They do not establish live UI, transport, persistence, or cleanup acceptance. A live result must be reconciled against every original acceptance row.
+These checks validate source contracts and syntax only. They do not establish live UI, transport, persistence, or cleanup acceptance. Final remote DEBSRV suite acceptance remains owned by task `t_3b43a9f9`.
