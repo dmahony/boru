@@ -47,3 +47,28 @@ git diff --check
 ```
 
 These checks validate source contracts and syntax only. They do not establish live UI, transport, persistence, or cleanup acceptance. Final remote DEBSRV suite acceptance remains owned by task `t_3b43a9f9`.
+
+## Local implementation verification record
+
+Implementation was based on integrated source commit `19f3bf114e84f02b30c0288b3df18134b8d0623c`; the task-owned changes are committed as `7cb8bf32ffe93de4200fa496e0909e3420f9bb59` (three files; `git diff HEAD^ HEAD --check` passed). The focused local commands and outcomes were:
+
+```text
+python3 -m unittest discover -s scripts/e2e -p 'test_friend_lifecycle_driver.py' -v
+  PASS: 7 tests
+python3 -m py_compile scripts/e2e/friend_lifecycle_driver.py scripts/e2e/test_friend_lifecycle_driver.py
+  PASS
+python3 scripts/e2e/friend_lifecycle_driver.py --help
+  PASS
+(cd desktop && pnpm test)
+  PASS: 13 files, 48 tests (component/invoke-mock coverage is not live E2E)
+(cd desktop && pnpm typecheck)
+  PASS
+(cd desktop && pnpm build)
+  PASS: 124 Vite modules
+(cd desktop/src-tauri && cargo test --lib friend_)
+  PASS: 4 passed, 43 filtered (Tauri command test harness, not two-process E2E)
+git diff HEAD^ HEAD --check
+  PASS
+```
+
+The independent-process live runner was NOT RUN: this environment has no `tauri-driver` or `WebKitWebDriver` on PATH, Python `selenium` is not installed, and `DISPLAY` is unset (although `xvfb-run` exists). No live two-peer delivery, typed bypass, restart persistence, cleanup, binary hash, or DEBSRV acceptance is claimed here. Those require the runner-capable DEBSRV execution/gate owned by `t_3b43a9f9`.
