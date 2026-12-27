@@ -350,7 +350,17 @@ class ReactLifecycleRun:
         else:
             self.click_button(web, "Create profile")
             self.click_button(web, "Confirm and create")
-        wait_until(lambda: self._button(web, "People"), "opened profile workspace", self.deadline, timeout=90)
+        try:
+            wait_until(lambda: self._button(web, "People"), "opened profile workspace", self.deadline, timeout=90)
+        except DriverError as exc:
+            try:
+                (self.runtime_root / "workspace-timeout.png").write_bytes(web.get_screenshot_as_png())
+                buttons = web.execute_script(
+                    "return Array.from(document.querySelectorAll('button'), button => button.innerText.trim())"
+                )
+            except Exception as diagnostic_error:
+                buttons = f"diagnostic unavailable: {type(diagnostic_error).__name__}"
+            raise DriverError(f"{exc}; rendered buttons={buttons!r}") from exc
 
     def own_profile_id(self, web: Any) -> str:
         self.click_button(web, "People")
@@ -580,14 +590,15 @@ def retain_driver_logs(runtime_root: Path, evidence_dir: Path) -> list[str]:
 
 
 def retain_onboarding_screenshot(runtime_root: Path, evidence_dir: Path) -> str | None:
-    """Retain only the first-run onboarding capture, with private permissions."""
-    source = runtime_root / "onboarding-timeout.png"
-    if not source.is_file():
+    """Retain private screenshots captured at onboarding/workspace transitions."""
+    candidates = ("onboarding-timeout.png", "workspace-timeout.png")
+    source = next((runtime_root / name for name in candidates if (runtime_root / name).is_file()), None)
+    if source is None:
         return None
     destination_dir = evidence_dir / "diagnostics"
     destination_dir.mkdir(mode=0o700, exist_ok=True)
     os.chmod(destination_dir, 0o700)
-    destination = destination_dir / "onboarding-timeout.png"
+    destination = destination_dir / source.name
     shutil.copy2(source, destination)
     os.chmod(destination, 0o600)
     return str(destination)
