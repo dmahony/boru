@@ -41,6 +41,7 @@ use crate::friend_request::{FriendRequest, FriendRequestError, FriendRequestStor
 use crate::friends::{DirectConversationState, FriendId, FriendRelationship, FriendsStore};
 use crate::peer_invitation::PeerInvitation;
 use crate::proto::TopicId;
+use crate::storage::Storage;
 
 // ── PairingContext ────────────────────────────────────────────────────────
 
@@ -591,6 +592,150 @@ pub fn accept_peer_invitation(
     };
 
     Ok((outcome, Some(signed_payload)))
+}
+
+// ── Outbound invitation preparation (SQLite-first) ────────────────────────
+
+/// Prepare an outbound invitation as durable SQLite state.
+///
+/// This is the production companion to [`accept_peer_invitation`] for the
+/// desktop runtime. Unlike the legacy flow it never writes the
+/// `pending_pairings.json` sidecar and never mutates the caller's stores
+/// before SQLite commits: the pending request, the exact signed
+/// `ContactAction::FriendRequest` bytes, and the peer's relationship record
+/// are persisted in one transaction. The caller delivers the returned bytes
+/// over whisper *after* this function returns, so a transport failure is
+/// reported separately from the persistence success recorded here.
+///
+/// The signing identity comes from `context`, which the caller must build
+/// from the identity it selected and started. No caller-supplied local
+/// identity or secret key is consulted, and no other profile is read.
+///
+/// Returns the [`PairingOutcome`] plus the signed message bytes when a new
+/// request was durably stored. Idempotent outcomes (already friends, an
+/// existing outgoing request, a pending incoming request) return `None`
+/// because there is nothing new to transport.
+pub fn prepare_outgoing_invitation(
+    invitation: &PeerInvitation,
+    context: &PairingContext,
+    storage: &Storage,
+    friends_store: &mut FriendsStore,
+    friend_request_store: &mut FriendRequestStore,
+) -> Result<(PairingOutcome, Option<Vec<u8>>)> {
+    // ── 1. Validate the untrusted invitation against our identity ───────
+    invitation
+        .validate(Some(&context.our_public()))
+        .map_err(|e| n0_error::anyerr!("invitation validation failed: {e}"))?;
+
+    let peer_pk = invitation.peer_id;
+    let peer_pk_str = peer_pk.to_string();
+    let our_pk_str = context.our_public_str();
+    let friend_id = FriendId::from_public_key(peer_pk);
+
+    // ── 2. A blocked peer must never receive an invitation ──────────────
+    if friends_store
+        .get(&friend_id)
+        .is_some_and(|record| record.relationship == FriendRelationship::Blocked)
+    {
+        bail_any!("cannot pair with a blocked peer");
+    }
+
+    // ── 3. Established friendship is a no-op ────────────────────────────
+    if friends_store
+        .get(&friend_id)
+        .is_some_and(|record| record.relationship == FriendRelationship::Friends)
+    {
+        return Ok((PairingOutcome::AlreadyFriends { peer: peer_pk }, None));
+    }
+
+    // ── 4. An existing outgoing request is idempotent ───────────────────
+    for request in friend_request_store.list_outgoing_by_status(
+        &our_pk_str,
+        crate::friend_request::FriendRequestStatus::Pending,
+    ) {
+        if request.recipient == peer_pk_str {
+            return Ok((
+                PairingOutcome::ExistingOutgoingRequest {
+                    peer: peer_pk,
+                    request: request.clone(),
+                },
+                None,
+            ));
+        }
+    }
+
+    // ── 5. A pending incoming request must be answered, not duplicated ──
+    for request in friend_request_store.list_incoming_by_status(
+        &our_pk_str,
+        crate::friend_request::FriendRequestStatus::Pending,
+    ) {
+        if request.requester == peer_pk_str {
+            return Ok((
+                PairingOutcome::ExistingIncomingRequest {
+                    peer: peer_pk,
+                    request: request.clone(),
+                },
+                None,
+            ));
+        }
+    }
+
+    // ── 6. Stage the peer record; it is published only after commit ─────
+    let mut friends = friends_store.clone();
+    let mut requests = friend_request_store.clone();
+    {
+        let record = friends.ensure_friend(friend_id);
+        record.last_announced_name = Some(invitation.display_name.clone());
+        let relay_addrs = invitation
+            .relay_urls
+            .iter()
+            .filter_map(|raw| raw.parse::<RelayUrl>().ok())
+            .map(|relay| EndpointAddr::new(peer_pk).with_relay_url(relay));
+        let direct_addrs = invitation
+            .direct_addresses
+            .iter()
+            .filter_map(|raw| raw.parse::<SocketAddr>().ok())
+            .map(|addr| EndpointAddr::new(peer_pk).with_ip_addr(addr))
+            .chain(relay_addrs)
+            .collect::<Vec<_>>();
+        record.record_addrs(direct_addrs);
+        let topic = crate::contact::direct_topic(&context.our_public(), &peer_pk);
+        record.set_direct_conversation(topic, DirectConversationState::Pending);
+    }
+
+    // ── 7. Sign the request with the running identity ───────────────────
+    let action = ContactAction::FriendRequest {
+        name: Some(context.our_display_name.clone()),
+    };
+    let signed_payload = SignedContactMessage::sign(&context.our_secret_key, &action)
+        .map_err(|e| n0_error::anyerr!("failed to sign friend request: {e}"))?;
+
+    // ── 8. Persist request, signed bytes, and relationship atomically ────
+    let request = crate::relationship_transitions::RelationshipTransitions::new(
+        storage,
+        &mut friends,
+        &mut requests,
+        &our_pk_str,
+    )
+    .prepare_outgoing(
+        &our_pk_str,
+        &peer_pk_str,
+        Some(format!("Invitation from {}", invitation.display_name)),
+        signed_payload.clone(),
+    )
+    .map_err(|e| n0_error::anyerr!("failed to persist outgoing invitation: {e}"))?;
+
+    // The transaction committed; only now do the staged stores become live.
+    *friends_store = friends;
+    *friend_request_store = requests;
+
+    Ok((
+        PairingOutcome::RequestSent {
+            peer: peer_pk,
+            request,
+        },
+        Some(signed_payload),
+    ))
 }
 
 // ── First-conversation action ─────────────────────────────────────────────
@@ -1782,5 +1927,248 @@ mod tests {
             !conversations.file_path().exists(),
             "legacy JSON conversations file should not be written on this path"
         );
+    }
+
+    // ── SQLite-first outbound invitation preparation ────────────────────────
+
+    #[test]
+    fn prepare_outgoing_invitation_commits_request_and_signed_bytes_before_transport() {
+        let our_sk = SecretKey::generate();
+        let their_sk = SecretKey::generate();
+        let invitation = make_invitation("Alice", &their_sk);
+        let context = make_context(&our_sk, "Bob");
+        let dir = temp_dir("prepare-valid");
+        let storage = Storage::open(&dir).expect("open shared storage");
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut friend_requests = FriendRequestStore::empty_at(&dir);
+
+        let (outcome, signed) = prepare_outgoing_invitation(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut friend_requests,
+        )
+        .expect("valid invitation should prepare");
+        let signed = signed.expect("new request must return signed bytes for transport");
+        let request = match &outcome {
+            PairingOutcome::RequestSent { request, peer } => {
+                assert_eq!(*peer, their_sk.public());
+                request.clone()
+            }
+            other => panic!("expected RequestSent, got {other:?}"),
+        };
+
+        // The signed bytes are the existing typed contract, signed by us.
+        let (from, action) =
+            SignedContactMessage::verify(&signed, None).expect("signed payload verifies");
+        assert_eq!(from, our_sk.public(), "signing identity is the local key");
+        assert!(
+            matches!(action, ContactAction::FriendRequest { .. }),
+            "payload must remain a FriendRequest action"
+        );
+
+        // Durable state exists before any caller could transport the bytes.
+        let durable_requests = FriendRequestStore::load(&dir).expect("reload durable requests");
+        assert_eq!(
+            durable_requests.get(&request.id).expect("durable request").status,
+            crate::friend_request::FriendRequestStatus::Pending
+        );
+        assert_eq!(
+            durable_requests
+                .clone()
+                .take_pending_signed_message(&request.id),
+            Some(signed),
+            "exact signed bytes must be durable under the request id"
+        );
+        let durable_friends =
+            FriendsStore::load_from_sqlite(&storage, &dir);
+        let record = durable_friends
+            .get(&FriendId::from_public_key(their_sk.public()))
+            .expect("durable peer record");
+        assert_eq!(record.last_announced_name.as_deref(), Some("Alice"));
+        assert_eq!(
+            record.relationship,
+            FriendRelationship::NotFriend,
+            "an outbound invitation must not establish friendship"
+        );
+
+        // The legacy restart sidecar is not part of this path.
+        assert!(
+            !dir.join("pending_pairings.json").exists(),
+            "SQLite-first preparation must not write the pending pairing sidecar"
+        );
+
+        // Re-running the same invitation is idempotent: no duplicate request
+        // and nothing new to transport.
+        let (again, again_signed) = prepare_outgoing_invitation(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut friend_requests,
+        )
+        .expect("duplicate invitation stays idempotent");
+        assert!(matches!(again, PairingOutcome::ExistingOutgoingRequest { .. }));
+        assert!(again_signed.is_none(), "no second signed message is produced");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prepare_outgoing_invitation_rejects_self_blocked_and_already_friends() {
+        let our_sk = SecretKey::generate();
+        let their_sk = SecretKey::generate();
+        let context = make_context(&our_sk, "Bob");
+        let dir = temp_dir("prepare-reject");
+        let storage = Storage::open(&dir).expect("open shared storage");
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut friend_requests = FriendRequestStore::empty_at(&dir);
+
+        // Self invitation is rejected against the running identity.
+        let self_invitation = make_invitation("Bob", &our_sk);
+        assert!(
+            prepare_outgoing_invitation(
+                &self_invitation,
+                &context,
+                &storage,
+                &mut friends,
+                &mut friend_requests,
+            )
+            .is_err(),
+            "self invitation must be rejected"
+        );
+
+        // Expired invitations never reach SQLite.
+        let mut expired = make_invitation("Alice", &their_sk);
+        expired.expires_at = Some(1);
+        assert!(
+            prepare_outgoing_invitation(
+                &expired,
+                &context,
+                &storage,
+                &mut friends,
+                &mut friend_requests,
+            )
+            .is_err(),
+            "expired invitation must be rejected"
+        );
+
+        // Blocked peers are refused.
+        let friend_id = FriendId::from_public_key(their_sk.public());
+        friends.set_relationship(friend_id.clone(), FriendRelationship::Blocked);
+        let invitation = make_invitation("Alice", &their_sk);
+        assert!(
+            prepare_outgoing_invitation(
+                &invitation,
+                &context,
+                &storage,
+                &mut friends,
+                &mut friend_requests,
+            )
+            .is_err(),
+            "blocked peer must be rejected"
+        );
+
+        // Established friendship is a no-op, not a new request.
+        friends.set_relationship(friend_id, FriendRelationship::Friends);
+        let (outcome, signed) = prepare_outgoing_invitation(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut friend_requests,
+        )
+        .expect("already-friends is an idempotent outcome");
+        assert!(matches!(outcome, PairingOutcome::AlreadyFriends { .. }));
+        assert!(signed.is_none());
+        assert!(
+            friend_requests.list_pending(&their_sk.public().to_string()).is_empty(),
+            "no request is created for an established friendship"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prepare_outgoing_invitation_reports_existing_incoming_request() {
+        let our_sk = SecretKey::generate();
+        let their_sk = SecretKey::generate();
+        let context = make_context(&our_sk, "Bob");
+        let dir = temp_dir("prepare-incoming");
+        let storage = Storage::open(&dir).expect("open shared storage");
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut friend_requests = FriendRequestStore::empty_at(&dir);
+        let incoming = friend_requests
+            .send_request(
+                their_sk.public().to_string(),
+                our_sk.public().to_string(),
+                Some("hi".into()),
+            )
+            .expect("seed incoming request");
+        friend_requests.save().expect("persist incoming request");
+
+        let invitation = make_invitation("Alice", &their_sk);
+        let (outcome, signed) = prepare_outgoing_invitation(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut friend_requests,
+        )
+        .expect("incoming request must be surfaced");
+        match outcome {
+            PairingOutcome::ExistingIncomingRequest { request, .. } => {
+                assert_eq!(request.id, incoming.id);
+            }
+            other => panic!("expected ExistingIncomingRequest, got {other:?}"),
+        }
+        assert!(signed.is_none(), "no outbound request is created");
+        assert!(
+            friends.get(&FriendId::from_public_key(their_sk.public())).is_none(),
+            "no peer record is staged for an incoming request"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prepare_outgoing_invitation_leaves_stores_untouched_when_sqlite_fails() {
+        let our_sk = SecretKey::generate();
+        let their_sk = SecretKey::generate();
+        let invitation = make_invitation("Alice", &their_sk);
+        let context = make_context(&our_sk, "Bob");
+        let dir = temp_dir("prepare-rollback");
+        let storage = Storage::open(&dir).expect("open shared storage");
+        let mut friends = FriendsStore::empty_at(&dir);
+        let mut friend_requests = FriendRequestStore::empty_at(&dir);
+        storage
+            .with_conn(|conn| {
+                conn.execute_batch("CREATE TRIGGER fail_prepare_pending BEFORE INSERT ON friend_request_pending_messages BEGIN SELECT RAISE(ABORT, 'injected prepare failure'); END;")
+                    .map_err(|e| anyhow::anyhow!(e).into())
+            })
+            .expect("install injected failure");
+
+        let error = prepare_outgoing_invitation(
+            &invitation,
+            &context,
+            &storage,
+            &mut friends,
+            &mut friend_requests,
+        )
+        .expect_err("persistence failure must surface");
+        assert!(
+            error.to_string().contains("failed to persist outgoing invitation"),
+            "unexpected error: {error}"
+        );
+
+        // In-memory stores must not carry the rolled-back transition.
+        assert!(friend_requests.list_pending(&their_sk.public().to_string()).is_empty());
+        assert!(friends.get(&FriendId::from_public_key(their_sk.public())).is_none());
+
+        // Durable state must not either.
+        let durable_requests = FriendRequestStore::load(&dir).expect("reload durable requests");
+        assert!(durable_requests.list_pending(&their_sk.public().to_string()).is_empty());
+        assert!(FriendsStore::load_from_sqlite(&storage, &dir)
+            .get(&FriendId::from_public_key(their_sk.public()))
+            .is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
