@@ -128,6 +128,12 @@ def create_private_directory(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
+def free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
 def port_is_free(port: int) -> bool:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -275,7 +281,7 @@ class ReactLifecycleRun:
                     process.kill()
                     process.wait(timeout=3)
             raise DriverError(f"could not establish ownership of {label} tauri-driver process group")
-        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "web": None})
+        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "port": port, "web": None})
         wait_until(
             lambda: process.poll() is None and self._tcp_open(port),
             f"{label} tauri-driver readiness",
@@ -387,11 +393,13 @@ class ReactLifecycleRun:
         )
 
     def run(self) -> None:
-        ports = (4444, 4445)
+        ports = (free_tcp_port(), free_tcp_port())
+        while ports[0] == ports[1]:
+            ports = (ports[0], free_tcp_port())
         if shutil.which("ss") is None:
             raise DriverError("ss is required to verify WebDriver port ownership")
         if any(not port_is_free(port) for port in ports):
-            raise DriverError("WebDriver port 4444 or 4445 is occupied; refusing to attach or launch")
+            raise DriverError("a selected ephemeral WebDriver port is occupied; refusing to attach or launch")
         peer_a = self._start_peer("A", ports[0])
         peer_b = self._start_peer("B", ports[1])
         identity_a, identity_b = self.own_profile_id(peer_a), self.own_profile_id(peer_b)
@@ -452,7 +460,7 @@ class ReactLifecycleRun:
         wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "remote DM receipt on B", self.deadline, timeout=90)
         self.record("remote_peer_rendered_dm_receipt")
 
-        self.click_button(peer_a, "People")
+        self.click_button(peer_a, "People", prefix=True)
         friend_row = wait_until(lambda: next((r for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row") if identity_b in r.text and self._button_in(r, "Block")), False), "friend Block action", self.deadline)
         self._button_in(friend_row, "Block").click()
         wait_until(lambda: not any(identity_b in r.text for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row")), "blocked friend removed from accepted list", self.deadline)
@@ -466,8 +474,8 @@ class ReactLifecycleRun:
             raise DriverError("JavaScript-originated request bypass did not receive BLOCKED_PEER")
         self.record("javascript_bypass_rejected_with_blocked_peer")
 
-        peer_a = self.restart_peer("A", 4444)
-        self.click_button(peer_a, "People")
+        peer_a = self.restart_peer("A")
+        self.click_button(peer_a, "People", prefix=True)
         self.click_button(peer_a, "My profile")
         saved_name = wait_until(lambda: next(iter(peer_a.find_elements(self.By.CSS_SELECTOR, ".profile-card h3")), False), "persisted profile after reopen", self.deadline)
         if saved_name.text.strip() != name:
@@ -485,8 +493,9 @@ class ReactLifecycleRun:
         wait_until(lambda: any(message in e.text for e in peer_a.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "persisted DM history after reopen", self.deadline)
         self.record("dm_history_persisted_after_restart")
 
-    def restart_peer(self, label: str, port: int) -> Any:
+    def restart_peer(self, label: str) -> Any:
         session = next(item for item in self.sessions if item["name"] == label)
+        port = session["port"]
         web = session.get("web")
         if web is not None:
             web.quit()
@@ -535,7 +544,7 @@ class ReactLifecycleRun:
                 complete = False
             if group_has_owned_process(pgid, start_ticks):
                 complete = False
-            if not port_is_free(4444 if session["name"] == "A" else 4445):
+            if not port_is_free(session["port"]):
                 complete = False
         return complete
 
