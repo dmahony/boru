@@ -64,6 +64,56 @@ fn authorize_direct_message(relationship: boru_core::friends::FriendRelationship
     }
 }
 
+fn accepted_direct_peers(runtime: &DesktopRuntime) -> Result<Vec<iroh::PublicKey>, bridge::AppError> {
+    let value = runtime.storage().kv_get("friends").map_err(db_error)?;
+    let friends = match value {
+        Some(value) => serde_json::from_str::<boru_core::friends::FriendsStore>(&value)
+            .map_err(|error| bridge::AppError::Db(format!("invalid friends store: {error}")))?,
+        None => boru_core::friends::FriendsStore::empty_at(runtime.data_dir()),
+    };
+    let mut peers = friends.iter()
+        .filter(|(_, record)| record.relationship == boru_core::friends::FriendRelationship::Friends)
+        .filter_map(|(id, _)| iroh::PublicKey::from_str(id.as_str()).ok())
+        .filter(|peer| peer.as_bytes() != runtime.endpoint().id().as_bytes())
+        .collect::<Vec<_>>();
+    peers.sort_by_key(|peer| peer.to_string());
+    Ok(peers)
+}
+
+fn restore_accepted_direct_conversations(runtime: &DesktopRuntime) -> Result<(), bridge::AppError> {
+    let local = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes())
+        .expect("endpoint identity is a public key");
+    let peers = accepted_direct_peers(runtime)?;
+    let mut conversations = runtime.conversations();
+    let mut changed = Vec::new();
+    for peer in &peers {
+        let topic = boru_core::contact::direct_topic(&local, peer);
+        if conversations.find(&topic).is_none() {
+            conversations.upsert(boru_core::conversations::ConversationEntry::new(
+                topic, peer.to_string(), peer.to_string(),
+            ));
+            changed.push(topic);
+        }
+    }
+    if !changed.is_empty() {
+        conversations.save_to_sqlite(runtime.storage()).map_err(db_error)?;
+    }
+    drop(conversations);
+    for topic in changed {
+        let _ = runtime.publish_ui_event(boru_core::ui_events::UiEvent::ConversationChanged {
+            conversation_id: *topic.as_bytes(),
+        });
+    }
+    let session = runtime.room_sender_session();
+    tauri::async_runtime::block_on(async {
+        for peer in peers {
+            let topic = boru_core::contact::direct_topic(&local, &peer);
+            session.join_with_bootstrap(*topic.as_bytes(), vec![peer]).await.map_err(db_error)?;
+        }
+        Ok::<_, bridge::AppError>(())
+    })
+}
+
 fn resolve_peer_command(runtime: &DesktopRuntime, peer_id: &str) -> Result<(iroh::PublicKey, boru_core::friends::FriendRelationship), bridge::AppError> {
     let peer = iroh::PublicKey::from_str(peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "invalid public key".into() })?;
     if peer.as_bytes() == runtime.endpoint().id().as_bytes() { return Err(bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "cannot target the local identity".into() }); }
@@ -482,6 +532,28 @@ async fn accept_friend_request(state: State<'_, AppState>, args: FriendRequestId
     })
     .await
     .map_err(db_error)??;
+
+    let subscription = {
+        let runtime = state.runtime.clone();
+        let peer = prepared.peer;
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = runtime.lock().map_err(db_error)?;
+            let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+            let (authorized_peer, relationship) = resolve_peer_command(runtime, &peer.to_string())?;
+            authorize_direct_message(relationship)?;
+            let local = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key");
+            let topic = boru_core::contact::direct_topic(&local, &authorized_peer);
+            let mut conversations = runtime.conversations();
+            if conversations.find(&topic).is_none() {
+                conversations.upsert(boru_core::conversations::ConversationEntry::new(topic, authorized_peer.to_string(), authorized_peer.to_string()));
+                conversations.save_to_sqlite(runtime.storage()).map_err(db_error)?;
+                let _ = runtime.publish_ui_event(boru_core::ui_events::UiEvent::ConversationChanged { conversation_id: *topic.as_bytes() });
+            }
+            Ok::<_, bridge::AppError>((runtime.room_sender_session(), topic, authorized_peer))
+        }).await.map_err(db_error)?
+    };
+    let (session, topic, peer) = subscription?;
+    session.join_with_bootstrap(*topic.as_bytes(), vec![peer]).await.map_err(db_error)?;
 
     let durable = FriendRequestResponse {
         request_id: prepared.request_id,
@@ -1144,6 +1216,7 @@ pub fn run() {
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
                 let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
                 let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
+                restore_accepted_direct_conversations(&runtime).map_err(|error| anyhow::anyhow!("restore accepted direct conversations: {error}"))?;
                 { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
                 let mut receiver = runtime.subscribe_sequenced_ui_events();
                 let mut peer_updates = runtime.subscribe_peer_updates();
