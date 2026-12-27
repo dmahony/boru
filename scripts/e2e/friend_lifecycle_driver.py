@@ -350,6 +350,7 @@ class ReactLifecycleRun:
         return value
 
     def create_invitation(self, web: Any) -> str:
+        self.click_button(web, "Friends", prefix=True)
         self.click_button(web, "Create invitation")
         field = wait_until(
             lambda: next(iter(web.find_elements(self.By.CSS_SELECTOR, "input[aria-label='Generated peer invitation']")), False),
