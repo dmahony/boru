@@ -485,7 +485,19 @@ class ReactLifecycleRun:
         # Start DM using the accepted-friend UI and send a unique message.
         self.click_button(peer_a, "Friends", prefix=True)
         self.click_button(peer_a, "Refresh")
-        friend_row = wait_until(lambda: next((r for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row") if identity_b in r.text and self._button_in(r, "Message")), False), "accepted friend Message action", self.deadline, timeout=90)
+        try:
+            friend_row = wait_until(
+                lambda: next((r for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row") if identity_b in r.text and self._button_in(r, "Message")), False),
+                "accepted friend Message action",
+                self.deadline,
+                timeout=90,
+            )
+        except DriverError as exc:
+            try:
+                rendered = peer_a.find_element(self.By.TAG_NAME, "body").text
+            except Exception as diagnostic_exc:
+                rendered = f"diagnostic unavailable: {type(diagnostic_exc).__name__}: {diagnostic_exc}"
+            raise DriverError(f"{exc}; Friends panel={rendered[:3000]!r}") from exc
         self._button_in(friend_row, "Message").click()
         composer = wait_until(lambda: next(iter(peer_a.find_elements(self.By.CSS_SELECTOR, "input[aria-label='Message']")), False), "DM composer", self.deadline)
         message = f"lifecycle-{uuid.uuid4().hex}"
