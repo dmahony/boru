@@ -1198,6 +1198,11 @@ impl DesktopRuntime {
         self.peer_update_tx.subscribe()
     }
 
+    /// Read the persisted friends projection from SQLite.
+    pub fn friends_snapshot(&self) -> crate::friends::FriendsStore {
+        crate::friends::FriendsStore::load_from_sqlite(&self.storage, &self.data_dir)
+    }
+
     /// Read the persisted conversation catalog.
     pub fn conversations(&self) -> crate::conversations::ConversationStore {
         crate::conversations::ConversationStore::load_from_sqlite(&self.storage, &self.data_dir)

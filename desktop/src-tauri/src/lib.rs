@@ -746,22 +746,38 @@ pub(crate) fn contacts_inner(
     runtime: &DesktopRuntime,
 ) -> Result<Vec<ContactDto>, bridge::AppError> {
     let contacts = runtime.storage().list_contacts().map_err(db_error)?;
-    Ok(contacts
-        .into_iter()
-        .map(|contact| ContactDto {
-            id: contact
-                .user_id
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-            display_name: contact
-                .user_id
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+    let friends = runtime.friends_snapshot();
+    let blocked_ids: std::collections::HashSet<String> = friends
+        .iter()
+        .filter(|(_, record)| record.relationship == boru_core::friends::FriendRelationship::Blocked)
+        .filter_map(|(friend_id, _)| friend_id.parse_public_key().ok())
+        .map(|public_key| public_key.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect())
+        .collect();
+    let mut projected = std::collections::BTreeMap::new();
+    for contact in contacts {
+        let id = contact.user_id.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        if blocked_ids.contains(&id) {
+            continue;
+        }
+        projected.insert(id.clone(), ContactDto {
+            id: id.clone(),
+            display_name: id,
             status: ContactStatusDto::Accepted,
-        })
-        .collect())
+        });
+    }
+    for (friend_id, record) in friends.iter() {
+        if record.relationship != boru_core::friends::FriendRelationship::Friends {
+            continue;
+        }
+        let Ok(public_key) = friend_id.parse_public_key() else { continue };
+        let id = public_key.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        projected.entry(id.clone()).or_insert_with(|| ContactDto {
+            id: id.clone(),
+            display_name: record.label.clone().unwrap_or(id),
+            status: ContactStatusDto::Accepted,
+        });
+    }
+    Ok(projected.into_values().collect())
 }
 
 /// Network status projection used by `get_network_status`.
