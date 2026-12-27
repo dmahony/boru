@@ -505,7 +505,7 @@ class ReactLifecycleRun:
         wait_until(lambda: any(message in e.text for e in peer_a.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "local DM history", self.deadline)
         self.record("direct_message_started_and_sent")
         # A remote receipt is required; local send success alone is not delivery.
-        self.click_button(peer_b, "Chats")
+        self.click_button(peer_b, "Chats", prefix=True)
         remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if identity_a in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
         remote_room.click()
         wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "remote DM receipt on B", self.deadline, timeout=90)
