@@ -44,6 +44,21 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertEqual(target.parent.stat().st_mode & 0o777, 0o700)
 
+    def test_driver_logs_and_onboarding_screenshot_are_retained(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runtime = root / "runtime"
+            evidence = root / "evidence"
+            runtime.mkdir()
+            evidence.mkdir()
+            screenshot = runtime / "onboarding-timeout.png"
+            screenshot.write_bytes(b"png fixture")
+
+            retained = runner.retain_onboarding_screenshot(runtime, evidence)
+
+            self.assertEqual(Path(retained).read_bytes(), b"png fixture")
+            self.assertEqual(Path(retained).stat().st_mode & 0o777, 0o600)
+
     def test_relationship_parser_reads_rendered_profile_text(self):
         self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
         self.assertIsNone(runner.relationship_state("Peer\nConnection: online"))
@@ -83,6 +98,15 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 runner.bounded_timeout(value)
 
+    def test_webdriver_ports_are_ephemeral_and_unbound(self):
+        first = runner.free_loopback_port()
+        second = runner.free_loopback_port()
+        self.assertGreater(first, 0)
+        self.assertGreater(second, 0)
+        self.assertNotEqual(first, second)
+        self.assertTrue(runner.port_is_free(first))
+        self.assertTrue(runner.port_is_free(second))
+
     def test_driver_contracts_cover_full_lifecycle_and_restart(self):
         source = MODULE.read_text(encoding="utf-8").lower()
         for required in (
@@ -101,6 +125,9 @@ class FriendLifecycleDriverTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
+        self.assertIn("h1#identity-title", source)
+        self.assertIn("set_timeout(10)", source)
+        self.assertIn("free_loopback_port()", source)
 
 
     def test_driver_uses_shipped_react_controls_for_profile_and_relationship(self):

@@ -137,6 +137,13 @@ def port_is_free(port: int) -> bool:
         return False
 
 
+def free_loopback_port() -> int:
+    """Ask the kernel for a currently unused loopback port for this run."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
 def listener_pids(port: int) -> set[int]:
     ss = shutil.which("ss")
     if ss is None:
@@ -207,11 +214,13 @@ class ReactLifecycleRun:
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
             from selenium.webdriver.common.by import By
+            from selenium.webdriver.remote.remote_connection import RemoteConnection
         except ImportError as exc:
             raise DriverError("Selenium is required on the Linux WebDriver host") from exc
         self.webdriver = webdriver
         self.Options = Options
         self.By = By
+        RemoteConnection.set_timeout(10)
 
     def record(self, step: str, passed: bool = True) -> None:
         self.steps.append({"step": step, "passed": passed})
@@ -274,7 +283,8 @@ class ReactLifecycleRun:
                     process.kill()
                     process.wait(timeout=3)
             raise DriverError(f"could not establish ownership of {label} tauri-driver process group")
-        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "web": None})
+        self.sessions.append({"name": label, "port": port, "process": process,
+                              "pgid": identity[0], "start_ticks": identity[1], "web": None})
         wait_until(
             lambda: process.poll() is None and self._tcp_open(port),
             f"{label} tauri-driver readiness",
@@ -293,7 +303,8 @@ class ReactLifecycleRun:
         options.set_capability("browserName", "wry")
         options.set_capability("tauri:options", {"application": str(self.binary)})
         options.set_capability("timeouts", {"implicit": 0, "pageLoad": 30000, "script": 30000})
-        web = self.webdriver.Remote(command_executor=f"http://127.0.0.1:{port}", options=options)
+        endpoint = f"http://127.0.0.1:{port}"
+        web = self.webdriver.Remote(command_executor=endpoint, options=options)
         self.sessions[-1]["web"] = web
         self.create_identity(web)
         self.record(f"fresh_identity_created_{label.lower()}")
@@ -308,13 +319,22 @@ class ReactLifecycleRun:
             return False
 
     def create_identity(self, web: Any) -> None:
-        wait_until(
-            lambda: web.find_elements(self.By.XPATH, "//h1[normalize-space()='Welcome to Boru']")
-            or self._button(web, "Open profile"),
-            "fresh or existing profile onboarding",
-            self.deadline,
-            timeout=60,
-        )
+        try:
+            wait_until(
+                lambda: web.find_elements(self.By.CSS_SELECTOR, "h1#identity-title")
+                or self._button(web, "Open profile"),
+                "fresh or existing profile onboarding (h1#identity-title)",
+                self.deadline,
+                timeout=60,
+            )
+        except DriverError as exc:
+            # Keep the failure useful without recording profile fields or peer IDs.
+            try:
+                (self.runtime_root / "onboarding-timeout.png").write_bytes(web.get_screenshot_as_png())
+                title = web.execute_script("return document.querySelector('h1#identity-title')?.innerText || null")
+            except Exception as diagnostic_error:
+                title = f"diagnostic unavailable: {type(diagnostic_error).__name__}"
+            raise DriverError(f"{exc}; rendered onboarding title={title!r}") from exc
         if self._button(web, "Open profile"):
             self.click_button(web, "Open profile")
         else:
@@ -379,7 +399,9 @@ class ReactLifecycleRun:
         )
 
     def run(self) -> None:
-        ports = (4444, 4445)
+        ports = (free_loopback_port(), free_loopback_port())
+        while ports[1] == ports[0]:
+            ports = (ports[0], free_loopback_port())
         if shutil.which("ss") is None:
             raise DriverError("ss is required to verify WebDriver port ownership")
         if any(not port_is_free(port) for port in ports):
@@ -527,7 +549,7 @@ class ReactLifecycleRun:
                 complete = False
             if group_has_owned_process(pgid, start_ticks):
                 complete = False
-            if not port_is_free(4444 if session["name"] == "A" else 4445):
+            if not port_is_free(session["port"]):
                 complete = False
         return complete
 
@@ -545,6 +567,20 @@ def retain_driver_logs(runtime_root: Path, evidence_dir: Path) -> list[str]:
         os.chmod(destination, 0o600)
         retained.append(str(destination))
     return retained
+
+
+def retain_onboarding_screenshot(runtime_root: Path, evidence_dir: Path) -> str | None:
+    """Retain only the first-run onboarding capture, with private permissions."""
+    source = runtime_root / "onboarding-timeout.png"
+    if not source.is_file():
+        return None
+    destination_dir = evidence_dir / "diagnostics"
+    destination_dir.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(destination_dir, 0o700)
+    destination = destination_dir / "onboarding-timeout.png"
+    shutil.copy2(source, destination)
+    os.chmod(destination, 0o600)
+    return str(destination)
 
 
 def failure_details(exc: Exception) -> dict[str, str]:
@@ -611,6 +647,9 @@ def run_live(args: argparse.Namespace) -> int:
         cleanup_ok = lifecycle.cleanup() if lifecycle is not None else True
         try:
             evidence["driver_logs"] = retain_driver_logs(runtime_root, evidence_dir)
+            screenshot = retain_onboarding_screenshot(runtime_root, evidence_dir)
+            if screenshot is not None:
+                evidence["onboarding_screenshot"] = screenshot
         except OSError as exc:
             evidence["driver_logs_error"] = f"{type(exc).__name__}: {exc}"
             cleanup_ok = False
