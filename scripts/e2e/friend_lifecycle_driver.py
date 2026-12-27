@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 from typing import Any, Callable
 
@@ -531,6 +532,30 @@ class ReactLifecycleRun:
         return complete
 
 
+def retain_driver_logs(runtime_root: Path, evidence_dir: Path) -> list[str]:
+    """Copy tauri-driver output into the durable evidence directory."""
+    retained: list[str] = []
+    for source in sorted(runtime_root.glob("*/logs/tauri-driver.log")):
+        label = source.parents[1].name
+        destination_dir = evidence_dir / "driver-logs"
+        destination_dir.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(destination_dir, 0o700)
+        destination = destination_dir / f"{label}-tauri-driver.log"
+        shutil.copy2(source, destination)
+        os.chmod(destination, 0o600)
+        retained.append(str(destination))
+    return retained
+
+
+def failure_details(exc: Exception) -> dict[str, str]:
+    """Retain the concrete exception and traceback without changing its type."""
+    return {
+        "type": type(exc).__name__,
+        "message": str(exc),
+        "traceback": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+    }
+
+
 def run_live(args: argparse.Namespace) -> int:
     binary = args.boru_bin.expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -580,10 +605,15 @@ def run_live(args: argparse.Namespace) -> int:
         evidence["outcome"] = "passed"
     except Exception as exc:
         evidence["steps"] = lifecycle.steps if lifecycle is not None else []
-        evidence["failure"] = type(exc).__name__
+        evidence["failure"] = failure_details(exc)
         evidence["outcome"] = "failed"
     finally:
         cleanup_ok = lifecycle.cleanup() if lifecycle is not None else True
+        try:
+            evidence["driver_logs"] = retain_driver_logs(runtime_root, evidence_dir)
+        except OSError as exc:
+            evidence["driver_logs_error"] = f"{type(exc).__name__}: {exc}"
+            cleanup_ok = False
         if cleanup_ok:
             try:
                 shutil.rmtree(runtime_root)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 
 MODULE = Path(__file__).with_name("friend_lifecycle_driver.py")
@@ -14,6 +15,35 @@ spec.loader.exec_module(runner)
 
 
 class FriendLifecycleDriverTests(unittest.TestCase):
+    def test_failure_details_preserve_type_message_and_traceback(self):
+        try:
+            raise runner.DriverError("WebDriver handshake timed out")
+        except runner.DriverError as exc:
+            details = runner.failure_details(exc)
+        self.assertEqual(details["type"], "DriverError")
+        self.assertEqual(details["message"], "WebDriver handshake timed out")
+        self.assertIn("DriverError: WebDriver handshake timed out", details["traceback"])
+        self.assertIn("test_failure_details_preserve_type_message_and_traceback", details["traceback"])
+
+    def test_tauri_driver_log_is_retained_with_private_permissions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runtime = root / "runtime"
+            evidence = root / "evidence"
+            source = runtime / "a" / "logs" / "tauri-driver.log"
+            source.parent.mkdir(parents=True)
+            evidence.mkdir()
+            source.write_text("driver startup diagnostic\n", encoding="utf-8")
+
+            retained = runner.retain_driver_logs(runtime, evidence)
+
+            self.assertEqual(len(retained), 1)
+            target = Path(retained[0])
+            self.assertEqual(target.read_text(encoding="utf-8"), "driver startup diagnostic\n")
+            self.assertEqual(target.parent.name, "driver-logs")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(target.parent.stat().st_mode & 0o777, 0o700)
+
     def test_relationship_parser_reads_rendered_profile_text(self):
         self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
         self.assertIsNone(runner.relationship_state("Peer\nConnection: online"))
