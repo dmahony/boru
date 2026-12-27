@@ -230,11 +230,18 @@ class ReactLifecycleRun:
         return False
 
     def click_button(self, web: Any, name: str, *, prefix: bool = False) -> None:
-        button = wait_until(
-            lambda: self._button(web, name, prefix=prefix),
-            f"React button {name}",
-            self.deadline,
-        )
+        try:
+            button = wait_until(
+                lambda: self._button(web, name, prefix=prefix),
+                f"React button {name}",
+                self.deadline,
+            )
+        except DriverError as exc:
+            try:
+                rendered = web.find_element(self.By.TAG_NAME, "body").text
+            except Exception as diagnostic_exc:
+                rendered = f"diagnostic unavailable: {type(diagnostic_exc).__name__}: {diagnostic_exc}"
+            raise DriverError(f"{exc}; rendered body={rendered[:3000]!r}") from exc
         button.click()
 
     def _start_peer(self, label: str, port: int, native_port: int) -> Any:
