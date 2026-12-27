@@ -341,6 +341,130 @@ async fn pump_ingest_persist_failure_publishes_no_events() {
 }
 
 #[tokio::test]
+async fn start_direct_message_persists_accepted_conversation_for_open_room() {
+    let harness = common::Harness::new().await;
+    let peer = iroh::SecretKey::from_bytes(&[0xD1; 32]).public();
+    let request_id = {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir()).expect("load friend requests");
+        let id = requests.send_request(peer.to_string(), runtime.endpoint().id().to_string(), None).expect("seed incoming request").id;
+        requests.save().expect("save incoming request");
+        id
+    };
+    harness.invoke("accept_friend_request", serde_json::json!({"args":{"requestId":request_id}})).expect("accept peer relationship");
+    let topic = harness.invoke("start_direct_message", serde_json::json!({"request":{"peerId":peer.to_string()}})).expect("start accepted direct message").as_str().expect("topic string").to_owned();
+    let opened = harness.invoke("open_room", serde_json::json!({"conversationId":topic}));
+    assert!(opened.is_ok(), "newly started DM should open: {opened:?}");
+    let snapshot = harness.invoke("get_bootstrap", serde_json::json!({})).unwrap();
+    assert!(snapshot["direct_messages"].as_array().unwrap().iter().any(|dm| dm["id"] == topic), "started DM missing from snapshot: {snapshot}");
+}
+
+#[tokio::test]
+async fn direct_topic_join_bootstraps_to_the_authorized_friend() {
+    use std::str::FromStr;
+    let harness = common::Harness::new().await;
+    let peer = iroh::SecretKey::from_bytes(&[0xD2; 32]).public();
+    let request_id = {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir()).expect("load friend requests");
+        let id = requests.send_request(peer.to_string(), runtime.endpoint().id().to_string(), None).expect("seed incoming request").id;
+        requests.save().expect("save incoming request");
+        id
+    };
+    harness.invoke("accept_friend_request", serde_json::json!({"args":{"requestId":request_id}})).expect("accept peer relationship");
+    let topic_string = harness
+        .invoke("start_direct_message", serde_json::json!({"request":{"peerId":peer.to_string()}}))
+        .expect("start accepted direct message")
+        .as_str()
+        .expect("topic string")
+        .to_owned();
+    let topic = boru_core::proto::TopicId::from_str(&topic_string).expect("topic id");
+    let session = {
+        let runtime_guard = harness.runtime();
+        runtime_guard.as_ref().expect("runtime available").room_sender_session()
+    };
+    session.recorded_join_bootstrap().lock().unwrap().clear();
+
+    let opened = harness.invoke("open_room", serde_json::json!({"conversationId":topic_string}));
+    assert!(opened.is_ok(), "accepted direct room should open: {opened:?}");
+    let recorded = session.recorded_join_bootstrap();
+    let recorded = recorded.lock().unwrap();
+    let (_, bootstrap) = recorded
+        .iter()
+        .find(|(joined_topic, _)| *joined_topic == topic)
+        .expect("direct topic must be joined");
+    assert_eq!(bootstrap, &vec![peer], "direct join must bootstrap to the authorized friend only");
+}
+
+#[tokio::test]
+async fn direct_message_send_joins_with_authorized_friend_bootstrap_when_not_yet_open() {
+    use std::str::FromStr;
+    let harness = common::Harness::new().await;
+    let peer = iroh::SecretKey::from_bytes(&[0xD3; 32]).public();
+    let request_id = {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir()).expect("load friend requests");
+        let id = requests.send_request(peer.to_string(), runtime.endpoint().id().to_string(), None).expect("seed incoming request").id;
+        requests.save().expect("save incoming request");
+        id
+    };
+    harness.invoke("accept_friend_request", serde_json::json!({"args":{"requestId":request_id}})).expect("accept peer relationship");
+    let topic_string = harness
+        .invoke("start_direct_message", serde_json::json!({"request":{"peerId":peer.to_string()}}))
+        .expect("start accepted direct message")
+        .as_str()
+        .expect("topic string")
+        .to_owned();
+    let topic = boru_core::proto::TopicId::from_str(&topic_string).expect("topic id");
+    let session = {
+        let runtime_guard = harness.runtime();
+        runtime_guard.as_ref().expect("runtime available").room_sender_session()
+    };
+    session.recorded_join_bootstrap().lock().unwrap().clear();
+
+    let sent = harness.invoke(
+        "send_message",
+        serde_json::json!({"args":{"request":{"idempotencyKey":"dm-bootstrap-send-1","conversationId":topic.as_bytes(),"text":"hello friend","threadTarget":null}}}),
+    );
+    assert!(sent.is_ok(), "first DM send should succeed: {sent:?}");
+    let recorded = session.recorded_join_bootstrap();
+    let recorded = recorded.lock().unwrap();
+    let (_, bootstrap) = recorded
+        .iter()
+        .find(|(joined_topic, _)| *joined_topic == topic)
+        .expect("send must join the direct topic");
+    assert_eq!(bootstrap, &vec![peer], "send join must bootstrap to the authorized friend only");
+}
+
+#[tokio::test]
+async fn direct_topic_join_is_rejected_for_a_non_friend_conversation() {
+    use std::str::FromStr;
+    let harness = common::Harness::new().await;
+    let stranger = iroh::SecretKey::from_bytes(&[0xD4; 32]).public();
+    let (topic_string, session) = {
+        let runtime_guard = harness.runtime();
+        let runtime = runtime_guard.as_ref().expect("runtime available");
+        let local = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("local identity");
+        let topic = boru_core::contact::direct_topic(&local, &stranger);
+        let mut conversations = runtime.conversations();
+        conversations.upsert(boru_core::conversations::ConversationEntry::new(topic, stranger.to_string(), stranger.to_string()));
+        conversations.save_to_sqlite(runtime.storage()).expect("persist direct entry");
+        (topic.to_string(), runtime.room_sender_session())
+    };
+    session.recorded_join_bootstrap().lock().unwrap().clear();
+    let topic = boru_core::proto::TopicId::from_str(&topic_string).expect("topic id");
+    let opened = harness.invoke("open_room", serde_json::json!({"conversationId":topic_string}));
+    assert!(opened.is_err(), "direct room without a friend relationship must be rejected: {opened:?}");
+    assert!(
+        session.recorded_join_bootstrap().lock().unwrap().iter().all(|(joined_topic, _)| *joined_topic != topic),
+        "unauthorized direct topic must never be joined or bootstrapped"
+    );
+}
+
+#[tokio::test]
 async fn friend_lifecycle_commands_enforce_blocking_and_typed_errors() {
     let harness = common::Harness::new().await;
     let peer_id = iroh::SecretKey::from_bytes(&[0xC4; 32]).public().to_string();

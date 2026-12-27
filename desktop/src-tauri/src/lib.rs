@@ -98,7 +98,13 @@ async fn start_direct_message(state: State<'_, AppState>, request: PeerCommandRe
     with_runtime(state, move |runtime| {
         let (peer, relationship) = resolve_peer_command(runtime, &request.peer_id)?;
         authorize_direct_message(relationship)?;
-        Ok(boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer).to_string())
+        let topic = boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer);
+        let mut conversations = runtime.conversations();
+        if conversations.find(&topic).is_none() {
+            conversations.upsert(boru_core::conversations::ConversationEntry::new(topic, peer.to_string(), peer.to_string()));
+            conversations.save_to_sqlite(runtime.storage()).map_err(db_error)?;
+        }
+        Ok(topic.to_string())
     }).await
 }
 
@@ -698,6 +704,26 @@ async fn send_message(state: State<'_, AppState>, args: SendMessageArgs) -> Resu
     let admitted = tauri::async_runtime::spawn_blocking(move || {
         let guard = runtime.lock().map_err(db_error)?;
         let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+        let topic = boru_core::proto::TopicId::from_bytes(conversation_id);
+        let local_id = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes())
+            .expect("endpoint identity is a public key");
+        // Direct conversations carry the authorized friend as gossip bootstrap;
+        // group rooms (and anything not in the snapshot) keep the existing rules.
+        let mut bootstrap = Vec::new();
+        if let Some(entry) = runtime
+            .conversations()
+            .find(&topic)
+            .filter(|entry| entry.kind == boru_core::conversations::ConversationKind::Direct)
+        {
+            let (peer, relationship) = resolve_peer_command(runtime, &entry.peer_id)?;
+            authorize_direct_message(relationship)?;
+            if boru_core::contact::direct_topic(&local_id, &peer) != topic {
+                return Err(bridge::AppError::Conflict);
+            }
+            bootstrap.push(peer);
+        } else if !runtime.get_app_snapshot().rooms.iter().any(|room| room.id == topic.to_string()) {
+            return Err(bridge::AppError::NotFound { entity: "conversation".into(), id: topic.to_string() });
+        }
         let prepared = match runtime.application_commands().send_message(boru_core::application_commands::SendMessage { idempotency_key: admit_key, conversation_id, text: request.text, thread_target: request.thread_target }) {
             boru_core::application_commands::CommandOutcome::Applied(value) => value,
             boru_core::application_commands::CommandOutcome::Rejected(error) => return Err(match error.code {
@@ -706,15 +732,15 @@ async fn send_message(state: State<'_, AppState>, args: SendMessageArgs) -> Resu
                 boru_core::application_commands::CommandErrorCode::Unavailable => bridge::AppError::Internal(error.message.into()),
             }),
         };
-        Ok((prepared, runtime.room_sender_session()))
+        Ok((prepared, runtime.room_sender_session(), bootstrap))
     }).await;
-    let (prepared, session) = match admitted {
+    let (prepared, session, bootstrap) = match admitted {
         Ok(Ok(value)) => value,
         Ok(Err(error)) => { release_key(); return Err(error); }
         Err(error) => { release_key(); return Err(db_error(error)); }
     };
     let hash = prepared.message_hash;
-    if session.broadcast(conversation_id, prepared.encoded.to_vec()).await.is_err() {
+    if session.broadcast_with_bootstrap(conversation_id, prepared.encoded.to_vec(), bootstrap).await.is_err() {
         release_key();
         return Err(bridge::AppError::Internal("room broadcast failed".into()));
     }
@@ -859,10 +885,21 @@ fn load_messages_page(
         .iter()
         .any(|room| room.id == conversation_id)
     {
+        let conversations = runtime.conversations();
+        if let Some(entry) = conversations.find(&topic).filter(|entry| entry.kind == boru_core::conversations::ConversationKind::Direct) {
+            let (peer, relationship) = resolve_peer_command(runtime, &entry.peer_id)?;
+            authorize_direct_message(relationship)?;
+            if boru_core::contact::direct_topic(&iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).expect("endpoint identity is a public key"), &peer) == topic {
+                // Authorized direct conversation; history is empty or comes from MessageStore.
+            } else {
+                return Err(bridge::AppError::Conflict);
+            }
+        } else {
         return Err(bridge::AppError::NotFound {
             entity: "conversation".into(),
             id: conversation_id.to_owned(),
         });
+        }
     }
     let before = cursor
         .map(|cursor| {

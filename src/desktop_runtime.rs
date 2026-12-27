@@ -86,6 +86,10 @@ pub struct DesktopRuntime {
     >,
     #[cfg(any(test, feature = "test-seam"))]
     broadcast_recorder: std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>>,
+    /// Test seam: bootstrap peers supplied on each first topic join.
+    #[cfg(any(test, feature = "test-seam"))]
+    join_bootstrap_recorder:
+        std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<iroh::EndpointId>)>>>,
     room_pumps: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, tokio::task::JoinHandle<()>>>,
     >,
@@ -207,6 +211,9 @@ pub struct RoomSenderSession {
     >,
     #[cfg(any(test, feature = "test-seam"))]
     broadcast_recorder: std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<u8>)>>>,
+    #[cfg(any(test, feature = "test-seam"))]
+    join_bootstrap_recorder:
+        std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<iroh::EndpointId>)>>>,
     pumps: std::sync::Arc<
         tokio::sync::Mutex<std::collections::HashMap<crate::TopicId, tokio::task::JoinHandle<()>>>,
     >,
@@ -244,11 +251,31 @@ impl RoomEventPublisher {
 impl RoomSenderSession {
     /// Subscribe to a room once, retain the sender, and keep the receiver in a pump.
     pub async fn join(&self, conversation_id: [u8; 32]) -> Result<()> {
+        self.join_with_bootstrap(conversation_id, Vec::new()).await
+    }
+
+    /// Subscribe to a room once with the authorized bootstrap peers for it.
+    ///
+    /// For a direct conversation the caller supplies the accepted friend's
+    /// endpoint id (after the normal friend-authorization checks). Iroh's
+    /// configured address lookups resolve that identity to endpoints and the
+    /// gossip join dials it as a neighbour; an empty list joins with no
+    /// bootstrap and cannot establish neighbours on its own.
+    pub async fn join_with_bootstrap(
+        &self,
+        conversation_id: [u8; 32],
+        bootstrap: Vec<iroh::EndpointId>,
+    ) -> Result<()> {
         let topic = crate::TopicId::from_bytes(conversation_id);
         if self.senders.lock().await.contains_key(&topic) {
             return Ok(());
         }
-        let (sender, receiver) = self.gossip.subscribe(topic, Vec::new()).await?.split();
+        #[cfg(any(test, feature = "test-seam"))]
+        self.join_bootstrap_recorder
+            .lock()
+            .expect("join bootstrap recorder poisoned")
+            .push((topic, bootstrap.clone()));
+        let (sender, receiver) = self.gossip.subscribe(topic, bootstrap).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
         // One pump per topic, spawned with a child token so runtime shutdown
@@ -273,7 +300,19 @@ impl RoomSenderSession {
 
     /// Broadcast encoded protocol bytes to a room, joining it when needed.
     pub async fn broadcast(&self, conversation_id: [u8; 32], encoded: Vec<u8>) -> Result<()> {
-        self.join(conversation_id).await?;
+        self.broadcast_with_bootstrap(conversation_id, encoded, Vec::new())
+            .await
+    }
+
+    /// Broadcast encoded protocol bytes, joining the room with bootstrap peers
+    /// when it has not been joined yet.
+    pub async fn broadcast_with_bootstrap(
+        &self,
+        conversation_id: [u8; 32],
+        encoded: Vec<u8>,
+        bootstrap: Vec<iroh::EndpointId>,
+    ) -> Result<()> {
+        self.join_with_bootstrap(conversation_id, bootstrap).await?;
         let topic = crate::TopicId::from_bytes(conversation_id);
         let sender = {
             let senders = self.senders.lock().await;
@@ -306,6 +345,14 @@ impl RoomSenderSession {
             .lock()
             .expect("broadcast recorder poisoned")
             .clear();
+    }
+
+    /// Clone the shared test recorder of first-join bootstrap peers per topic.
+    #[cfg(any(test, feature = "test-seam"))]
+    pub fn recorded_join_bootstrap(
+        &self,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<(crate::TopicId, Vec<iroh::EndpointId>)>>> {
+        self.join_bootstrap_recorder.clone()
     }
 
     /// Feed one room frame through the exact path the room pump uses.
@@ -844,6 +891,8 @@ impl DesktopRuntime {
             )),
             #[cfg(any(test, feature = "test-seam"))]
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            #[cfg(any(test, feature = "test-seam"))]
+            join_bootstrap_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
@@ -1067,6 +1116,8 @@ impl DesktopRuntime {
             )),
             #[cfg(any(test, feature = "test-seam"))]
             broadcast_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            #[cfg(any(test, feature = "test-seam"))]
+            join_bootstrap_recorder: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             room_pumps: Default::default(),
             room_members: Default::default(),
             storage,
@@ -1160,6 +1211,8 @@ impl DesktopRuntime {
             senders: self.room_senders.clone(),
             #[cfg(any(test, feature = "test-seam"))]
             broadcast_recorder: self.broadcast_recorder.clone(),
+            #[cfg(any(test, feature = "test-seam"))]
+            join_bootstrap_recorder: self.join_bootstrap_recorder.clone(),
             pumps: self.room_pumps.clone(),
             members: self.room_members.clone(),
             peer_update_tx: self.peer_update_tx.clone(),
