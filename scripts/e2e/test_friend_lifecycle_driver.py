@@ -87,6 +87,60 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             self.assertEqual(Path(retained).read_bytes(), b"png fixture")
             self.assertEqual(Path(retained).stat().st_mode & 0o777, 0o600)
 
+    def test_cleanup_uses_owned_process_and_port_state_after_webdriver_quit_error(self):
+        run = runner.ReactLifecycleRun.__new__(runner.ReactLifecycleRun)
+        web = Mock()
+        web.quit.side_effect = RuntimeError("WebDriver connection closed")
+        process = Mock()
+        process.wait.return_value = 0
+        run.sessions = [{
+            "name": "A",
+            "port": 12345,
+            "process": process,
+            "pgid": 12345,
+            "start_ticks": 456,
+            "web": web,
+        }]
+
+        with (
+            unittest.mock.patch.object(runner, "group_has_owned_process", side_effect=[True, False, False]),
+            unittest.mock.patch.object(runner, "group_wait", return_value=True),
+            unittest.mock.patch.object(runner, "port_is_free", return_value=True),
+            unittest.mock.patch.object(runner.os, "killpg"),
+        ):
+            self.assertTrue(run.cleanup())
+
+        self.assertEqual(run.cleanup_diagnostics[0]["webdriver_quit"], "raised")
+        self.assertEqual(run.cleanup_diagnostics[0]["webdriver_quit_error_type"], "RuntimeError")
+        self.assertFalse(run.cleanup_diagnostics[0]["owned_group_alive"])
+        self.assertTrue(run.cleanup_diagnostics[0]["port_free"])
+
+    def test_cleanup_fails_when_owned_process_and_port_remain(self):
+        run = runner.ReactLifecycleRun.__new__(runner.ReactLifecycleRun)
+        web = Mock()
+        process = Mock()
+        process.wait.side_effect = runner.subprocess.TimeoutExpired("tauri-driver", 1)
+        run.sessions = [{
+            "name": "A",
+            "port": 12345,
+            "process": process,
+            "pgid": 12345,
+            "start_ticks": 456,
+            "web": web,
+        }]
+
+        with (
+            unittest.mock.patch.object(runner, "group_has_owned_process", side_effect=[True, True, True]),
+            unittest.mock.patch.object(runner, "group_wait", side_effect=[False, False]),
+            unittest.mock.patch.object(runner, "port_is_free", return_value=False),
+            unittest.mock.patch.object(runner.os, "killpg"),
+        ):
+            self.assertFalse(run.cleanup())
+
+        self.assertFalse(run.cleanup_diagnostics[0]["process_reaped"])
+        self.assertTrue(run.cleanup_diagnostics[0]["owned_group_alive"])
+        self.assertFalse(run.cleanup_diagnostics[0]["port_free"])
+
     def test_relationship_parser_reads_rendered_profile_text(self):
         self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
         self.assertIsNone(runner.relationship_state("Peer\nConnection: online"))

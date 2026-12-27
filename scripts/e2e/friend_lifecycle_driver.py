@@ -218,6 +218,7 @@ class ReactLifecycleRun:
         self.deadline = deadline
         self.sessions: list[dict[str, Any]] = []
         self.steps: list[dict[str, Any]] = []
+        self.cleanup_diagnostics: list[dict[str, Any]] = []
         try:
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
@@ -541,14 +542,19 @@ class ReactLifecycleRun:
 
     def cleanup(self) -> bool:
         complete = True
+        diagnostics: list[dict[str, Any]] = []
         for session in reversed(self.sessions):
+            item: dict[str, Any] = {"name": session["name"], "port": session["port"]}
             web = session.get("web")
             if web is not None:
                 try:
                     web.quit()
-                except Exception:
-                    complete = False
-        for session in reversed(self.sessions):
+                    item["webdriver_quit"] = "returned"
+                except Exception as exc:
+                    item["webdriver_quit"] = "raised"
+                    item["webdriver_quit_error_type"] = type(exc).__name__
+            else:
+                item["webdriver_quit"] = "not_created"
             process = session["process"]
             pgid, start_ticks = session["pgid"], session["start_ticks"]
             if group_has_owned_process(pgid, start_ticks):
@@ -556,21 +562,36 @@ class ReactLifecycleRun:
                     os.killpg(pgid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-                group_wait(pgid, start_ticks, 8)
+                except OSError as exc:
+                    item["sigterm_error_type"] = type(exc).__name__
+                item["stopped_after_sigterm"] = group_wait(pgid, start_ticks, 8)
+            else:
+                item["stopped_after_sigterm"] = True
             if group_has_owned_process(pgid, start_ticks):
                 try:
                     os.killpg(pgid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                group_wait(pgid, start_ticks, 3)
+                except OSError as exc:
+                    item["sigkill_error_type"] = type(exc).__name__
+                item["stopped_after_sigkill"] = group_wait(pgid, start_ticks, 3)
+            else:
+                item["stopped_after_sigkill"] = True
             try:
                 process.wait(timeout=1)
+                item["process_reaped"] = True
             except subprocess.TimeoutExpired:
+                item["process_reaped"] = False
+                item["process_wait_error_type"] = "TimeoutExpired"
+            except OSError as exc:
+                item["process_reaped"] = False
+                item["process_wait_error_type"] = type(exc).__name__
+            item["owned_group_alive"] = group_has_owned_process(pgid, start_ticks)
+            item["port_free"] = port_is_free(session["port"])
+            if not item["process_reaped"] or item["owned_group_alive"] or not item["port_free"]:
                 complete = False
-            if group_has_owned_process(pgid, start_ticks):
-                complete = False
-            if not port_is_free(session["port"]):
-                complete = False
+            diagnostics.append(item)
+        self.cleanup_diagnostics = diagnostics
         return complete
 
 
@@ -665,7 +686,14 @@ def run_live(args: argparse.Namespace) -> int:
         evidence["failure"] = failure_details(exc)
         evidence["outcome"] = "failed"
     finally:
-        cleanup_ok = lifecycle.cleanup() if lifecycle is not None else True
+        cleanup_ok = True
+        if lifecycle is not None:
+            try:
+                cleanup_ok = lifecycle.cleanup()
+            except Exception as exc:
+                cleanup_ok = False
+                evidence["cleanup_error"] = failure_details(exc)
+            evidence["cleanup_diagnostics"] = lifecycle.cleanup_diagnostics
         try:
             evidence["driver_logs"] = retain_driver_logs(runtime_root, evidence_dir)
             screenshot = retain_onboarding_screenshot(runtime_root, evidence_dir)
@@ -695,7 +723,7 @@ def run_live(args: argparse.Namespace) -> int:
         evidence["duration_seconds"] = round(time.monotonic() - started, 3)
         if not cleanup_ok:
             evidence["outcome"] = "failed"
-            evidence["failure"] = "owned process cleanup did not complete"
+            evidence["cleanup_failure"] = "owned process cleanup did not complete"
         result_path = evidence_dir / "result.json"
         temporary_path = evidence_dir / ".result.json.tmp"
         temporary_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
