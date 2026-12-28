@@ -873,3 +873,69 @@ async fn accept_invitation_rejects_invalid_self_and_blocked_input() {
         .expect_err("blocked peer must be rejected");
     assert!(blocked_error.contains("BLOCKED_PEER"), "got {blocked_error}");
 }
+
+#[tokio::test]
+async fn accepted_direct_message_is_persisted_and_visible_before_open_and_after_restart() {
+    let mut harness = common::Harness::new().await;
+    let peer_secret = iroh::SecretKey::from_bytes(&[0xE1; 32]);
+    let peer = peer_secret.public();
+    let request_id = {
+        let guard = harness.runtime();
+        let runtime = guard.as_ref().expect("runtime available");
+        let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir())
+            .expect("load friend requests");
+        let id = requests
+            .send_request(peer.to_string(), runtime.endpoint().id().to_string(), None)
+            .expect("seed incoming request")
+            .id;
+        requests.save().expect("save incoming request");
+        id
+    };
+    harness
+        .invoke("accept_friend_request", serde_json::json!({"args":{"requestId":request_id}}))
+        .expect("accept the peer before receiving its DM");
+
+    let (topic, session, store) = {
+        let guard = harness.runtime();
+        let runtime = guard.as_ref().expect("runtime available");
+        let local = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).unwrap();
+        let topic = boru_core::contact::direct_topic(&local, &peer);
+        (
+            topic,
+            runtime.room_sender_session(),
+            runtime.message_store(),
+        )
+    };
+    let body = "recipient received before opening chat";
+    let frame = boru_core::chat_core::SignedMessage::sign_and_encode(
+        &peer_secret,
+        &boru_core::chat_core::Message::Message { text: body.into() },
+    )
+    .expect("sign peer message");
+    let before = store.count_messages_for_topic(topic.as_bytes()).expect("count initial rows");
+    assert!(session.ingest_room_frame_for_test(*topic.as_bytes(), &frame).expect("ingest inbound DM"));
+
+    // Do not call open_room: the untouched recipient-side projection and history
+    // query must already expose the newly persisted conversation/message.
+    let bootstrap = harness.invoke("get_bootstrap", serde_json::json!({})).expect("bootstrap snapshot");
+    assert!(bootstrap["direct_messages"].as_array().unwrap().iter().any(|dm| dm["id"] == topic.to_string()));
+    let page = harness.invoke("get_messages_page", serde_json::json!({
+        "conversationId": topic.to_string(), "cursor": null, "limit": 50, "requestId": "dm-before-open"
+    })).expect("page before opening conversation");
+    assert!(page["items"].as_array().unwrap().iter().any(|item| item["body"] == body), "message not visible before opening: {page}");
+    let hash = blake3::hash(&frame);
+    let persisted = store.find_message_by_hash(hash.as_bytes()).unwrap().expect("recipient SQLite row");
+    assert_eq!(persisted.body, body);
+    assert_eq!(store.count_messages_for_topic(topic.as_bytes()).unwrap(), before + 1);
+
+    assert!(!session.ingest_room_frame_for_test(*topic.as_bytes(), &frame).unwrap(), "duplicate frame rejected");
+    assert_eq!(store.count_messages_for_topic(topic.as_bytes()).unwrap(), before + 1);
+    drop(store);
+    drop(session);
+    harness.restart().await;
+
+    let page = harness.invoke("get_messages_page", serde_json::json!({
+        "conversationId": topic.to_string(), "cursor": null, "limit": 50, "requestId": "dm-after-restart"
+    })).expect("history after restart");
+    assert!(page["items"].as_array().unwrap().iter().any(|item| item["body"] == body), "inbound DM absent after restart: {page}");
+}
