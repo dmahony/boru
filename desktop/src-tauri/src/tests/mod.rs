@@ -369,12 +369,31 @@ async fn accepting_friend_persists_and_subscribes_direct_conversation_without_op
     assert!(recorded.iter().any(|(joined, bootstrap)| *joined == topic && bootstrap == &vec![peer]), "acceptance must subscribe to the canonical topic with only the friend as bootstrap: {recorded:?}");
 }
 
+struct AbortForwardersOnDrop(Vec<tauri::async_runtime::JoinHandle<()>>);
+
+impl Drop for AbortForwardersOnDrop {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
 #[tokio::test]
 async fn received_friend_acceptance_materializes_and_subscribes_without_opening_it() {
     let harness = common::Harness::new().await;
     let peer_secret = iroh::SecretKey::from_bytes(&[0xD3; 32]);
     let peer = peer_secret.public();
     let runtime_state = harness.runtime_state();
+    let event_receivers = {
+        let guard = runtime_state.lock().expect("runtime lock");
+        let runtime = guard.as_ref().expect("runtime available");
+        super::subscribe_runtime_event_receivers(runtime)
+    };
+    let _forwarders = AbortForwardersOnDrop(super::spawn_runtime_event_forwarders(
+        harness.app_handle(),
+        event_receivers,
+    ));
     {
         let guard = runtime_state.lock().expect("runtime lock");
         let runtime = guard.as_ref().expect("runtime available");
@@ -404,24 +423,10 @@ async fn received_friend_acceptance_materializes_and_subscribes_without_opening_
             .expect("apply received friend acceptance"),
             boru_core::contact_control::ContactControlResult::Applied
         );
+        runtime
+            .publish_ui_event(boru_core::ui_events::UiEvent::FriendsListChanged)
+            .expect("publish received friend acceptance event");
     }
-
-    let event_runtime = runtime_state.clone();
-    tokio::task::spawn_blocking(move || {
-        let guard = event_runtime.lock().expect("runtime lock");
-        let runtime = guard.as_ref().expect("runtime available");
-        super::reconcile_runtime_event(
-            runtime,
-            &boru_core::ui_events::UiEvent::FriendsListChanged,
-        )
-        .expect("reconcile received friend acceptance");
-    })
-    .await
-    .expect("reconciliation worker completes");
-
-    let snapshot = harness
-        .invoke("get_bootstrap", serde_json::json!({}))
-        .expect("load recipient bootstrap");
     let topic = {
         let guard = harness.runtime();
         let runtime = guard.as_ref().expect("runtime available");
@@ -430,6 +435,31 @@ async fn received_friend_acceptance_materializes_and_subscribes_without_opening_
             &peer,
         )
     };
+    let (session, store) = {
+        let guard = harness.runtime();
+        let runtime = guard.as_ref().expect("runtime available");
+        (runtime.room_sender_session(), runtime.message_store())
+    };
+    let recorder = session.recorded_join_bootstrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let joined = recorder
+                .lock()
+                .expect("join recorder lock")
+                .iter()
+                .any(|(joined, bootstrap)| *joined == topic && bootstrap == &vec![peer]);
+            if joined {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("received acceptance event must trigger recipient subscription");
+
+    let snapshot = harness
+        .invoke("get_bootstrap", serde_json::json!({}))
+        .expect("load recipient bootstrap");
     assert!(
         snapshot["direct_messages"]
             .as_array()
@@ -438,17 +468,49 @@ async fn received_friend_acceptance_materializes_and_subscribes_without_opening_
             .any(|conversation| conversation["id"] == topic.to_string()),
         "received acceptance must materialize the recipient DM before it is opened"
     );
-    let session = {
-        let guard = harness.runtime();
-        guard.as_ref().expect("runtime available").room_sender_session()
-    };
-    let recorded = session.recorded_join_bootstrap();
-    let recorded = recorded.lock().expect("join recorder lock");
+
+    let body = "recipient received before opening chat";
+    let frame = boru_core::chat_core::SignedMessage::sign_and_encode(
+        &peer_secret,
+        &boru_core::chat_core::Message::Message { text: body.into() },
+    )
+    .expect("sign inbound peer message");
+    let before = store
+        .count_messages_for_topic(topic.as_bytes())
+        .expect("count initial recipient rows");
     assert!(
-        recorded
+        session
+            .ingest_room_frame_for_test(*topic.as_bytes(), &frame)
+            .expect("ingest inbound DM through the room pump path")
+    );
+    let page = harness
+        .invoke(
+            "get_messages_page",
+            serde_json::json!({
+                "conversationId": topic.to_string(),
+                "cursor": null,
+                "limit": 50,
+                "requestId": "received-acceptance-before-open",
+            }),
+        )
+        .expect("query recipient history before opening the conversation");
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
             .iter()
-            .any(|(joined, bootstrap)| *joined == topic && bootstrap == &vec![peer]),
-        "received acceptance must join the canonical recipient topic with only the accepted friend as bootstrap"
+            .any(|item| item["body"] == body),
+        "signed inbound message must be visible before opening the conversation"
+    );
+    let hash = blake3::hash(&frame);
+    let persisted = store
+        .find_message_by_hash(hash.as_bytes())
+        .expect("find recipient message row")
+        .expect("signed inbound message persisted in SQLite");
+    assert_eq!(persisted.body, body);
+    assert_eq!(
+        store.count_messages_for_topic(topic.as_bytes()).unwrap(),
+        before + 1
     );
 }
 

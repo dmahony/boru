@@ -124,6 +124,121 @@ fn reconcile_runtime_event(
     Ok(())
 }
 
+pub(crate) struct RuntimeEventReceivers {
+    ui_events: tokio::sync::broadcast::Receiver<SequencedUiEvent>,
+    peer_updates: tokio::sync::broadcast::Receiver<boru_core::desktop_runtime::PeerUpdate>,
+    discovery_updates: Option<tokio::sync::broadcast::Receiver<boru_core::discovery_service::PeerUpdate>>,
+}
+
+pub(crate) fn subscribe_runtime_event_receivers(runtime: &DesktopRuntime) -> RuntimeEventReceivers {
+    RuntimeEventReceivers {
+        ui_events: runtime.subscribe_sequenced_ui_events(),
+        peer_updates: runtime.subscribe_peer_updates(),
+        discovery_updates: runtime.subscribe_discovery_updates(),
+    }
+}
+
+pub(crate) fn spawn_runtime_event_forwarders<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    receivers: RuntimeEventReceivers,
+) -> Vec<tauri::async_runtime::JoinHandle<()>> {
+    let RuntimeEventReceivers {
+        mut ui_events,
+        mut peer_updates,
+        discovery_updates,
+    } = receivers;
+    let mut tasks = Vec::with_capacity(3);
+    let peer_handle = handle.clone();
+    let projection_store = handle.state::<AppState>().peer_projections.clone();
+    tasks.push(tauri::async_runtime::spawn(async move {
+        loop {
+            match peer_updates.recv().await {
+                Ok(update) => {
+                    let peer_id = update.peer_id.to_string();
+                    let now_ms = update.last_seen;
+                    if let Ok(mut projections) = projection_store.lock() {
+                        if let Ok(snapshot) = projections.connectivity_update(
+                            &peer_id,
+                            update.status == boru_core::desktop_runtime::PeerStatus::Online,
+                            now_ms,
+                        ) {
+                            let _ = peer_handle.emit(PEER_PROJECTION_EVENT, snapshot);
+                        }
+                    }
+                    let _ = peer_handle.emit(PEER_UPDATE_EVENT, update);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }));
+    if let Some(mut discovery_updates) = discovery_updates {
+        let discovery_handle = handle.clone();
+        let discovery_store = handle.state::<AppState>().peer_projections.clone();
+        tasks.push(tauri::async_runtime::spawn(async move {
+            loop {
+                match discovery_updates.recv().await {
+                    Ok(update) => {
+                        use boru_core::discovery_presence_projection::DiscoveryEvent;
+                        use boru_core::discovery_service::PeerUpdate as RuntimeDiscoveryUpdate;
+                        let event = match update {
+                            RuntimeDiscoveryUpdate::Seen { node_id, source } => {
+                                let source = boru_core::discovery_presence_projection::discovery_source(source);
+                                let peer_id = node_id.to_string();
+                                if let Ok(mut projections) = discovery_store.lock() {
+                                    let _ = projections.discovered(&peer_id, source.clone(), unix_ms());
+                                }
+                                DiscoveryEvent::Seen { node_id: peer_id, source }
+                            }
+                            RuntimeDiscoveryUpdate::Advertised { node_id, advertised } => {
+                                DiscoveryEvent::Advertised {
+                                    node_id: node_id.to_string(),
+                                    advertised: advertised.to_string(),
+                                }
+                            }
+                            RuntimeDiscoveryUpdate::Expired { node_id } => {
+                                DiscoveryEvent::Expired { node_id: node_id.to_string() }
+                            }
+                        };
+                        let _ = discovery_handle.emit(DISCOVERY_EVENT, event);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }));
+    }
+    tasks.push(tauri::async_runtime::spawn(async move {
+        loop {
+            match ui_events.recv().await {
+                Ok(event) => {
+                    if matches!(&event.event, boru_core::ui_events::UiEvent::FriendsListChanged) {
+                        let runtime_state = handle.state::<AppState>().runtime.clone();
+                        match tauri::async_runtime::spawn_blocking(move || {
+                            let guard = runtime_state.lock().map_err(db_error)?;
+                            let runtime = guard
+                                .as_ref()
+                                .ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+                            reconcile_runtime_event(runtime, &boru_core::ui_events::UiEvent::FriendsListChanged)
+                        })
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            _ => eprintln!("Boru: failed to restore accepted direct conversations after friend update"),
+                        }
+                    }
+                    let _ = handle.emit(UI_EVENT, envelope(&event));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let _ = handle.emit("boru://resnapshot-required", ());
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }));
+    tasks
+}
+
 fn resolve_peer_command(runtime: &DesktopRuntime, peer_id: &str) -> Result<(iroh::PublicKey, boru_core::friends::FriendRelationship), bridge::AppError> {
     let peer = iroh::PublicKey::from_str(peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "invalid public key".into() })?;
     if peer.as_bytes() == runtime.endpoint().id().as_bytes() { return Err(bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "cannot target the local identity".into() }); }
@@ -1220,88 +1335,18 @@ pub fn run() {
             let runtime_state = app.state::<AppState>().runtime.clone();
             *app.state::<AppState>().data_dir.lock().map_err(|_| anyhow::anyhow!("UI preferences path lock poisoned"))? = Some(data_dir.clone());
             let state = app.state::<AppState>();
-            app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone(), tunnel_service: state.tunnel_service.clone(), whisper_handle: state.whisper_handle.clone(), whisper_events_rx: state.whisper_events_rx.clone(), runtime_handles: state.runtime_handles.clone() });
+            let event_handle = app.handle().clone();
+            app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone(), runtime_event_forwarder: Arc::new(move |receivers| { let _ = spawn_runtime_event_forwarders(event_handle.clone(), receivers); }), tunnel_service: state.tunnel_service.clone(), whisper_handle: state.whisper_handle.clone(), whisper_events_rx: state.whisper_events_rx.clone(), runtime_handles: state.runtime_handles.clone() });
             if identity::probe(&data_dir).map_err(|error| anyhow::anyhow!("identity startup probe failed: {error}"))? == StartupState::Existing {
                 let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
                 let key = iroh::SecretKey::from_str(raw.trim()).map_err(|_| anyhow::anyhow!("invalid existing identity"))?;
                 let config = DesktopRuntimeConfig { data_dir, secret_key: Some(key), relay_mode: iroh::RelayMode::Default, bind_port: 0, enable_mdns: true, enable_dht: true, publish_direct_addresses: false };
                 let (runtime, handles) = tauri::async_runtime::block_on(DesktopRuntime::start_from_config(config)).map_err(|error| anyhow::anyhow!("start Boru runtime: {error:#}"))?;
+                let event_receivers = subscribe_runtime_event_receivers(&runtime);
                 restore_accepted_direct_conversations(&runtime).map_err(|error| anyhow::anyhow!("restore accepted direct conversations: {error}"))?;
                 { let state = app.state::<AppState>(); *state.tunnel_service.lock().map_err(|_| anyhow::anyhow!("tunnel state lock poisoned"))? = Some(handles.tunnel_service.clone()); *state.whisper_handle.lock().map_err(|_| anyhow::anyhow!("whisper state lock poisoned"))? = Some(handles.whisper_handle.clone()); *state.whisper_events_rx.lock().map_err(|_| anyhow::anyhow!("whisper receiver state lock poisoned"))? = Some(handles.whisper_events_rx.clone()); *state.runtime_handles.lock().map_err(|_| anyhow::anyhow!("runtime handles lock poisoned"))? = Some(handles); }
-                let mut receiver = runtime.subscribe_sequenced_ui_events();
-                let mut peer_updates = runtime.subscribe_peer_updates();
-                let discovery_updates = runtime.subscribe_discovery_updates();
                 *runtime_state.lock().map_err(|_| anyhow::anyhow!("Boru runtime state lock poisoned"))? = Some(runtime);
-                let peer_handle = app.handle().clone();
-                let projection_store = app.state::<AppState>().peer_projections.clone();
-                tauri::async_runtime::spawn(async move {
-                    loop {
-                        match peer_updates.recv().await {
-                            Ok(update) => {
-                                let peer_id = update.peer_id.to_string();
-                                let now_ms = update.last_seen;
-                                if let Ok(mut projections) = projection_store.lock() {
-                                    if let Ok(snapshot) = projections.connectivity_update(&peer_id, update.status == boru_core::desktop_runtime::PeerStatus::Online, now_ms) {
-                                        let _ = peer_handle.emit(PEER_PROJECTION_EVENT, snapshot);
-                                    }
-                                }
-                                let _ = peer_handle.emit(PEER_UPDATE_EVENT, update);
-                            }
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                        }
-                    }
-                });
-                if let Some(mut discovery_updates) = discovery_updates {
-                    let discovery_handle = app.handle().clone();
-                    let discovery_store = app.state::<AppState>().peer_projections.clone();
-                    tauri::async_runtime::spawn(async move {
-                        loop {
-                            match discovery_updates.recv().await {
-                                Ok(update) => {
-                                    use boru_core::discovery_presence_projection::DiscoveryEvent;
-                                    use boru_core::discovery_service::PeerUpdate as RuntimeDiscoveryUpdate;
-                                    let event = match update {
-                                        RuntimeDiscoveryUpdate::Seen { node_id, source } => {
-                                            let source = boru_core::discovery_presence_projection::discovery_source(source);
-                                            let peer_id = node_id.to_string();
-                                            if let Ok(mut projections) = discovery_store.lock() {
-                                                let _ = projections.discovered(&peer_id, source.clone(), unix_ms());
-                                            }
-                                            DiscoveryEvent::Seen { node_id: peer_id, source }
-                                        }
-                                        RuntimeDiscoveryUpdate::Advertised { node_id, advertised } => DiscoveryEvent::Advertised { node_id: node_id.to_string(), advertised: advertised.to_string() },
-                                        RuntimeDiscoveryUpdate::Expired { node_id } => DiscoveryEvent::Expired { node_id: node_id.to_string() },
-                                    };
-                                    let _ = discovery_handle.emit(DISCOVERY_EVENT, event);
-                                }
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                            }
-                        }
-                    });
-                }
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    loop { match receiver.recv().await {
-                        Ok(event) => {
-                            if matches!(&event.event, boru_core::ui_events::UiEvent::FriendsListChanged) {
-                                let runtime_state = handle.state::<AppState>().runtime.clone();
-                                match tauri::async_runtime::spawn_blocking(move || {
-                                    let guard = runtime_state.lock().map_err(db_error)?;
-                                    let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
-                                    reconcile_runtime_event(runtime, &boru_core::ui_events::UiEvent::FriendsListChanged)
-                                }).await {
-                                    Ok(Ok(())) => {}
-                                    _ => eprintln!("Boru: failed to restore accepted direct conversations after friend update"),
-                                }
-                            }
-                            let _ = handle.emit(UI_EVENT, envelope(&event));
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = handle.emit("boru://resnapshot-required", ()); }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }}
-                });
+                let _ = spawn_runtime_event_forwarders(app.handle().clone(), event_receivers);
             }
             restore_window_geometry(app)?;
             Ok(())

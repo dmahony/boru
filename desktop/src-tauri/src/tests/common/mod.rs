@@ -4,6 +4,7 @@ use serde_json::Value;
 /// One isolated mock app and database-backed runtime per test.
 pub(crate) struct Harness {
     _fixture: test_fixture::TestApp,
+    app_handle: tauri::AppHandle<tauri::test::MockRuntime>,
     window: tauri::WebviewWindow<tauri::test::MockRuntime>,
 }
 
@@ -29,7 +30,7 @@ impl Harness {
         let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .expect("build mock webview");
-        Self { _fixture: fixture, window }
+        Self { _fixture: fixture, app_handle: app.handle().clone(), window }
     }
 
     /// Restart the fixture runtime while retaining the shared test state.
@@ -48,6 +49,10 @@ impl Harness {
         &self,
     ) -> std::sync::Arc<std::sync::Mutex<Option<boru_core::desktop_runtime::DesktopRuntime>>> {
         self._fixture.state.runtime.clone()
+    }
+
+    pub(crate) fn app_handle(&self) -> tauri::AppHandle<tauri::test::MockRuntime> {
+        self.app_handle.clone()
     }
 
     pub(crate) fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
