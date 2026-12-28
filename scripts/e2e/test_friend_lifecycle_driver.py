@@ -208,6 +208,8 @@ class FriendLifecycleDriverTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue(runner.port_is_free(first))
         self.assertTrue(runner.port_is_free(second))
+        self.assertNotIn(first, runner.PROTECTED_PORTS)
+        self.assertNotIn(second, runner.PROTECTED_PORTS)
 
     def test_driver_contracts_cover_full_lifecycle_and_restart(self):
         source = MODULE.read_text(encoding="utf-8").lower()

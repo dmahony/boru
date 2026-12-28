@@ -28,6 +28,7 @@ from typing import Any, Callable
 MIN_RUN_TIMEOUT_SECONDS = 60
 MAX_RUN_TIMEOUT_SECONDS = 900
 GIT_SHA_LENGTHS = {40, 64}
+PROTECTED_PORTS = frozenset({1420})
 
 
 class DriverError(RuntimeError):
@@ -137,9 +138,13 @@ def create_private_directory(path: Path) -> None:
 
 
 def free_tcp_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
+    for _ in range(32):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        if port not in PROTECTED_PORTS:
+            return port
+    raise DriverError("could not allocate a WebDriver port outside the protected-port set")
 
 
 def port_is_free(port: int) -> bool:
