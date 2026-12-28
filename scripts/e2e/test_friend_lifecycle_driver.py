@@ -211,6 +211,20 @@ class FriendLifecycleDriverTests(unittest.TestCase):
         self.assertNotIn(first, runner.PROTECTED_PORTS)
         self.assertNotIn(second, runner.PROTECTED_PORTS)
 
+    def test_live_evidence_records_owned_process_and_artifact_mapping(self):
+        source = MODULE.read_text(encoding="utf-8")
+        for required in (
+            '"process_mapping"',
+            '"pid"',
+            '"process_group"',
+            '"webdriver_port"',
+            '"native_port"',
+            '"data_root"',
+            '"executable_sha256"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+
     def test_driver_contracts_cover_full_lifecycle_and_restart(self):
         source = MODULE.read_text(encoding="utf-8").lower()
         for required in (

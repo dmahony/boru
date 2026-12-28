@@ -223,11 +223,13 @@ def group_wait(pgid: int, group_start_ticks: int, timeout: float) -> bool:
 
 
 class ReactLifecycleRun:
-    def __init__(self, binary: Path, runtime_root: Path, deadline: float):
+    def __init__(self, binary: Path, runtime_root: Path, deadline: float, binary_sha256: str):
         self.binary = binary
         self.runtime_root = runtime_root
         self.deadline = deadline
+        self.binary_sha256 = binary_sha256
         self.sessions: list[dict[str, Any]] = []
+        self.process_mapping: list[dict[str, Any]] = []
         self.steps: list[dict[str, Any]] = []
         self.cleanup_diagnostics: list[dict[str, Any]] = []
         try:
@@ -311,6 +313,17 @@ class ReactLifecycleRun:
                     process.kill()
                     process.wait(timeout=3)
             raise DriverError(f"could not establish ownership of {label} tauri-driver process group")
+        self.process_mapping.append({
+            "label": label,
+            "pid": process.pid,
+            "process_group": identity[0],
+            "process_start_ticks": identity[1],
+            "webdriver_port": port,
+            "native_port": native_port,
+            "data_root": str(profile / "data"),
+            "executable_path": str(self.binary),
+            "executable_sha256": self.binary_sha256,
+        })
         self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "port": port, "native_port": native_port, "web": None})
         wait_until(
             lambda: process.poll() is None and self._tcp_open(port),
@@ -709,7 +722,7 @@ def run_live(args: argparse.Namespace) -> int:
     lifecycle: ReactLifecycleRun | None = None
     started = time.monotonic()
     try:
-        lifecycle = ReactLifecycleRun(binary, runtime_root, deadline)
+        lifecycle = ReactLifecycleRun(binary, runtime_root, deadline, binary_sha)
         lifecycle.run()
         evidence["steps"] = lifecycle.steps
         evidence["outcome"] = "passed"
@@ -726,6 +739,7 @@ def run_live(args: argparse.Namespace) -> int:
                 cleanup_ok = False
                 evidence["cleanup_error"] = failure_details(exc)
             evidence["cleanup_diagnostics"] = lifecycle.cleanup_diagnostics
+            evidence["process_mapping"] = lifecycle.process_mapping
         try:
             evidence["driver_logs"] = retain_driver_logs(runtime_root, evidence_dir)
             screenshot = retain_onboarding_screenshot(runtime_root, evidence_dir)
