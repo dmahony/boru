@@ -370,6 +370,89 @@ async fn accepting_friend_persists_and_subscribes_direct_conversation_without_op
 }
 
 #[tokio::test]
+async fn received_friend_acceptance_materializes_and_subscribes_without_opening_it() {
+    let harness = common::Harness::new().await;
+    let peer_secret = iroh::SecretKey::from_bytes(&[0xD3; 32]);
+    let peer = peer_secret.public();
+    let runtime_state = harness.runtime_state();
+    {
+        let guard = runtime_state.lock().expect("runtime lock");
+        let runtime = guard.as_ref().expect("runtime available");
+        let mut requests = boru_core::friend_request::FriendRequestStore::load(runtime.data_dir())
+            .expect("load outgoing requests");
+        requests
+            .send_request(
+                runtime.endpoint().id().to_string(),
+                peer.to_string(),
+                None,
+            )
+            .expect("seed pending outgoing request");
+        requests.save().expect("persist pending outgoing request");
+        let accepted = boru_core::contact::SignedContactMessage::sign(
+            &peer_secret,
+            &boru_core::contact::ContactAction::FriendRequestAccepted,
+        )
+        .expect("sign friend acceptance");
+        assert_eq!(
+            boru_core::contact_control::apply_received_control(
+                runtime.storage(),
+                runtime.data_dir(),
+                runtime.endpoint().id(),
+                peer,
+                &accepted,
+            )
+            .expect("apply received friend acceptance"),
+            boru_core::contact_control::ContactControlResult::Applied
+        );
+    }
+
+    let event_runtime = runtime_state.clone();
+    tokio::task::spawn_blocking(move || {
+        let guard = event_runtime.lock().expect("runtime lock");
+        let runtime = guard.as_ref().expect("runtime available");
+        super::reconcile_runtime_event(
+            runtime,
+            &boru_core::ui_events::UiEvent::FriendsListChanged,
+        )
+        .expect("reconcile received friend acceptance");
+    })
+    .await
+    .expect("reconciliation worker completes");
+
+    let snapshot = harness
+        .invoke("get_bootstrap", serde_json::json!({}))
+        .expect("load recipient bootstrap");
+    let topic = {
+        let guard = harness.runtime();
+        let runtime = guard.as_ref().expect("runtime available");
+        boru_core::contact::direct_topic(
+            &iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes()).unwrap(),
+            &peer,
+        )
+    };
+    assert!(
+        snapshot["direct_messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|conversation| conversation["id"] == topic.to_string()),
+        "received acceptance must materialize the recipient DM before it is opened"
+    );
+    let session = {
+        let guard = harness.runtime();
+        guard.as_ref().expect("runtime available").room_sender_session()
+    };
+    let recorded = session.recorded_join_bootstrap();
+    let recorded = recorded.lock().expect("join recorder lock");
+    assert!(
+        recorded
+            .iter()
+            .any(|(joined, bootstrap)| *joined == topic && bootstrap == &vec![peer]),
+        "received acceptance must join the canonical recipient topic with only the accepted friend as bootstrap"
+    );
+}
+
+#[tokio::test]
 async fn start_direct_message_persists_accepted_conversation_for_open_room() {
     let harness = common::Harness::new().await;
     let peer = iroh::SecretKey::from_bytes(&[0xD1; 32]).public();

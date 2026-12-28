@@ -44,6 +44,12 @@ impl Harness {
         self._fixture.runtime()
     }
 
+    pub(crate) fn runtime_state(
+        &self,
+    ) -> std::sync::Arc<std::sync::Mutex<Option<boru_core::desktop_runtime::DesktopRuntime>>> {
+        self._fixture.state.runtime.clone()
+    }
+
     pub(crate) fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
         self.invoke_raw(command, tauri::ipc::InvokeBody::Json(args))
     }

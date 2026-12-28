@@ -114,6 +114,16 @@ fn restore_accepted_direct_conversations(runtime: &DesktopRuntime) -> Result<(),
     })
 }
 
+fn reconcile_runtime_event(
+    runtime: &DesktopRuntime,
+    event: &boru_core::ui_events::UiEvent,
+) -> Result<(), bridge::AppError> {
+    if matches!(event, boru_core::ui_events::UiEvent::FriendsListChanged) {
+        restore_accepted_direct_conversations(runtime)?;
+    }
+    Ok(())
+}
+
 fn resolve_peer_command(runtime: &DesktopRuntime, peer_id: &str) -> Result<(iroh::PublicKey, boru_core::friends::FriendRelationship), bridge::AppError> {
     let peer = iroh::PublicKey::from_str(peer_id).map_err(|_| bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "invalid public key".into() })?;
     if peer.as_bytes() == runtime.endpoint().id().as_bytes() { return Err(bridge::AppError::InvalidParam { field: "peer_id".into(), reason: "cannot target the local identity".into() }); }
@@ -1274,7 +1284,20 @@ pub fn run() {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     loop { match receiver.recv().await {
-                        Ok(event) => { let _ = handle.emit(UI_EVENT, envelope(&event)); }
+                        Ok(event) => {
+                            if matches!(&event.event, boru_core::ui_events::UiEvent::FriendsListChanged) {
+                                let runtime_state = handle.state::<AppState>().runtime.clone();
+                                match tauri::async_runtime::spawn_blocking(move || {
+                                    let guard = runtime_state.lock().map_err(db_error)?;
+                                    let runtime = guard.as_ref().ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
+                                    reconcile_runtime_event(runtime, &boru_core::ui_events::UiEvent::FriendsListChanged)
+                                }).await {
+                                    Ok(Ok(())) => {}
+                                    _ => eprintln!("Boru: failed to restore accepted direct conversations after friend update"),
+                                }
+                            }
+                            let _ = handle.emit(UI_EVENT, envelope(&event));
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = handle.emit("boru://resnapshot-required", ()); }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }}
