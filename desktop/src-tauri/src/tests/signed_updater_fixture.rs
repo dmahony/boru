@@ -80,13 +80,21 @@ fn server(
     let worker = thread::spawn(move || {
         while !thread_stop.load(Ordering::Relaxed) {
             match listener.accept() {
-                Ok((mut stream, _)) => serve_request(
-                    &mut stream,
-                    &manifest,
-                    &archive,
-                    &thread_manifest_requests,
-                    &thread_archive_requests,
-                ),
+                Ok((mut stream, _)) => {
+                    stream
+                        .set_nonblocking(false)
+                        .expect("blocking accepted loopback stream");
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .expect("bounded loopback read");
+                    serve_request(
+                        &mut stream,
+                        &manifest,
+                        &archive,
+                        &thread_manifest_requests,
+                        &thread_archive_requests,
+                    );
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10))
                 }
@@ -238,7 +246,7 @@ fn outer_launcher_stages_signed_loopback_update() {
             }
         }
     }
-    let journal = data_dir.join("update-activation.json");
+    let journal = data_dir.join("activation").join("update-activation.json");
     assert!(
         journal.is_file(),
         "staging journal missing; launcher status={status}"
@@ -312,7 +320,7 @@ fn assert_rejected_update(
     );
 
     let journal: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(data_dir.join("update-activation.json"))
+        &std::fs::read(data_dir.join("activation").join("update-activation.json"))
             .expect("launcher activation journal exists"),
     )
     .expect("launcher activation journal parses");
