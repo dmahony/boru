@@ -34,6 +34,14 @@ class DriverError(RuntimeError):
     """A bounded UI assertion failed; messages must not contain peer data."""
 
 
+def create_webdriver_session(webdriver: Any, remote_connection: Any, endpoint: str, options: Any) -> Any:
+    remote_connection.set_timeout(60)
+    try:
+        return webdriver.Remote(command_executor=endpoint, options=options)
+    finally:
+        remote_connection.set_timeout(10)
+
+
 def bounded_timeout(value: int) -> int:
     if not MIN_RUN_TIMEOUT_SECONDS <= value <= MAX_RUN_TIMEOUT_SECONDS:
         raise ValueError(
@@ -128,6 +136,12 @@ def create_private_directory(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
+def free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
 def port_is_free(port: int) -> bool:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -135,6 +149,13 @@ def port_is_free(port: int) -> bool:
         return True
     except OSError:
         return False
+
+
+def free_loopback_port() -> int:
+    """Ask the kernel for a currently unused loopback port for this run."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
 
 
 def listener_pids(port: int) -> set[int]:
@@ -203,15 +224,18 @@ class ReactLifecycleRun:
         self.deadline = deadline
         self.sessions: list[dict[str, Any]] = []
         self.steps: list[dict[str, Any]] = []
+        self.cleanup_diagnostics: list[dict[str, Any]] = []
         try:
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
             from selenium.webdriver.common.by import By
+            from selenium.webdriver.remote.remote_connection import RemoteConnection
         except ImportError as exc:
             raise DriverError("Selenium is required on the Linux WebDriver host") from exc
         self.webdriver = webdriver
         self.Options = Options
         self.By = By
+        RemoteConnection.set_timeout(10)
 
     def record(self, step: str, passed: bool = True) -> None:
         self.steps.append({"step": step, "passed": passed})
@@ -219,25 +243,33 @@ class ReactLifecycleRun:
     def _button(self, web: Any, name: str, *, prefix: bool = False) -> Any:
         for button in web.find_elements(self.By.TAG_NAME, "button"):
             label = button.text.strip()
-            if (label.startswith(name) if prefix else label == name) and button.is_enabled():
+            if (name in label if prefix else label == name) and button.is_enabled():
                 return button
         return False
 
     def click_button(self, web: Any, name: str, *, prefix: bool = False) -> None:
-        button = wait_until(
-            lambda: self._button(web, name, prefix=prefix),
-            f"React button {name}",
-            self.deadline,
-        )
+        try:
+            button = wait_until(
+                lambda: self._button(web, name, prefix=prefix),
+                f"React button {name}",
+                self.deadline,
+            )
+        except DriverError as exc:
+            try:
+                rendered = web.find_element(self.By.TAG_NAME, "body").text
+            except Exception as diagnostic_exc:
+                rendered = f"diagnostic unavailable: {type(diagnostic_exc).__name__}: {diagnostic_exc}"
+            raise DriverError(f"{exc}; rendered body={rendered[:3000]!r}") from exc
         button.click()
 
-    def _start_peer(self, label: str, port: int) -> Any:
+    def _start_peer(self, label: str, port: int, native_port: int) -> Any:
         profile = self.runtime_root / label.lower()
         for directory in ("home", "data", "config", "cache", "state", "runtime", "tmp", "logs"):
             (profile / directory).mkdir(parents=True, exist_ok=True, mode=0o700)
             os.chmod(profile / directory, 0o700)
         env = os.environ.copy()
         env.update({
+            "BORU_DESKTOP_LOG": str(profile / "logs" / "desktop.log"),
             "HOME": str(profile / "home"),
             "XDG_DATA_HOME": str(profile / "data"),
             "XDG_CONFIG_HOME": str(profile / "config"),
@@ -254,7 +286,7 @@ class ReactLifecycleRun:
         log = (profile / "logs" / "tauri-driver.log").open("wb")
         try:
             process = subprocess.Popen(
-                [tauri_driver, "--native-driver", native_driver, "--port", str(port)],
+                [tauri_driver, "--native-driver", native_driver, "--port", str(port), "--native-port", str(native_port)],
                 cwd=profile,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -274,7 +306,7 @@ class ReactLifecycleRun:
                     process.kill()
                     process.wait(timeout=3)
             raise DriverError(f"could not establish ownership of {label} tauri-driver process group")
-        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "web": None})
+        self.sessions.append({"name": label, "process": process, "pgid": identity[0], "start_ticks": identity[1], "port": port, "native_port": native_port, "web": None})
         wait_until(
             lambda: process.poll() is None and self._tcp_open(port),
             f"{label} tauri-driver readiness",
@@ -293,7 +325,10 @@ class ReactLifecycleRun:
         options.set_capability("browserName", "wry")
         options.set_capability("tauri:options", {"application": str(self.binary)})
         options.set_capability("timeouts", {"implicit": 0, "pageLoad": 30000, "script": 30000})
-        web = self.webdriver.Remote(command_executor=f"http://127.0.0.1:{port}", options=options)
+        endpoint = f"http://127.0.0.1:{port}"
+        from selenium.webdriver.remote.remote_connection import RemoteConnection
+
+        web = create_webdriver_session(self.webdriver, RemoteConnection, endpoint, options)
         self.sessions[-1]["web"] = web
         self.create_identity(web)
         self.record(f"fresh_identity_created_{label.lower()}")
@@ -308,22 +343,38 @@ class ReactLifecycleRun:
             return False
 
     def create_identity(self, web: Any) -> None:
-        wait_until(
-            lambda: web.find_elements(self.By.XPATH, "//h1[normalize-space()='Welcome to Boru']")
-            or self._button(web, "Open profile"),
-            "fresh or existing profile onboarding",
-            self.deadline,
-            timeout=60,
-        )
+        try:
+            wait_until(
+                lambda: web.find_elements(self.By.CSS_SELECTOR, "h1#identity-title")
+                or self._button(web, "Open profile"),
+                "fresh or existing profile onboarding (h1#identity-title)",
+                self.deadline,
+                timeout=60,
+            )
+        except DriverError as exc:
+            # Keep the failure useful without recording profile fields or peer IDs.
+            try:
+                (self.runtime_root / "onboarding-timeout.png").write_bytes(web.get_screenshot_as_png())
+                title = web.execute_script("return document.querySelector('h1#identity-title')?.innerText || null")
+            except Exception as diagnostic_error:
+                title = f"diagnostic unavailable: {type(diagnostic_error).__name__}"
+            raise DriverError(f"{exc}; rendered onboarding title={title!r}") from exc
         if self._button(web, "Open profile"):
             self.click_button(web, "Open profile")
         else:
             self.click_button(web, "Create profile")
             self.click_button(web, "Confirm and create")
-        wait_until(lambda: self._button(web, "People"), "opened profile workspace", self.deadline, timeout=90)
+        try:
+            wait_until(lambda: self._button(web, "People", prefix=True), "opened profile workspace", self.deadline, timeout=90)
+        except DriverError as exc:
+            try:
+                rendered = web.find_element(self.By.TAG_NAME, "body").text
+            except Exception as diagnostic_exc:
+                rendered = f"diagnostic unavailable: {type(diagnostic_exc).__name__}: {diagnostic_exc}"
+            raise DriverError(f"{exc}; rendered body={rendered[:4000]!r}") from exc
 
     def own_profile_id(self, web: Any) -> str:
-        self.click_button(web, "People")
+        self.click_button(web, "People", prefix=True)
         self.click_button(web, "My profile")
         element = wait_until(
             lambda: next(iter(web.find_elements(self.By.CSS_SELECTOR, ".profile-card small")), False),
@@ -336,6 +387,7 @@ class ReactLifecycleRun:
         return value
 
     def create_invitation(self, web: Any) -> str:
+        self.click_button(web, "My profile")
         self.click_button(web, "Create invitation")
         field = wait_until(
             lambda: next(iter(web.find_elements(self.By.CSS_SELECTOR, "input[aria-label='Generated peer invitation']")), False),
@@ -379,13 +431,15 @@ class ReactLifecycleRun:
         )
 
     def run(self) -> None:
-        ports = (4444, 4445)
+        ports = tuple(dict.fromkeys(free_tcp_port() for _ in range(4)))
+        while len(ports) < 4:
+            ports = tuple(dict.fromkeys((*ports, free_tcp_port())))
         if shutil.which("ss") is None:
             raise DriverError("ss is required to verify WebDriver port ownership")
         if any(not port_is_free(port) for port in ports):
-            raise DriverError("WebDriver port 4444 or 4445 is occupied; refusing to attach or launch")
-        peer_a = self._start_peer("A", ports[0])
-        peer_b = self._start_peer("B", ports[1])
+            raise DriverError("a selected ephemeral WebDriver port is occupied; refusing to attach or launch")
+        peer_a = self._start_peer("A", ports[0], ports[1])
+        peer_b = self._start_peer("B", ports[2], ports[3])
         identity_a, identity_b = self.own_profile_id(peer_a), self.own_profile_id(peer_b)
         if identity_a == identity_b:
             raise DriverError("two disposable profiles rendered the same identity")
@@ -430,7 +484,20 @@ class ReactLifecycleRun:
 
         # Start DM using the accepted-friend UI and send a unique message.
         self.click_button(peer_a, "Friends", prefix=True)
-        friend_row = wait_until(lambda: next((r for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row") if identity_b in r.text and self._button_in(r, "Message")), False), "accepted friend Message action", self.deadline)
+        self.click_button(peer_a, "Refresh")
+        try:
+            friend_row = wait_until(
+                lambda: next((r for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row") if identity_b in r.text and self._button_in(r, "Message")), False),
+                "accepted friend Message action",
+                self.deadline,
+                timeout=90,
+            )
+        except DriverError as exc:
+            try:
+                rendered = peer_a.find_element(self.By.TAG_NAME, "body").text
+            except Exception as diagnostic_exc:
+                rendered = f"diagnostic unavailable: {type(diagnostic_exc).__name__}: {diagnostic_exc}"
+            raise DriverError(f"{exc}; Friends panel={rendered[:3000]!r}") from exc
         self._button_in(friend_row, "Message").click()
         composer = wait_until(lambda: next(iter(peer_a.find_elements(self.By.CSS_SELECTOR, "input[aria-label='Message']")), False), "DM composer", self.deadline)
         message = f"lifecycle-{uuid.uuid4().hex}"
@@ -438,13 +505,13 @@ class ReactLifecycleRun:
         wait_until(lambda: any(message in e.text for e in peer_a.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "local DM history", self.deadline)
         self.record("direct_message_started_and_sent")
         # A remote receipt is required; local send success alone is not delivery.
-        self.click_button(peer_b, "Chats")
+        self.click_button(peer_b, "Chats", prefix=True)
         remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if identity_a in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
         remote_room.click()
         wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "remote DM receipt on B", self.deadline, timeout=90)
         self.record("remote_peer_rendered_dm_receipt")
 
-        self.click_button(peer_a, "People")
+        self.click_button(peer_a, "People", prefix=True)
         friend_row = wait_until(lambda: next((r for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row") if identity_b in r.text and self._button_in(r, "Block")), False), "friend Block action", self.deadline)
         self._button_in(friend_row, "Block").click()
         wait_until(lambda: not any(identity_b in r.text for r in peer_a.find_elements(self.By.CSS_SELECTOR, "article.peer-row")), "blocked friend removed from accepted list", self.deadline)
@@ -458,8 +525,8 @@ class ReactLifecycleRun:
             raise DriverError("JavaScript-originated request bypass did not receive BLOCKED_PEER")
         self.record("javascript_bypass_rejected_with_blocked_peer")
 
-        peer_a = self.restart_peer("A", 4444)
-        self.click_button(peer_a, "People")
+        peer_a = self.restart_peer("A")
+        self.click_button(peer_a, "People", prefix=True)
         self.click_button(peer_a, "My profile")
         saved_name = wait_until(lambda: next(iter(peer_a.find_elements(self.By.CSS_SELECTOR, ".profile-card h3")), False), "persisted profile after reopen", self.deadline)
         if saved_name.text.strip() != name:
@@ -477,8 +544,10 @@ class ReactLifecycleRun:
         wait_until(lambda: any(message in e.text for e in peer_a.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "persisted DM history after reopen", self.deadline)
         self.record("dm_history_persisted_after_restart")
 
-    def restart_peer(self, label: str, port: int) -> Any:
+    def restart_peer(self, label: str) -> Any:
         session = next(item for item in self.sessions if item["name"] == label)
+        port = session["port"]
+        native_port = session["native_port"]
         web = session.get("web")
         if web is not None:
             web.quit()
@@ -490,23 +559,28 @@ class ReactLifecycleRun:
                 if not group_wait(pgid, ticks, 3):
                     raise DriverError(f"{label} process group did not stop for restart")
         self.sessions.remove(session)
-        if not port_is_free(port):
-            raise DriverError(f"{label} WebDriver port remained occupied before restart")
-        return self._start_peer(label, port)
+        if not port_is_free(port) or not port_is_free(native_port):
+            raise DriverError(f"{label} WebDriver ports remained occupied before restart")
+        return self._start_peer(label, port, native_port)
 
     def _button_in(self, element: Any, name: str) -> Any:
         return next((button for button in element.find_elements(self.By.TAG_NAME, "button") if button.text.strip() == name and button.is_enabled()), False)
 
     def cleanup(self) -> bool:
         complete = True
+        diagnostics: list[dict[str, Any]] = []
         for session in reversed(self.sessions):
+            item: dict[str, Any] = {"name": session["name"], "port": session["port"]}
             web = session.get("web")
             if web is not None:
                 try:
                     web.quit()
-                except Exception:
-                    complete = False
-        for session in reversed(self.sessions):
+                    item["webdriver_quit"] = "returned"
+                except Exception as exc:
+                    item["webdriver_quit"] = "raised"
+                    item["webdriver_quit_error_type"] = type(exc).__name__
+            else:
+                item["webdriver_quit"] = "not_created"
             process = session["process"]
             pgid, start_ticks = session["pgid"], session["start_ticks"]
             if group_has_owned_process(pgid, start_ticks):
@@ -514,37 +588,68 @@ class ReactLifecycleRun:
                     os.killpg(pgid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-                group_wait(pgid, start_ticks, 8)
+                except OSError as exc:
+                    item["sigterm_error_type"] = type(exc).__name__
+                item["stopped_after_sigterm"] = group_wait(pgid, start_ticks, 8)
+            else:
+                item["stopped_after_sigterm"] = True
             if group_has_owned_process(pgid, start_ticks):
                 try:
                     os.killpg(pgid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                group_wait(pgid, start_ticks, 3)
+                except OSError as exc:
+                    item["sigkill_error_type"] = type(exc).__name__
+                item["stopped_after_sigkill"] = group_wait(pgid, start_ticks, 3)
+            else:
+                item["stopped_after_sigkill"] = True
             try:
                 process.wait(timeout=1)
+                item["process_reaped"] = True
             except subprocess.TimeoutExpired:
+                item["process_reaped"] = False
+                item["process_wait_error_type"] = "TimeoutExpired"
+            except OSError as exc:
+                item["process_reaped"] = False
+                item["process_wait_error_type"] = type(exc).__name__
+            item["owned_group_alive"] = group_has_owned_process(pgid, start_ticks)
+            item["port_free"] = port_is_free(session["port"])
+            item["native_port_free"] = port_is_free(session["native_port"])
+            if not item["process_reaped"] or item["owned_group_alive"] or not item["port_free"] or not item["native_port_free"]:
                 complete = False
-            if group_has_owned_process(pgid, start_ticks):
-                complete = False
-            if not port_is_free(4444 if session["name"] == "A" else 4445):
-                complete = False
+            diagnostics.append(item)
+        self.cleanup_diagnostics = diagnostics
         return complete
 
 
 def retain_driver_logs(runtime_root: Path, evidence_dir: Path) -> list[str]:
     """Copy tauri-driver output into the durable evidence directory."""
     retained: list[str] = []
-    for source in sorted(runtime_root.glob("*/logs/tauri-driver.log")):
+    for source in sorted(runtime_root.glob("*/logs/*.log")):
         label = source.parents[1].name
         destination_dir = evidence_dir / "driver-logs"
         destination_dir.mkdir(mode=0o700, exist_ok=True)
         os.chmod(destination_dir, 0o700)
-        destination = destination_dir / f"{label}-tauri-driver.log"
+        destination = destination_dir / f"{label}-{source.name}"
         shutil.copy2(source, destination)
         os.chmod(destination, 0o600)
         retained.append(str(destination))
     return retained
+
+
+def retain_onboarding_screenshot(runtime_root: Path, evidence_dir: Path) -> str | None:
+    """Retain private screenshots captured at onboarding/workspace transitions."""
+    candidates = ("onboarding-timeout.png", "workspace-timeout.png")
+    source = next((runtime_root / name for name in candidates if (runtime_root / name).is_file()), None)
+    if source is None:
+        return None
+    destination_dir = evidence_dir / "diagnostics"
+    destination_dir.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(destination_dir, 0o700)
+    destination = destination_dir / source.name
+    shutil.copy2(source, destination)
+    os.chmod(destination, 0o600)
+    return str(destination)
 
 
 def failure_details(exc: Exception) -> dict[str, str]:
@@ -608,9 +713,19 @@ def run_live(args: argparse.Namespace) -> int:
         evidence["failure"] = failure_details(exc)
         evidence["outcome"] = "failed"
     finally:
-        cleanup_ok = lifecycle.cleanup() if lifecycle is not None else True
+        cleanup_ok = True
+        if lifecycle is not None:
+            try:
+                cleanup_ok = lifecycle.cleanup()
+            except Exception as exc:
+                cleanup_ok = False
+                evidence["cleanup_error"] = failure_details(exc)
+            evidence["cleanup_diagnostics"] = lifecycle.cleanup_diagnostics
         try:
             evidence["driver_logs"] = retain_driver_logs(runtime_root, evidence_dir)
+            screenshot = retain_onboarding_screenshot(runtime_root, evidence_dir)
+            if screenshot is not None:
+                evidence["onboarding_screenshot"] = screenshot
         except OSError as exc:
             evidence["driver_logs_error"] = f"{type(exc).__name__}: {exc}"
             cleanup_ok = False
@@ -635,7 +750,7 @@ def run_live(args: argparse.Namespace) -> int:
         evidence["duration_seconds"] = round(time.monotonic() - started, 3)
         if not cleanup_ok:
             evidence["outcome"] = "failed"
-            evidence["failure"] = "owned process cleanup did not complete"
+            evidence["cleanup_failure"] = "owned process cleanup did not complete"
         result_path = evidence_dir / "result.json"
         temporary_path = evidence_dir / ".result.json.tmp"
         temporary_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")

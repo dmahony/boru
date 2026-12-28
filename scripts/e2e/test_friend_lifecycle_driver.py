@@ -5,6 +5,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 MODULE = Path(__file__).with_name("friend_lifecycle_driver.py")
 spec = importlib.util.spec_from_file_location("friend_lifecycle_driver", MODULE)
@@ -15,6 +16,33 @@ spec.loader.exec_module(runner)
 
 
 class FriendLifecycleDriverTests(unittest.TestCase):
+    def test_webdriver_session_uses_startup_timeout_then_restores_command_timeout(self):
+        remote_connection = Mock()
+        web = object()
+        webdriver = Mock()
+        webdriver.Remote.return_value = web
+
+        result = runner.create_webdriver_session(webdriver, remote_connection, "http://127.0.0.1:1234", object())
+
+        self.assertIs(result, web)
+        self.assertEqual(
+            remote_connection.set_timeout.call_args_list,
+            [unittest.mock.call(60), unittest.mock.call(10)],
+        )
+
+    def test_webdriver_session_restores_timeout_when_startup_fails(self):
+        remote_connection = Mock()
+        webdriver = Mock()
+        webdriver.Remote.side_effect = TimeoutError("NEW_SESSION timed out")
+
+        with self.assertRaisesRegex(TimeoutError, "NEW_SESSION timed out"):
+            runner.create_webdriver_session(webdriver, remote_connection, "http://127.0.0.1:1234", object())
+
+        self.assertEqual(
+            remote_connection.set_timeout.call_args_list,
+            [unittest.mock.call(60), unittest.mock.call(10)],
+        )
+
     def test_failure_details_preserve_type_message_and_traceback(self):
         try:
             raise runner.DriverError("WebDriver handshake timed out")
@@ -43,6 +71,95 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             self.assertEqual(target.parent.name, "driver-logs")
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertEqual(target.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_button_prefix_matches_icon_decorated_navigation_label(self):
+        class Button:
+            text = "♙ People"
+
+            @staticmethod
+            def is_enabled():
+                return True
+
+        class Web:
+            @staticmethod
+            def find_elements(by, selector):
+                self.assertEqual((by, selector), ("tag name", "button"))
+                return [Button()]
+
+        lifecycle = runner.ReactLifecycleRun.__new__(runner.ReactLifecycleRun)
+        lifecycle.By = type("By", (), {"TAG_NAME": "tag name"})
+        self.assertEqual(lifecycle._button(Web(), "People", prefix=True).text, "♙ People")
+        self.assertFalse(lifecycle._button(Web(), "People"))
+    def test_driver_logs_and_onboarding_screenshot_are_retained(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runtime = root / "runtime"
+            evidence = root / "evidence"
+            runtime.mkdir()
+            evidence.mkdir()
+            screenshot = runtime / "onboarding-timeout.png"
+            screenshot.write_bytes(b"png fixture")
+
+            retained = runner.retain_onboarding_screenshot(runtime, evidence)
+
+            self.assertEqual(Path(retained).read_bytes(), b"png fixture")
+            self.assertEqual(Path(retained).stat().st_mode & 0o777, 0o600)
+
+    def test_cleanup_uses_owned_process_and_port_state_after_webdriver_quit_error(self):
+        run = runner.ReactLifecycleRun.__new__(runner.ReactLifecycleRun)
+        web = Mock()
+        web.quit.side_effect = RuntimeError("WebDriver connection closed")
+        process = Mock()
+        process.wait.return_value = 0
+        run.sessions = [{
+            "name": "A",
+            "port": 12345,
+            "native_port": 12346,
+            "process": process,
+            "pgid": 12345,
+            "start_ticks": 456,
+            "web": web,
+        }]
+
+        with (
+            unittest.mock.patch.object(runner, "group_has_owned_process", side_effect=[True, False, False]),
+            unittest.mock.patch.object(runner, "group_wait", return_value=True),
+            unittest.mock.patch.object(runner, "port_is_free", return_value=True),
+            unittest.mock.patch.object(runner.os, "killpg"),
+        ):
+            self.assertTrue(run.cleanup())
+
+        self.assertEqual(run.cleanup_diagnostics[0]["webdriver_quit"], "raised")
+        self.assertEqual(run.cleanup_diagnostics[0]["webdriver_quit_error_type"], "RuntimeError")
+        self.assertFalse(run.cleanup_diagnostics[0]["owned_group_alive"])
+        self.assertTrue(run.cleanup_diagnostics[0]["port_free"])
+
+    def test_cleanup_fails_when_owned_process_and_port_remain(self):
+        run = runner.ReactLifecycleRun.__new__(runner.ReactLifecycleRun)
+        web = Mock()
+        process = Mock()
+        process.wait.side_effect = runner.subprocess.TimeoutExpired("tauri-driver", 1)
+        run.sessions = [{
+            "name": "A",
+            "port": 12345,
+            "native_port": 12346,
+            "process": process,
+            "pgid": 12345,
+            "start_ticks": 456,
+            "web": web,
+        }]
+
+        with (
+            unittest.mock.patch.object(runner, "group_has_owned_process", side_effect=[True, True, True]),
+            unittest.mock.patch.object(runner, "group_wait", side_effect=[False, False]),
+            unittest.mock.patch.object(runner, "port_is_free", return_value=False),
+            unittest.mock.patch.object(runner.os, "killpg"),
+        ):
+            self.assertFalse(run.cleanup())
+
+        self.assertFalse(run.cleanup_diagnostics[0]["process_reaped"])
+        self.assertTrue(run.cleanup_diagnostics[0]["owned_group_alive"])
+        self.assertFalse(run.cleanup_diagnostics[0]["port_free"])
 
     def test_relationship_parser_reads_rendered_profile_text(self):
         self.assertEqual(runner.relationship_state("Peer\nRelationship: Friends\nConnection: online"), "friends")
@@ -83,6 +200,15 @@ class FriendLifecycleDriverTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 runner.bounded_timeout(value)
 
+    def test_webdriver_ports_are_ephemeral_and_unbound(self):
+        first = runner.free_loopback_port()
+        second = runner.free_loopback_port()
+        self.assertGreater(first, 0)
+        self.assertGreater(second, 0)
+        self.assertNotEqual(first, second)
+        self.assertTrue(runner.port_is_free(first))
+        self.assertTrue(runner.port_is_free(second))
+
     def test_driver_contracts_cover_full_lifecycle_and_restart(self):
         source = MODULE.read_text(encoding="utf-8").lower()
         for required in (
@@ -101,6 +227,9 @@ class FriendLifecycleDriverTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, source)
+        self.assertIn("h1#identity-title", source)
+        self.assertIn("set_timeout(10)", source)
+        self.assertIn("free_loopback_port()", source)
 
 
     def test_driver_uses_shipped_react_controls_for_profile_and_relationship(self):

@@ -11,28 +11,32 @@ The runner refuses to start unless all of these hold:
 - `BORU_FRIEND_E2E_ENABLED=1` is set.
 - The task worktree is clean, and its `git rev-parse HEAD` equals the exact DEBSRV `git rev-parse HEAD` supplied in `--remote-source-sha`.
 - The local `--boru-bin` SHA-256 equals the DEBSRV binary SHA-256 supplied in `--remote-binary-sha256`.
-- `/proc` and `ss` are available; loopback WebDriver ports 4444 and 4445 are free before either process starts.
+- `/proc` and `ss` are available; the runner obtains two ephemeral loopback WebDriver ports and verifies each listener belongs to its own process group before attaching.
 - `tauri-driver`, `WebKitWebDriver`, Selenium, and an X display are available. Run under `xvfb-run -a` on the isolated build host.
 - The artifact directory and `TMPDIR` are outside the repository.
 
-Each listener PID is checked against the process group started by this run. The runner quits each WebDriver session, terminates only owned process groups, verifies both ports are free afterward, and removes the private runtime root only after cleanup succeeds. Evidence omits peer IDs, profile names, and invitation contents. If cleanup fails, the result is failed and the private runtime root is retained for manual cleanup. A driver/test-contract pass is not a live E2E result.
+Each listener PID is checked against the process group started by this run. Selenium's HTTP request timeout is capped at 10 seconds so `quit()` cannot indefinitely block owned-process cleanup. The runner terminates only owned process groups, verifies each dynamically allocated port is free afterward, and removes the private runtime root only after cleanup succeeds. On onboarding timeout it retains a screenshot of the disposable first-run screen and driver logs in the private evidence directory. Evidence omits peer IDs, profile names, and invitation contents. If cleanup fails, the result is failed and the private runtime root is retained for manual cleanup. A driver/test-contract pass is not a live E2E result.
 
 ## Build and invocation
 
-Run `/home/dan/bin/rb` from this exact task worktree for the DEBSRV check/build. Before launch, record the exact remote source SHA and built-binary hash, then use those readbacks:
+Run `/home/dan/bin/rb` from this exact task worktree to verify Rust sources. The live WebKit runner must receive the Tauri CLI-built executable: a plain Cargo binary can attempt to load the development URL instead of the embedded frontend custom protocol. On DEBSRV, run the following from this exact source tree and capture the resulting source SHA and executable hash before launch:
 
 ```sh
 /home/dan/bin/rb check --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop
-/home/dan/bin/rb build --manifest-path desktop/src-tauri/Cargo.toml --bin boru-desktop
+cd desktop
+pnpm exec tauri build --debug --no-bundle
+cd ..
+```
 
-xvfb-run -a env BORU_FRIEND_E2E_ENABLED=1 \
-  TMPDIR=/path/outside/the/repository \
-  python3 scripts/e2e/friend_lifecycle_driver.py \
-    --boru-bin /path/to/verified/boru-desktop \
-    --remote-source-sha <exact-debsrv-git-rev-parse-head> \
-    --remote-binary-sha256 <exact-debsrv-sha256sum> \
-    --artifacts-dir /path/outside/the/repository/friend-react-e2e \
-    --run-timeout 600
+Pass the debug executable produced under `desktop/src-tauri/target/debug/boru-desktop` (confirm its actual path exists) and its exact `sha256sum` output to the runner. Do not use a plain `cargo build` artifact for the live WebKit run.
+
+```sh
+xvfb-run -a env BORU_FRIEND_E2E_ENABLED=1 TMPDIR=/path/outside/the/repository python3 scripts/e2e/friend_lifecycle_driver.py \
+  --boru-bin /path/to/verified/boru-desktop \
+  --remote-source-sha <exact-debsrv-git-rev-parse-head> \
+  --remote-binary-sha256 <exact-debsrv-sha256sum> \
+  --artifacts-dir /path/outside/the/repository/friend-react-e2e \
+  --run-timeout 600
 ```
 
 `--run-timeout` is bounded from 60 to 900 seconds. The runner never derives or guesses the remote revision/hash. It creates new identities only through React onboarding and writes private per-run `result.json` evidence outside the repository.

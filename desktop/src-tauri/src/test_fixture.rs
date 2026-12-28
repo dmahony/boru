@@ -298,6 +298,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_contacts_projects_sqlite_accepted_friends_and_excludes_blocked_after_reload() {
+        let fixture = test_app_state().await;
+        let guard = fixture.runtime();
+        let runtime = guard.as_ref().expect("runtime is available");
+        let mut friends = runtime.friends_snapshot();
+        let accepted = iroh::SecretKey::generate().public();
+        let blocked = iroh::SecretKey::generate().public();
+        let unrelated = iroh::SecretKey::generate().public();
+        use boru_core::friends::{FriendId, FriendRelationship};
+        friends.set_relationship(FriendId::from_public_key(accepted), FriendRelationship::Friends);
+        friends.set_label(FriendId::from_public_key(accepted), "Accepted peer");
+        friends.set_relationship(FriendId::from_public_key(blocked), FriendRelationship::Blocked);
+        friends.set_relationship(FriendId::from_public_key(unrelated), FriendRelationship::NotFriend);
+        friends.save_to_sqlite(runtime.storage()).expect("persist relationships");
+
+        let contacts = crate::contacts_inner(runtime).expect("contacts before restart");
+        let accepted_id = accepted.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let blocked_id = blocked.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let unrelated_id = unrelated.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        assert!(contacts.iter().any(|contact| contact.id == accepted_id && contact.display_name == "Accepted peer"));
+        assert!(!contacts.iter().any(|contact| contact.id == blocked_id));
+        assert!(!contacts.iter().any(|contact| contact.id == unrelated_id));
+
+        // contacts_inner reloads FriendsStore from SQLite on every request, as it does after reopen.
+        drop(friends);
+        let reopened = crate::contacts_inner(runtime).expect("contacts after store reload");
+        assert!(reopened.iter().any(|contact| contact.id == accepted_id));
+        assert!(!reopened.iter().any(|contact| contact.id == blocked_id));
+    }
+
+    #[tokio::test]
     async fn get_contacts_returns_one_projected_dto_per_seeded_contact() {
         let fixture = test_app_state().await;
         let guard = fixture.runtime();
