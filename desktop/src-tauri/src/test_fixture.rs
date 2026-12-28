@@ -104,6 +104,7 @@ pub(crate) async fn test_app_state() -> TestApp {
         _dir: dir,
         state: AppState {
             runtime: Arc::new(Mutex::new(Some(runtime))),
+            peer_projections: Arc::new(Mutex::new(Default::default())),
             tunnel_service: Arc::new(Mutex::new(None)),
             whisper_handle: Arc::new(Mutex::new(None)),
             whisper_events_rx: Arc::new(Mutex::new(None)),

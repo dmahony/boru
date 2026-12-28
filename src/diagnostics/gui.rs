@@ -1066,6 +1066,25 @@ pub enum GuiTestCommand {
     },
     /// Open the friend requests screen.
     OpenFriends,
+    /// Send a real friend request to a currently discovered peer.
+    ///
+    /// Test-only control: accepted only when MCP GUI test actions are explicitly
+    /// enabled on loopback, and routed through the ordinary `SendFriendRequest`
+    /// application message. It does not fabricate or persist relationship state.
+    SendFriendRequest {
+        /// Discovered peer public key as a hex string.
+        peer_id: String,
+    },
+    /// Accept a real pending incoming friend request by its persisted ID.
+    AcceptFriendRequest {
+        /// Request ID reported by the read-only GUI state snapshot.
+        request_id: String,
+    },
+    /// Decline a real pending incoming friend request by its persisted ID.
+    DeclineFriendRequest {
+        /// Request ID reported by the read-only GUI state snapshot.
+        request_id: String,
+    },
     /// Open the settings screen.
     OpenSettings,
     /// Open the file sharing dashboard screen.
@@ -1250,6 +1269,31 @@ fn validate_gui_identifier(value: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_friend_request_id(value: &str) -> Result<(), String> {
+    if value.len() > GUI_TEST_COMMAND_MAX_STRING_LEN {
+        return Err("request_id is too long".to_string());
+    }
+    let mut parts = value.split(':');
+    let requester = parts.next().unwrap_or_default();
+    let recipient = parts.next().unwrap_or_default();
+    let timestamp = parts.next().unwrap_or_default();
+    let safe_peer_prefix = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    };
+    if !safe_peer_prefix(requester)
+        || !safe_peer_prefix(recipient)
+        || timestamp.is_empty()
+        || !timestamp.chars().all(|c| c.is_ascii_hexdigit())
+        || parts.next().is_some()
+    {
+        return Err("request_id has invalid format".to_string());
+    }
+    Ok(())
+}
+
 fn validate_gui_text(value: &str, name: &str) -> Result<(), String> {
     let length = value.chars().count();
     if length > GUI_TEST_COMMAND_MAX_STRING_LEN {
@@ -1293,6 +1337,13 @@ impl GuiTestCommand {
             GuiTestCommand::ToggleHelp => Ok(()),
             GuiTestCommand::GoToChatList => Ok(()),
             GuiTestCommand::OpenFriends => Ok(()),
+            GuiTestCommand::SendFriendRequest { peer_id } => {
+                validate_gui_identifier(peer_id, "peer_id")
+            }
+            GuiTestCommand::AcceptFriendRequest { request_id }
+            | GuiTestCommand::DeclineFriendRequest { request_id } => {
+                validate_friend_request_id(request_id)
+            }
             GuiTestCommand::SubmitComposer => Ok(()),
             GuiTestCommand::ClearComposer => Ok(()),
             GuiTestCommand::FocusComposer => Ok(()),
@@ -1430,6 +1481,11 @@ impl GuiTestCommand {
             GuiTestCommand::ToggleDarkMode { enabled } => Some(ExpectedState::DarkModeIs(*enabled)),
             GuiTestCommand::ToggleHelp => Some(ExpectedState::HelpVisible(true)),
             GuiTestCommand::OpenFriends => Some(ExpectedState::ScreenIs("FriendRequests".into())),
+            // Completion means the normal application send handler ran. The
+            // peer-visible and persisted lifecycle is verified independently.
+            GuiTestCommand::SendFriendRequest { .. } => None,
+            GuiTestCommand::AcceptFriendRequest { .. }
+            | GuiTestCommand::DeclineFriendRequest { .. } => None,
             GuiTestCommand::OpenSettings => Some(ExpectedState::ScreenIs("Settings".into())),
             GuiTestCommand::OpenFileSharing => Some(ExpectedState::ScreenIs("FileSharing".into())),
             // CloseDialog: depends on what screen was behind the dialog.

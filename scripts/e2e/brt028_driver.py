@@ -79,7 +79,16 @@ POLL_INTERVAL = 0.2
 ROOM_NAME = "BRT-028 Room"
 SHARED_TOPIC = "9021bd1ed0932e4fb1dfd5477ebee17916eb431c892d44f16287962329eaf303"
 STARTUP_TIMEOUT = 60.0
-DRIVER_URL = "http://127.0.0.1:4444"
+PROCESS_STOP_TIMEOUT = 3.0
+WEBDRIVER_COMMAND_TIMEOUT = 30.0
+DRIVER_URL = "http://127.0.0.1"
+
+
+def unused_tcp_port(host: str = "127.0.0.1") -> int:
+    """Ask the OS for an available ephemeral TCP port without touching listeners."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind((host, 0))
+        return int(listener.getsockname()[1])
 # Transport flags for the CLI/Iced peer. Configuration A (BRT-028 step 1) wants
 # relay defaults, i.e. NO transport-disabling flags; configuration B wants
 # `--no-relay --no-dht`. Selected via --peer-relay-mode.
@@ -125,6 +134,38 @@ def wait_until(predicate: Callable[[], Any], timeout: float, description: str) -
         if time.monotonic() >= deadline:
             raise TimeoutError(f"Timed out waiting for {description}; last observed value: {last!r}")
         time.sleep(POLL_INTERVAL)
+
+
+def wait_for_onboarding(web: Any, artifacts: Path, timeout: float) -> dict[str, str]:
+    """Wait for the source-backed identity gate, retaining DOM evidence on failure."""
+    deadline = time.monotonic() + timeout
+    last: dict[str, str] = {"heading": "", "body": "", "error": ""}
+    while time.monotonic() < deadline:
+        try:
+            observed = web.execute_script(
+                "const h=document.querySelector('#identity-title'); "
+                "return {heading:h?.innerText||'', body:document.querySelector('.identity-screen')?.innerText||''}")
+            if isinstance(observed, dict):
+                last = {"heading": str(observed.get("heading", "")),
+                        "body": str(observed.get("body", "")), "error": ""}
+                heading, body = last["heading"], last["body"]
+                if heading == "Welcome to Boru" and "Create profile" in body:
+                    return last
+                if heading == "Choose a profile" and (
+                        "Open profile" in body or "No existing profiles found." in body):
+                    return last
+        except Exception as exc:
+            last["error"] = f"{type(exc).__name__}: {exc}"
+        time.sleep(POLL_INTERVAL)
+    path = artifacts / "onboarding-dom.json"
+    try:
+        final_dom = web.execute_script("return document.documentElement?.outerHTML || ''")
+    except Exception as exc:
+        final_dom = f"DOM capture failed: {type(exc).__name__}: {exc}"
+    path.write_text(json.dumps({**last, "html": final_dom}, indent=2))
+    raise TimeoutError(
+        f"Timed out waiting for #identity-title onboarding (Welcome to Boru/Create profile "
+        f"or Choose a profile/Open profile); last observed {last!r}; DOM saved to {path}")
 
 
 class Driver:
@@ -195,19 +236,29 @@ class Driver:
         env.setdefault("RUST_LOG", "info,boru=info,boru_core=info")
         driver_log = self.artifacts / "tauri-driver.log"
         driver_out = driver_log.open("w", encoding="utf-8")
+        self.webdriver_port = unused_tcp_port()
+        driver_url = f"{DRIVER_URL}:{self.webdriver_port}"
         self.tauri_driver = self.spawn(
             [shutil.which("tauri-driver") or "tauri-driver", "--native-driver",
-             "/usr/bin/WebKitWebDriver", "--port", "4444"],
+             "/usr/bin/WebKitWebDriver", "--port", str(self.webdriver_port)],
             env=env, stdout=driver_out, stderr=subprocess.STDOUT, name="tauri-driver")
+        tauri_driver = self.tauri_driver
         started = time.monotonic()
         try:
-            wait_until(lambda: self.tauri_driver.poll() is None and self._tcp_open("127.0.0.1", 4444),
-                       STARTUP_TIMEOUT, "tauri-driver TCP 127.0.0.1:4444")
+            wait_until(lambda: tauri_driver.poll() is None and
+                       self._tcp_open("127.0.0.1", self.webdriver_port),
+                       STARTUP_TIMEOUT, f"tauri-driver TCP {driver_url}")
         except TimeoutError as exc:
-            raise RuntimeError(self.diagnostic("tauri-driver", "TCP 127.0.0.1:4444", started)) from exc
+            raise RuntimeError(self.diagnostic("tauri-driver", f"TCP {driver_url}", started)) from exc
         # Bootstrap the profile schema using a real app session, then close it
         # before seeding and starting the peer.
         web = self.open_webdriver(tauri_bin)
+        started = time.monotonic()
+        try:
+            wait_for_onboarding(web, self.artifacts, STARTUP_TIMEOUT)
+        except TimeoutError as exc:
+            self.save_webdriver_logs(web)
+            raise RuntimeError(f"{exc}; first WebView onboarding was not observable") from exc
         started = time.monotonic()
         db = Path(env["XDG_DATA_HOME"]) / "computer.iroh.boru.desktop" / "boru.db"
         try:
@@ -271,13 +322,17 @@ class Driver:
         except ProcessLookupError:
             return
         try:
-            peer.wait(timeout=10)
+            peer.wait(timeout=PROCESS_STOP_TIMEOUT)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(peer.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            peer.wait()
+            try:
+                peer.wait(timeout=PROCESS_STOP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                print(f"WARNING: owned peer process {peer.pid} did not reap after SIGKILL",
+                      file=sys.stderr, flush=True)
 
     @staticmethod
     def _tcp_open(host: str, port: int) -> bool:
@@ -291,13 +346,18 @@ class Driver:
         try:
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
+            from selenium.webdriver.remote.client_config import ClientConfig
         except ImportError as exc:
             raise RuntimeError("Selenium is required on the execution host (DEBSRV)") from exc
         options = Options()
         options.set_capability("browserName", "wry")
         options.set_capability("tauri:options", {"application": str(tauri_bin)})
         options.set_capability("timeouts", {"implicit": 0, "pageLoad": 30000, "script": 30000})
-        return webdriver.Remote(command_executor=DRIVER_URL, options=options)
+        return webdriver.Remote(
+            command_executor=f"{DRIVER_URL}:{self.webdriver_port}", options=options,
+            client_config=ClientConfig(
+                remote_server_addr=f"{DRIVER_URL}:{self.webdriver_port}",
+                timeout=WEBDRIVER_COMMAND_TIMEOUT))
 
     @staticmethod
     def seed_conversation(db: Path) -> None:
@@ -364,25 +424,33 @@ class Driver:
         return str(path)
 
     def teardown(self) -> None:
-        # Start in new sessions; signal the process group so descendants die too.
-        for proc in [*self.processes, *([self.xvfb] if self.xvfb else [])]:
+        """Stop only child process groups created by this Driver, within a fixed budget."""
+        owned = [*self.processes, *([self.xvfb] if self.xvfb else [])]
+        for proc in owned:
             if proc is None or proc.poll() is not None:
                 continue
             try:
                 os.killpg(proc.pid, signal.SIGTERM)
             except ProcessLookupError:
                 continue
-        for proc in [*self.processes, *([self.xvfb] if self.xvfb else [])]:
-            if proc is None:
+        deadline = time.monotonic() + PROCESS_STOP_TIMEOUT
+        for proc in owned:
+            if proc is None or proc.poll() is not None:
                 continue
             try:
-                proc.wait(timeout=3)
+                proc.wait(timeout=max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                proc.wait()
+                try:
+                    proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    print(f"WARNING: owned process {proc.pid} did not reap after SIGKILL",
+                          file=sys.stderr, flush=True)
+            if proc.stdout is not None:
+                proc.stdout.close()
         self.step_log.close()
 
 
