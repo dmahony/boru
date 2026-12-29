@@ -152,6 +152,9 @@ pub fn notify_app_ready() -> Result<(), SupervisorError> {
         if response[0] != HEALTH_ACK_BYTE {
             return Err(SupervisorError::HealthRejected);
         }
+        // `try_clone` shares the socket's read timeout. The liveness reader
+        // must block indefinitely after this bounded handshake completes.
+        stream.set_read_timeout(None)?;
         // Keep the authenticated channel open for the child's lifetime. If the
         // launcher crashes or is interrupted, EOF makes this process exit too;
         // a later launcher can then recover the pending journal without leaving
@@ -838,6 +841,11 @@ mod tests {
         result.unwrap();
         if env::var("BORU_HEALTH_HELPER_MODE").as_deref() == Ok("hold-after-ready") {
             std::thread::sleep(Duration::from_secs(5));
+            return;
+        }
+        if env::var("BORU_HEALTH_HELPER_MODE").as_deref() == Ok("hold-after-ready-long") {
+            std::thread::sleep(Duration::from_secs(6));
+            return;
         }
     }
 
@@ -986,6 +994,36 @@ mod tests {
         drop(stream);
         assert!(child.wait().unwrap().success());
         assert!(released_at.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn child_liveness_channel_remains_open_past_handshake_timeout() {
+        let challenge = test_challenge();
+        let endpoint = HealthEndpoint::bind().unwrap();
+        let mut child = spawn_helper(
+            &endpoint.socket_path,
+            Some(&challenge),
+            "hold-after-ready-long",
+            0,
+        );
+        let mut stream = wait_for_app_ready(
+            &endpoint.listener,
+            &mut child,
+            Some(&challenge),
+            Duration::from_secs(3),
+        )
+        .unwrap();
+        stream.write_all(&[HEALTH_ACK_BYTE]).unwrap();
+
+        std::thread::sleep(Duration::from_millis(5_500));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "child exited while its supervisor liveness channel remained open"
+        );
+
+        drop(stream);
+        assert!(child.wait().unwrap().success());
     }
 
     fn assert_abrupt_supervisor_death_terminates_child(pre_ack: bool) {
