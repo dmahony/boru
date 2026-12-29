@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 type Apply = (value: unknown) => void;
-const { invoke, subscribe } = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn((_apply?: (value: unknown) => void) => () => {}) }));
+const { invoke, subscribe, resync } = vi.hoisted(() => ({ invoke: vi.fn(), subscribe: vi.fn((_apply?: (value: unknown) => void) => () => {}), resync: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: () => {} }) }));
-vi.mock("./subscriptions", () => ({ appSubscriptions: { subscribe, resync: vi.fn() } }));
+vi.mock("./subscriptions", () => ({ appSubscriptions: { subscribe, resync } }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 import { App } from "./main";
@@ -14,7 +14,7 @@ const snapshot = { snapshot: { schema_version: 1, identity: { id: "endpoint-publ
 
 describe("startup identity routing", () => {
   afterEach(() => cleanup());
-  beforeEach(() => { invoke.mockReset(); subscribe.mockClear(); });
+  beforeEach(() => { invoke.mockReset(); subscribe.mockClear(); resync.mockClear(); });
 
   it("routes a missing identity to onboarding without creating one", async () => {
     invoke.mockResolvedValue({ state: "no_identity", endpointId: null, displayName: null });
@@ -42,6 +42,8 @@ describe("startup identity routing", () => {
     await waitFor(() => expect(subscribe).toHaveBeenCalled());
     expect(await screen.findByText("Chats")).toBeTruthy();
     expect(screen.getByLabelText("Endpoint ID").textContent).toBe("endpoint-public-id");
+    fireEvent.click(screen.getByRole("button", { name: /Chats/ }));
+    expect(resync).toHaveBeenCalled();
   });
 
   it("creates an identity only after the explicit confirmation step", async () => {

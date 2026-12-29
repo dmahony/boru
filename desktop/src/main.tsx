@@ -250,7 +250,11 @@ function WorkspaceApp() {
       return next;
     });
   }
-  function navigate(next: "chats" | "media" | "settings") { setSection(next); persistPreferences({ activeNavigation: next }); }
+  function navigate(next: "chats" | "media" | "settings") {
+    setSection(next);
+    persistPreferences({ activeNavigation: next });
+    if (next === "chats") appSubscriptions.resync();
+  }
   useEffect(() => {
     const resume = () => appSubscriptions.resync();
     window.addEventListener("focus", resume);
