@@ -1,6 +1,8 @@
 pub(crate) mod common;
 mod ui_preferences_contract;
 mod bridge_events_inbound_unread;
+#[cfg(all(test, windows, feature = "diagnostics-test", debug_assertions))]
+mod signed_updater_fixture;
 
 #[test]
 fn send_message_bridge_json_uses_camel_case_contract() {

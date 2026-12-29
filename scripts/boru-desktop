@@ -1,0 +1,14 @@
+#!/bin/sh
+# User-owned stable entrypoint. Native package installs provide the bootstrap
+# executable; all subsequent slot selection/health confirmation is delegated
+# to its authenticated supervisor.
+set -eu
+
+for executable in /usr/bin/boru-desktop /usr/local/bin/boru-desktop; do
+    if [ -x "$executable" ] && [ "$executable" != "$0" ]; then
+        exec "$executable" "$@"
+    fi
+done
+
+echo "boru-desktop: no native bootstrap executable found; install the Tauri package first" >&2
+exit 127
