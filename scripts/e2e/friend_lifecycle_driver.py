@@ -607,7 +607,7 @@ class ReactLifecycleRun:
         if blocked_after_restart.get("ok") or "BLOCKED_PEER" not in blocked_after_restart.get("error", ""):
             raise DriverError("blocked relationship did not survive process restart")
         self.record("blocked_relationship_persisted_after_restart")
-        self.click_button(peer_a, "Chats")
+        self.click_button(peer_a, "Chats", prefix=True)
         room = wait_until(
             lambda: peer_a.execute_script("""const peerId = arguments[0];
               return Array.from(document.querySelectorAll('nav.room-list button'))
