@@ -267,17 +267,7 @@ impl RoomSenderSession {
         bootstrap: Vec<iroh::EndpointId>,
     ) -> Result<()> {
         let topic = crate::TopicId::from_bytes(conversation_id);
-        let topic_matches_bootstrap = bootstrap.first().is_some_and(|peer| {
-            iroh::PublicKey::from_bytes(&self.local_user_id)
-                .is_ok_and(|local| crate::contact::direct_topic(&local, peer) == topic)
-        });
-        crate::dm_trace::record(
-            "direct_topic_matches_bootstrap",
-            if topic_matches_bootstrap { "true" } else { "false" },
-        );
-        crate::dm_trace::record("gossip_joined_wait", "not_requested");
         if self.senders.lock().await.contains_key(&topic) {
-            crate::dm_trace::record("room_join", "already_joined");
             return Ok(());
         }
         #[cfg(any(test, feature = "test-seam"))]
@@ -285,13 +275,7 @@ impl RoomSenderSession {
             .lock()
             .expect("join bootstrap recorder poisoned")
             .push((topic, bootstrap.clone()));
-        crate::dm_trace::record("room_join", "subscribe_requested");
-        let subscribed = self.gossip.subscribe(topic, bootstrap).await;
-        crate::dm_trace::record(
-            "gossip_subscribe",
-            if subscribed.is_ok() { "ok" } else { "error" },
-        );
-        let (sender, receiver) = subscribed?.split();
+        let (sender, receiver) = self.gossip.subscribe(topic, bootstrap).await?.split();
         self.senders.lock().await.entry(topic).or_insert(sender);
         // The receiver must outlive this call: dropping it stops room traffic.
         // One pump per topic, spawned with a child token so runtime shutdown
@@ -310,7 +294,6 @@ impl RoomSenderSession {
                 self.cancellation.child_token(),
             ));
             pumps.insert(topic, handle);
-            crate::dm_trace::record("room_receiver_pump", "started");
         }
         Ok(())
     }
@@ -343,13 +326,7 @@ impl RoomSenderSession {
             .lock()
             .expect("broadcast recorder poisoned")
             .push((topic, encoded.clone()));
-        crate::dm_trace::record("room_publish", "started");
-        let published = sender.broadcast(bytes::Bytes::from(encoded)).await;
-        crate::dm_trace::record(
-            "room_publish",
-            if published.is_ok() { "ok" } else { "error" },
-        );
-        published?;
+        sender.broadcast(bytes::Bytes::from(encoded)).await?;
         Ok(())
     }
 
@@ -510,57 +487,27 @@ async fn pump_room_events(
             _ = cancel.cancelled() => break,
             next = receiver.next() => next,
         };
-        let event = match next {
-            Some(Ok(event)) => event,
-            Some(Err(_)) => {
-                crate::dm_trace::record("room_receiver_stream", "error");
-                break;
-            }
-            None => {
-                crate::dm_trace::record("room_receiver_stream", "closed");
-                break;
-            }
-        };
+        let Some(Ok(event)) = next else { break };
         if matches!(
             event,
             crate::api::Event::NeighborUp(_) | crate::api::Event::NeighborDown(_)
         ) {
-            match &event {
-                crate::api::Event::NeighborUp(_) => {
-                    crate::dm_trace::record("room_receiver_neighbor", "up");
-                }
-                crate::api::Event::NeighborDown(_) => {
-                    crate::dm_trace::record("room_receiver_neighbor", "down");
-                }
-                _ => {}
-            }
             update_room_members(&members, &peer_updates, topic, &event);
             continue;
         }
         let message = match event {
-            crate::api::Event::Received(message) => {
-                crate::dm_trace::record("room_frame", "received");
-                message
-            }
+            crate::api::Event::Received(message) => message,
             crate::api::Event::NeighborUp(_)
             | crate::api::Event::NeighborDown(_)
             | crate::api::Event::Lagged
             | crate::api::Event::MissingMessages { .. } => continue,
         };
-        let ingest_result = ingest_room_frame(
+        let _ = ingest_room_frame(
             message.content.as_ref(),
             conversation_id,
             &message_store,
             local_user_id,
             &publisher,
-        );
-        crate::dm_trace::record(
-            "room_frame_ingest",
-            match ingest_result {
-                Ok(true) => "inserted",
-                Ok(false) => "not_inserted",
-                Err(_) => "store_error",
-            },
         );
     }
     clear_room_members(&members, &peer_updates, topic);
@@ -580,19 +527,15 @@ fn ingest_room_frame(
     local_user_id: [u8; 32],
     publisher: &RoomEventPublisher,
 ) -> Result<bool> {
-    if matches!(content.first(), Some(&METADATA_MARKER) | Some(&ROSTER_MARKER)) {
-        crate::dm_trace::record("room_frame_decode", "ignored_marker");
+    if matches!(
+        content.first(),
+        Some(&METADATA_MARKER) | Some(&ROSTER_MARKER)
+    ) {
         return Ok(false);
     }
-    let (from, decoded, sent_at) = match crate::chat_core::SignedMessage::verify_and_decode(content) {
-        Ok(decoded) => {
-            crate::dm_trace::record("room_frame_decode", "signature_valid");
-            decoded
-        }
-        Err(_) => {
-            crate::dm_trace::record("room_frame_decode", "signature_invalid");
-            return Ok(false);
-        }
+    let Ok((from, decoded, sent_at)) = crate::chat_core::SignedMessage::verify_and_decode(content)
+    else {
+        return Ok(false);
     };
     let msg_hash: [u8; 32] = *blake3::hash(content).as_bytes();
     let receipt_hash = match &decoded {
@@ -616,7 +559,6 @@ fn ingest_room_frame(
         return Ok(false);
     }
     let Some(text) = persistable_text(&decoded) else {
-        crate::dm_trace::record("room_frame_decode", "non_text_variant");
         return Ok(false);
     };
     // `insert_chat_message` owns the row+unread transaction: `Ok(true)` is the
@@ -1078,49 +1020,21 @@ impl DesktopRuntime {
                     _ = cancel.cancelled() => break,
                     event = receiver.recv() => match event {
                         Some(crate::whisper::WhisperEvent::Control { from, content }) => {
-                            crate::dm_trace::record("whisper_control", "received");
                             let storage = storage.clone();
                             let data_dir = data_dir.clone();
                             let content = content.to_vec();
-                            let applied = match tokio::task::spawn_blocking(move || crate::contact_control::apply_received_control(
+                            match tokio::task::spawn_blocking(move || crate::contact_control::apply_received_control(
                                 &storage, &data_dir, local_peer, from, &content,
                             )).await {
-                                Ok(Ok(crate::contact_control::ContactControlResult::Applied)) => {
-                                    crate::dm_trace::record("whisper_control_apply", "applied");
-                                    true
-                                }
-                                Ok(Ok(crate::contact_control::ContactControlResult::Duplicate)) => {
-                                    crate::dm_trace::record("whisper_control_apply", "duplicate");
-                                    true
-                                }
-                                Ok(Ok(crate::contact_control::ContactControlResult::Ignored)) => {
-                                    crate::dm_trace::record("whisper_control_apply", "ignored");
-                                    false
-                                }
-                                Ok(Err(error)) => {
-                                    crate::dm_trace::record("whisper_control_apply", "error");
-                                    tracing::warn!(%error, "rejected received Whisper contact control");
-                                    false
-                                }
-                                Err(error) => {
-                                    crate::dm_trace::record("whisper_control_apply", "worker_error");
-                                    tracing::warn!(%error, "Whisper control worker failed");
-                                    false
-                                }
-                            };
-                            if applied {
+                                Ok(Ok(crate::contact_control::ContactControlResult::Applied | crate::contact_control::ContactControlResult::Duplicate)) => {
                                     let event = UiEvent::FriendsListChanged;
                                     let item = journal.append(event.clone());
-                                    let sequence_send = sequenced_tx.send(item);
-                                    crate::dm_trace::record(
-                                        "friends_event_sequence_publish",
-                                        if sequence_send.is_ok() { "ok" } else { "error" },
-                                    );
-                                    let event_send = tx.send(event);
-                                    crate::dm_trace::record(
-                                        "friends_event_publish",
-                                        if event_send.is_ok() { "ok" } else { "error" },
-                                    );
+                                    let _ = sequenced_tx.send(item);
+                                    let _ = tx.send(event);
+                                }
+                                Ok(Ok(crate::contact_control::ContactControlResult::Ignored)) => {}
+                                Ok(Err(error)) => tracing::warn!(%error, "rejected received Whisper contact control"),
+                                Err(error) => tracing::warn!(%error, "Whisper control worker failed"),
                             }
                             let event = UiEvent::ProtocolEvent { source: "whisper", detail: "state changed; refresh the authoritative projection".into() };
                             let item = journal.append(event.clone());
