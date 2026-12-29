@@ -3,14 +3,15 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, getVersion } = vi.hoisted(() => ({ invoke: vi.fn(), getVersion: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion }));
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: vi.fn() }) }));
 vi.mock("./subscriptions", () => ({ appSubscriptions: { resync: vi.fn() } }));
 vi.mock("./media-client", () => ({ MediaTransferError: class extends Error {}, readMediaBlob: vi.fn(), saveMediaDownload: vi.fn(), uploadMedia: vi.fn() }));
 vi.mock("./media-benchmark", () => ({ runRealMediaBenchmark: vi.fn() }));
 
-import { AppearanceSettings } from "./main";
+import { AboutSettings, AppearanceSettings } from "./main";
 
 const saved = { theme: "light", font_size: 20, scale: 120, accent: "#123456", sound_enabled: true, show_presence_indicator: true, typing_indicators_enabled: true, share_direct_addresses: false, keep_running: false, notification_policy: "all", restart_required: ["Keep network host running after window close"] };
 type Preferences = { theme: string; font_size: number; scale: number; accent: string | null; sound_enabled?: boolean; show_presence_indicator?: boolean; typing_indicators_enabled?: boolean; share_direct_addresses?: boolean; keep_running?: boolean; notification_policy?: string; restart_required?: string[] };
@@ -25,6 +26,15 @@ afterEach(() => {
 
 beforeEach(() => {
   invoke.mockImplementation(async (command: string) => command === "get_settings" ? summary() : summary());
+});
+
+describe("AboutSettings", () => {
+  it("shows the running Tauri app version", async () => {
+    getVersion.mockResolvedValue("0.263.0");
+    render(<AboutSettings />);
+    expect(await screen.findByText("Version 0.263.0")).toBeTruthy();
+    expect(getVersion).toHaveBeenCalledOnce();
+  });
 });
 
 describe("AppearanceSettings", () => {
