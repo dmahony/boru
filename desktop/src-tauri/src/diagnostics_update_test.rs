@@ -397,10 +397,19 @@ mod tests {
             std::env::var_os(STAGE_TRIGGER_ENV).expect("supervisor forwarded trigger"),
         )
         .expect("child parses forwarded updater inputs");
-        let address = format!("{}:{}", inputs.endpoint.host_str().unwrap(), inputs.endpoint.port().unwrap());
+        let address = format!(
+            "{}:{}",
+            inputs.endpoint.host_str().unwrap(),
+            inputs.endpoint.port().unwrap()
+        );
         let mut stream = TcpStream::connect(address).expect("connect to loopback updater fixture");
         let path = inputs.endpoint.path();
-        write!(stream, "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", inputs.endpoint.host_str().unwrap()).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            inputs.endpoint.host_str().unwrap()
+        )
+        .unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 500"), "{response}");
@@ -409,9 +418,30 @@ mod tests {
     #[test]
     fn forwarded_trigger_reaches_child_and_makes_loopback_request() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let endpoint = format!("http://127.0.0.1:{}/update", listener.local_addr().unwrap().port());
-        let data_dir = std::env::temp_dir().join(format!("boru-updater-child-{}", std::process::id()));
+        let endpoint = format!(
+            "http://127.0.0.1:{}/update",
+            listener.local_addr().unwrap().port()
+        );
+        assert!(!endpoint.is_empty());
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (observed_tx, observed_rx) = std::sync::mpsc::channel();
+        let server = thread::spawn(move || {
+            ready_tx.send(()).unwrap();
+            let (mut stream, peer) = listener.accept().expect("accept updater request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let mut bytes = [0u8; 4096];
+            let count = stream.read(&mut bytes).expect("read updater request");
+            let request = String::from_utf8_lossy(&bytes[..count]).into_owned();
+            stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            observed_tx.send((peer, request)).unwrap();
+        });
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("server ready before child launch");
+        let data_dir =
+            std::env::temp_dir().join(format!("boru-updater-child-{}", std::process::id()));
         std::fs::create_dir_all(&data_dir).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
@@ -424,25 +454,16 @@ mod tests {
             .env(DATA_DIR_ENV, &data_dir)
             .spawn()
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        let mut request = None;
-        while std::time::Instant::now() < deadline {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
-                    let mut bytes = [0u8; 4096];
-                    let count = stream.read(&mut bytes).unwrap();
-                    request = Some(String::from_utf8_lossy(&bytes[..count]).into_owned());
-                    stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-                    break;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(std::time::Duration::from_millis(10)),
-                Err(error) => panic!("loopback listener failed: {error}"),
-            }
-        }
         let status = child.wait().unwrap();
-        assert!(status.success(), "supervised-child test helper failed: {status}");
-        let request = request.expect("supervised child made an HTTP request");
+        let (peer, request) = observed_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("server observed an accepted request");
+        server.join().expect("server thread completed");
+        assert!(
+            status.success(),
+            "supervised-child test helper failed: {status}"
+        );
+        assert!(peer.ip().is_loopback(), "unexpected peer: {peer}");
         assert!(request.starts_with("GET /update HTTP/1.1"), "{request}");
         let _ = std::fs::remove_dir_all(data_dir);
     }
