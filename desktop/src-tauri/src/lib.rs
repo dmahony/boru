@@ -698,6 +698,8 @@ fn run_tauri_app() {
             let state = app.state::<AppState>();
             app.manage(IdentityState { data_dir: data_dir.clone(), runtime: runtime_state.clone(), tunnel_service: state.tunnel_service.clone(), whisper_handle: state.whisper_handle.clone(), whisper_events_rx: state.whisper_events_rx.clone(), runtime_handles: state.runtime_handles.clone() });
             #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+            eprintln!("BORU_DIAGNOSTICS_CHILD_TRIGGER: {:?}", std::env::var_os(diagnostics_update_test::STAGE_TRIGGER_ENV));
+            #[cfg(all(feature = "diagnostics-test", debug_assertions))]
             if diagnostics_update_test::maybe_stage_signed_update(app.handle(), &data_dir)? {
                 // The launcher observes the durable activation intent and starts
                 // the candidate in a fresh supervised child. Do not load the UI.

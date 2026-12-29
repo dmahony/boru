@@ -461,20 +461,30 @@ fn status_text(status: ExitStatus) -> String {
 
 #[cfg(target_os = "macos")]
 pub fn run_macos_launcher() -> Result<(), SupervisorError> {
-    run_unix_launcher(false)
+    run_unix_launcher(false, None)
 }
 
 #[cfg(target_os = "linux")]
 pub fn run_linux_launcher() -> Result<(), SupervisorError> {
-    run_unix_launcher(true)
+    #[cfg(all(feature = "diagnostics-test", debug_assertions))]
+    let data_dir_override = crate::diagnostics_update_test::launcher_data_dir_override()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    #[cfg(not(all(feature = "diagnostics-test", debug_assertions)))]
+    let data_dir_override = None;
+    run_unix_launcher(true, data_dir_override)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn run_unix_launcher(linux: bool) -> Result<(), SupervisorError> {
+fn run_unix_launcher(
+    linux: bool,
+    data_dir_override: Option<PathBuf>,
+) -> Result<(), SupervisorError> {
     let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     let identifier = context.config().identifier.clone();
     drop(context);
-    let app_data_dir = if linux {
+    let app_data_dir = if let Some(path) = data_dir_override {
+        path
+    } else if linux {
         let home = env::var_os("HOME").ok_or(SupervisorError::DataDirectory)?;
         let data_home = env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -500,6 +510,12 @@ fn run_unix_launcher(linux: bool) -> Result<(), SupervisorError> {
     fs::create_dir_all(&activation_dir)?;
     let mut journal =
         ActivationJournal::open(activation_dir.join(ACTIVATION_FILE), INSTALLED_SLOT)?;
+    #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+    let mut stage_trigger = crate::diagnostics_update_test::OneShotStageTrigger::from_environment();
+    #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+    if stage_trigger.is_armed() {
+        eprintln!("BORU_DIAGNOSTICS_LAUNCHER_TRIGGER_ARMED");
+    }
 
     loop {
         let pending = if journal.state().phase == Phase::PendingHealth {
@@ -542,17 +558,49 @@ fn run_unix_launcher(linux: bool) -> Result<(), SupervisorError> {
         };
         let endpoint = HealthEndpoint::bind()?;
         let mut command = Command::new(target);
+        #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+        let (child_stdout, child_stderr) =
+            if env::var_os("BORU_DIAGNOSTICS_UPDATE_CAPTURE_STDIO").is_some() {
+                (
+                    Stdio::from(
+                        fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(app_data_dir.join("candidate-stdout.log"))?,
+                    ),
+                    Stdio::from(
+                        fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(app_data_dir.join("candidate-stderr.log"))?,
+                    ),
+                )
+            } else {
+                (Stdio::null(), Stdio::null())
+            };
+        #[cfg(not(all(target_os = "linux", feature = "diagnostics-test", debug_assertions)))]
+        let (child_stdout, child_stderr) = (Stdio::null(), Stdio::null());
         command
             .env(CHILD_ENV, "1")
             .env(SOCKET_ENV, &endpoint.socket_path)
             .env_remove(CHALLENGE_ENV)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdout(child_stdout)
+            .stderr(child_stderr);
         if let Some(challenge) = pending.as_ref() {
             command.env(CHALLENGE_ENV, serde_json::to_string(challenge)?);
         }
-        let mut child = match command.spawn() {
+        #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+        stage_trigger.forward_to(&mut command);
+        let spawn_result = command.spawn();
+        #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+        let staging_child = spawn_result.is_ok() && stage_trigger.consume_after_spawn();
+        #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+        if staging_child {
+            eprintln!("BORU_DIAGNOSTICS_LAUNCHER_CHILD_TRIGGERED");
+            env::remove_var(crate::diagnostics_update_test::STAGE_TRIGGER_ENV);
+        }
+        let mut child = match spawn_result {
             Ok(child) => child,
             Err(_error) if pending.is_some() => {
                 journal.recover()?;
@@ -574,6 +622,28 @@ fn run_unix_launcher(linux: bool) -> Result<(), SupervisorError> {
         ) {
             Ok(stream) => stream,
             Err(error) => {
+                #[cfg(all(target_os = "linux", feature = "diagnostics-test", debug_assertions))]
+                if staging_child {
+                    if let Some(status) = child.try_wait()? {
+                        if status.success() {
+                            journal.reload()?;
+                            if journal.state().phase == Phase::PendingHealth {
+                                continue;
+                            }
+                            return Err(SupervisorError::ChildExited(
+                                "staging child exited without an activation intent".to_owned(),
+                            ));
+                        }
+                        journal.reload()?;
+                        if journal.state().phase != Phase::PendingHealth {
+                            // A failed updater request should not make the
+                            // installed app unavailable. The parent consumed
+                            // the one-shot trigger, so retry the known-good
+                            // child once without entering the updater path.
+                            continue;
+                        }
+                    }
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 if pending.is_some() {

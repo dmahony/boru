@@ -59,9 +59,17 @@ impl StageInputs {
 pub(crate) struct OneShotStageTrigger(Option<OsString>);
 
 impl OneShotStageTrigger {
-    #[cfg(windows)]
+    #[cfg(all(
+        any(target_os = "linux", windows),
+        feature = "diagnostics-test",
+        debug_assertions
+    ))]
     pub(crate) fn from_environment() -> Self {
         Self(env::var_os(STAGE_TRIGGER_ENV))
+    }
+
+    pub(crate) fn is_armed(&self) -> bool {
+        self.0.is_some()
     }
 
     pub(crate) fn forward_to(&self, command: &mut Command) {
@@ -184,6 +192,7 @@ pub(crate) fn maybe_stage_signed_update(
     data_dir: &Path,
 ) -> anyhow::Result<bool> {
     let staged = run_if_triggered(env::var_os(STAGE_TRIGGER_ENV), |trigger| {
+        eprintln!("BORU_DIAGNOSTICS_UPDATE_TRIGGER_SEEN");
         anyhow::ensure!(
             update_supervisor::is_supervised_child(),
             "signed test staging requires a launcher-supervised child"
