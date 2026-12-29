@@ -548,6 +548,7 @@ async fn run_actor(
                             }
 
                             Ok(WhisperWireMessage::Control { payload }) => {
+                                crate::dm_trace::record("whisper_wire_control", "decoded");
                                 info!(
                                     from = %from.fmt_short(),
                                     payload_len = payload.len(),

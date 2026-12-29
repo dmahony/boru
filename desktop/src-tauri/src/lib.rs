@@ -7,6 +7,7 @@ pub mod commands;
 #[cfg(feature = "diagnostics-test")]
 mod diagnostics_test;
 mod page_cancel;
+mod dm_trace;
 pub mod persistence;
 pub mod identity;
 mod tunnel_ipc;
@@ -84,6 +85,10 @@ fn restore_accepted_direct_conversations(runtime: &DesktopRuntime) -> Result<(),
     let local = iroh::PublicKey::from_bytes(runtime.endpoint().id().as_bytes())
         .expect("endpoint identity is a public key");
     let peers = accepted_direct_peers(runtime)?;
+    crate::dm_trace::record(
+        "accepted_peers_projection",
+        if peers.is_empty() { "empty" } else { "nonempty" },
+    );
     let mut conversations = runtime.conversations();
     let mut changed = Vec::new();
     for peer in &peers {
@@ -93,10 +98,18 @@ fn restore_accepted_direct_conversations(runtime: &DesktopRuntime) -> Result<(),
                 topic, peer.to_string(), peer.to_string(),
             ));
             changed.push(topic);
+            crate::dm_trace::record("conversation_upsert", "created");
+        } else {
+            crate::dm_trace::record("conversation_upsert", "existing");
         }
     }
     if !changed.is_empty() {
-        conversations.save_to_sqlite(runtime.storage()).map_err(db_error)?;
+        let saved = conversations.save_to_sqlite(runtime.storage());
+        crate::dm_trace::record(
+            "conversation_persist",
+            if saved.is_ok() { "ok" } else { "error" },
+        );
+        saved.map_err(db_error)?;
     }
     drop(conversations);
     for topic in changed {
@@ -108,7 +121,13 @@ fn restore_accepted_direct_conversations(runtime: &DesktopRuntime) -> Result<(),
     tauri::async_runtime::block_on(async {
         for peer in peers {
             let topic = boru_core::contact::direct_topic(&local, &peer);
-            session.join_with_bootstrap(*topic.as_bytes(), vec![peer]).await.map_err(db_error)?;
+            crate::dm_trace::record("accepted_conversation_join", "started");
+            let joined = session.join_with_bootstrap(*topic.as_bytes(), vec![peer]).await;
+            crate::dm_trace::record(
+                "accepted_conversation_join",
+                if joined.is_ok() { "ok" } else { "error" },
+            );
+            joined.map_err(db_error)?;
         }
         Ok::<_, bridge::AppError>(())
     })
@@ -119,7 +138,13 @@ fn reconcile_runtime_event(
     event: &boru_core::ui_events::UiEvent,
 ) -> Result<(), bridge::AppError> {
     if matches!(event, boru_core::ui_events::UiEvent::FriendsListChanged) {
-        restore_accepted_direct_conversations(runtime)?;
+        crate::dm_trace::record("friends_event_reconcile", "started");
+        let reconciled = restore_accepted_direct_conversations(runtime);
+        crate::dm_trace::record(
+            "friends_event_reconcile",
+            if reconciled.is_ok() { "ok" } else { "error" },
+        );
+        reconciled?;
     }
     Ok(())
 }
@@ -213,18 +238,22 @@ pub(crate) fn spawn_runtime_event_forwarders<R: tauri::Runtime>(
             match ui_events.recv().await {
                 Ok(event) => {
                     if matches!(&event.event, boru_core::ui_events::UiEvent::FriendsListChanged) {
+                        crate::dm_trace::record("tauri_friends_event", "received");
                         let runtime_state = handle.state::<AppState>().runtime.clone();
-                        match tauri::async_runtime::spawn_blocking(move || {
+                        let reconcile_result = tauri::async_runtime::spawn_blocking(move || {
                             let guard = runtime_state.lock().map_err(db_error)?;
                             let runtime = guard
                                 .as_ref()
                                 .ok_or_else(|| bridge::AppError::Internal("runtime unavailable".into()))?;
                             reconcile_runtime_event(runtime, &boru_core::ui_events::UiEvent::FriendsListChanged)
                         })
-                        .await
-                        {
-                            Ok(Ok(())) => {}
-                            _ => eprintln!("Boru: failed to restore accepted direct conversations after friend update"),
+                        .await;
+                        match reconcile_result {
+                            Ok(Ok(())) => crate::dm_trace::record("tauri_friends_reconcile", "ok"),
+                            _ => {
+                                crate::dm_trace::record("tauri_friends_reconcile", "error");
+                                eprintln!("Boru: failed to restore accepted direct conversations after friend update");
+                            }
                         }
                     }
                     let _ = handle.emit(UI_EVENT, envelope(&event));
@@ -647,6 +676,7 @@ fn relationship_command(state: State<'_, AppState>, operation: &'static str, pee
 async fn friend_request(state: State<'_, AppState>, args: FriendRequestArgs) -> Result<String, bridge::AppError> { relationship_command(state, "request", args.peer_id, None, args.message).await }
 #[tauri::command]
 async fn accept_friend_request(state: State<'_, AppState>, args: FriendRequestIdArgs) -> Result<FriendRequestResponse, bridge::AppError> {
+    crate::dm_trace::record("accept_command", "entered");
     let runtime = state.runtime.clone();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         let guard = runtime.lock().map_err(db_error)?;
@@ -678,7 +708,13 @@ async fn accept_friend_request(state: State<'_, AppState>, args: FriendRequestId
         }).await.map_err(db_error)?
     };
     let (session, topic, peer) = subscription?;
-    session.join_with_bootstrap(*topic.as_bytes(), vec![peer]).await.map_err(db_error)?;
+    crate::dm_trace::record("accept_command_join", "started");
+    let joined = session.join_with_bootstrap(*topic.as_bytes(), vec![peer]).await;
+    crate::dm_trace::record(
+        "accept_command_join",
+        if joined.is_ok() { "ok" } else { "error" },
+    );
+    joined.map_err(db_error)?;
 
     let durable = FriendRequestResponse {
         request_id: prepared.request_id,
@@ -706,14 +742,20 @@ async fn accept_friend_request(state: State<'_, AppState>, args: FriendRequestId
         .send_control(prepared.peer, prepared.signed_payload.into())
         .await
     {
-        Ok(()) => Ok(FriendRequestResponse {
-            delivery: "sent",
-            ..durable
-        }),
-        Err(error) => Ok(FriendRequestResponse {
-            transport_error: Some(error.to_string()),
-            ..durable
-        }),
+        Ok(()) => {
+            crate::dm_trace::record("accept_command_control_send", "ok");
+            Ok(FriendRequestResponse {
+                delivery: "sent",
+                ..durable
+            })
+        }
+        Err(error) => {
+            crate::dm_trace::record("accept_command_control_send", "error");
+            Ok(FriendRequestResponse {
+                transport_error: Some(error.to_string()),
+                ..durable
+            })
+        }
     }
 }
 #[tauri::command]

@@ -277,6 +277,8 @@ class ReactLifecycleRun:
         env = os.environ.copy()
         env.update({
             "BORU_DESKTOP_LOG": str(profile / "logs" / "desktop.log"),
+            "BORU_DEBUG": "0",
+            "BORU_DM_TRACE_PATH": str(profile / "logs" / "network-stage.log"),
             "HOME": str(profile / "home"),
             "XDG_DATA_HOME": str(profile / "data"),
             "XDG_CONFIG_HOME": str(profile / "config"),
@@ -285,6 +287,7 @@ class ReactLifecycleRun:
             "XDG_RUNTIME_DIR": str(profile / "runtime"),
             "TMPDIR": str(profile / "tmp"),
             "BORU_DESKTOP_LOG": str(profile / "logs" / "desktop.log"),
+            "RUST_LOG": "off",
         })
         native_driver = shutil.which("WebKitWebDriver") or "/usr/bin/WebKitWebDriver"
         tauri_driver = shutil.which("tauri-driver")
