@@ -532,17 +532,20 @@ class ReactLifecycleRun:
           window.__TAURI_INTERNALS__.invoke('get_app_snapshot')
             .then(value => {
               const directMessages = value?.snapshot?.direct_messages;
-              done({available:Array.isArray(directMessages),present:Array.isArray(directMessages) && directMessages.some(dm => dm.peer_id === peerId)});
+              const peer = Array.isArray(directMessages) ? directMessages.find(dm => dm.peer_id === peerId) : undefined;
+              done({available:Array.isArray(directMessages),present:Boolean(peer),label:peer?.peer_name || ""});
             })
             .catch(() => done({available:false,present:false}));""", identity_a)
         self.record("remote_dm_backend_snapshot_available", bool(snapshot_probe.get("available")))
         self.record("remote_dm_backend_snapshot_contains_peer", bool(snapshot_probe.get("present")))
+        self.record("remote_dm_backend_snapshot_has_display_label", bool(snapshot_probe.get("label")))
         if not snapshot_probe.get("available"):
             raise DriverError("authoritative app snapshot did not return direct-message entries")
         if not snapshot_probe.get("present"):
             raise DriverError("accepted peer missing from authoritative direct-message snapshot")
+        label = str(snapshot_probe.get("label") or "")
         try:
-            remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if identity_a in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
+            remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
         except DriverError:
             self.record("remote_dm_room_row_rendered", False)
             raise
