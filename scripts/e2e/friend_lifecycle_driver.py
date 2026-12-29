@@ -615,11 +615,28 @@ class ReactLifecycleRun:
             web.quit()
         pgid, ticks = session["pgid"], session["start_ticks"]
         if group_has_owned_process(pgid, ticks):
-            os.killpg(pgid, signal.SIGTERM)
-            if not group_wait(pgid, ticks, 8):
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        try:
+            session["process"].wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            try:
                 os.killpg(pgid, signal.SIGKILL)
-                if not group_wait(pgid, ticks, 3):
-                    raise DriverError(f"{label} process group did not stop for restart")
+            except ProcessLookupError:
+                pass
+            try:
+                session["process"].wait(timeout=3)
+            except subprocess.TimeoutExpired as exc:
+                raise DriverError(f"{label} launcher process did not stop for restart") from exc
+        if group_has_owned_process(pgid, ticks):
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if not group_wait(pgid, ticks, 3):
+                raise DriverError(f"{label} process group did not stop for restart")
         self.sessions.remove(session)
         if not port_is_free(port) or not port_is_free(native_port):
             raise DriverError(f"{label} WebDriver ports remained occupied before restart")
