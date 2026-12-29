@@ -544,6 +544,13 @@ class ReactLifecycleRun:
         if not snapshot_probe.get("present"):
             raise DriverError("accepted peer missing from authoritative direct-message snapshot")
         label = str(snapshot_probe.get("label") or "")
+        render_probe = peer_b.execute_script("""const label = arguments[0];
+          const list = document.querySelector('nav.room-list');
+          const buttons = list ? Array.from(list.querySelectorAll('button')) : [];
+          return {listPresent:Boolean(list),rowCount:buttons.length,labelRendered:buttons.some(button => (button.textContent || '').includes(label))};""", label)
+        self.record("remote_dm_room_list_present", bool(render_probe.get("listPresent")))
+        self.record("remote_dm_room_list_has_rows", bool(render_probe.get("rowCount")))
+        self.record("remote_dm_room_label_initially_rendered", bool(render_probe.get("labelRendered")))
         try:
             remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
         except DriverError:
