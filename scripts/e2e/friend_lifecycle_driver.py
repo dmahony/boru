@@ -594,14 +594,27 @@ class ReactLifecycleRun:
         if saved_name.text.strip() != name:
             raise DriverError("edited profile display name did not survive process restart")
         self.record("profile_update_persisted_after_restart")
-        blocked_profile = peer_a.execute_async_script("""const done = arguments[arguments.length - 1];
-          window.__TAURI_INTERNALS__.invoke('get_peer_profile', { request: { peerId: arguments[0] } })
-            .then(value => done({relationship:value.relationship})).catch(e => done({error:String(e)}));""", identity_b)
-        if blocked_profile.get("relationship", "").casefold() != "blocked":
+        blocked_after_restart = peer_a.execute_async_script("""const done = arguments[arguments.length - 1];
+          window.__TAURI_INTERNALS__.invoke('friend_request', { args: { peerId: arguments[0], message: null } })
+            .then(() => done({ok:true})).catch(e => {
+              let code = '';
+              if (e && typeof e === 'object' && typeof e.code === 'string') code = e.code;
+              else if (typeof e === 'string') {
+                try { code = JSON.parse(e)?.code || e; } catch { code = e; }
+              }
+              done({ok:false,error:code || 'UNKNOWN'});
+            });""", identity_b)
+        if blocked_after_restart.get("ok") or "BLOCKED_PEER" not in blocked_after_restart.get("error", ""):
             raise DriverError("blocked relationship did not survive process restart")
         self.record("blocked_relationship_persisted_after_restart")
         self.click_button(peer_a, "Chats")
-        room = wait_until(lambda: next((b for b in peer_a.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if identity_b in b.text), False), "persisted DM conversation after reopen", self.deadline)
+        room = wait_until(
+            lambda: peer_a.execute_script("""const peerId = arguments[0];
+              return Array.from(document.querySelectorAll('nav.room-list button'))
+                .find(button => (button.textContent || '').includes(peerId)) || false;""", identity_b),
+            "persisted DM conversation after reopen",
+            self.deadline,
+        )
         room.click()
         wait_until(lambda: any(message in e.text for e in peer_a.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "persisted DM history after reopen", self.deadline)
         self.record("dm_history_persisted_after_restart")
