@@ -548,46 +548,19 @@ class ReactLifecycleRun:
             return peer_b.execute_script("""const label = arguments[0];
           const list = document.querySelector('nav.room-list');
           const buttons = list ? Array.from(list.querySelectorAll('button')) : [];
-          let reactDmCount = null;
-          const fiberKey = list && Object.keys(list).find(key => key.startsWith('__reactFiber$'));
-          let fiber = fiberKey ? list[fiberKey] : null;
-          while (fiber) {
-            const directMessages = fiber.memoizedProps?.snapshot?.direct_messages;
-            if (Array.isArray(directMessages)) { reactDmCount = directMessages.length; break; }
-            fiber = fiber.return;
-          }
-          return {listPresent:Boolean(list),rowCount:buttons.length,labelRendered:buttons.some(button => (button.textContent || '').includes(label)),reactDmCount};""", label)
+          return {listPresent:Boolean(list),rowCount:buttons.length,labelRendered:buttons.some(button => (button.textContent || '').includes(label))};""", label)
         render_probe = room_render_probe()
         self.record("remote_dm_room_list_present", bool(render_probe.get("listPresent")))
         self.record("remote_dm_room_list_has_rows", bool(render_probe.get("rowCount")))
         self.record("remote_dm_room_label_initially_rendered", bool(render_probe.get("labelRendered")))
-        self.record("remote_dm_react_snapshot_has_peer_initially", bool(render_probe.get("reactDmCount")))
-        try:
-            remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation on B", self.deadline, timeout=5)
-        except DriverError:
-            self.record("remote_dm_room_row_rendered_before_resync", False)
-            focus_probe = peer_b.execute_async_script("""const done = arguments[arguments.length - 1];
-              const internals = window.__TAURI_INTERNALS__;
-              if (!internals || typeof internals.invoke !== 'function') { done({snapshotCallSeen:false}); return; }
-              const originalInvoke = internals.invoke;
-              let snapshotCalls = 0;
-              internals.invoke = function(command, ...args) {
-                if (command === 'get_app_snapshot') snapshotCalls += 1;
-                return originalInvoke.call(this, command, ...args);
-              };
-              window.dispatchEvent(new Event('focus'));
-              setTimeout(() => { internals.invoke = originalInvoke; done({snapshotCallSeen:snapshotCalls > 0}); }, 1000);""")
-            self.record("remote_dm_focus_resync_snapshot_call_seen", bool(focus_probe.get("snapshotCallSeen")))
-            after_focus_probe = room_render_probe()
-            self.record("remote_dm_react_snapshot_has_peer_after_focus", bool(after_focus_probe.get("reactDmCount")))
-            try:
-                remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation after focus resync", self.deadline, timeout=30)
-            except DriverError:
-                self.record("remote_dm_room_row_rendered_after_resync", False)
-                raise
-            self.record("remote_dm_room_row_rendered_after_resync", True)
-        else:
-            self.record("remote_dm_room_row_rendered_before_resync", True)
+        remote_room = wait_until(
+            lambda: peer_b.execute_script("""const label = arguments[0];
+              return Array.from(document.querySelectorAll('nav.room-list button'))
+                .find(button => label && (button.textContent || '').includes(label)) || false;""", label),
+            "remote DM conversation on B",
+            self.deadline,
+            timeout=30,
+        )
         self.record("remote_dm_room_row_rendered", True)
         remote_room.click()
         wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "remote DM receipt on B", self.deadline, timeout=90)
