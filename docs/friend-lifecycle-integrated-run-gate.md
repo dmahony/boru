@@ -1,6 +1,6 @@
 # Friend lifecycle integrated run-gate evidence
 
-**Status: NOT ACCEPTED. Live DEBSRV UI/peer execution was not run.** This report is scoped to the integrated branch and local verification below. Component and isolated Rust test results are not live IPC, peer transport, or persistence acceptance.
+**Historical report superseded by the final exact-source acceptance recorded in `friend-lifecycle-live-e2e-evidence.md` (2026-12-29).** Its earlier local-only status remains useful provenance but is no longer the latest acceptance state. The final independent DEBSRV run passed 23/23 steps, including remote DM receipt, and completed cleanup; source `e098595cfcea2f3a7d49ed9f557d2e937b88b637`, tree `89a841198f419e2a600a5e2752c96e873c02268e`. Separate native-Iced two-peer parity is still not verified.
 
 ## Source/integration
 

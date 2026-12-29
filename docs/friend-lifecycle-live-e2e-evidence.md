@@ -1,6 +1,15 @@
 # React/Tauri friend lifecycle E2E evidence
 
-**Status: NOT ACCEPTED — live two-peer E2E was not run.** Component and isolated Rust IPC/state evidence below do not satisfy the live acceptance row.
+**Historical status superseded.** The latest exact-source DEBSRV acceptance run is recorded below; the earlier partial evidence remains retained for provenance. Component and isolated Rust IPC/state evidence in the sections below do not by themselves satisfy the live acceptance row.
+
+## Final exact-source DEBSRV acceptance (2026-12-29)
+
+A fresh isolated two-peer Tauri/WebDriver run passed all **23/23 steps**, including remote DM receipt, blocked-peer JavaScript bypass rejection, restart persistence, and owned-process cleanup. The candidate was built with `pnpm exec tauri build --debug --no-bundle` from source `e098595cfcea2f3a7d49ed9f557d2e937b88b637` (tree `89a841198f419e2a600a5e2752c96e873c02268e`); binary SHA-256: `ec90cbf49d57502a902460feef853b3fc7ac2151b44c9d218b0d4fa0005aa08b`.
+
+- Live result: `/media/4TBA/boru-build/t_278d6a5d/artifacts/friend-react-e2e-acceptance-20261229-run1/friend-react-e2e-d20b3a1c2b264c44a42a580e55c95546/result.json`
+- Focused accepted-friend persistence/subscription regression: 1/1 passed; direct-message test filter: 4/4 passed; runner unittest: 17/17 passed.
+- Owned process groups were dead, owned PIDs reaped, and all owned ports free. Protected port 1420 remained on pre-existing Python PID 132055 and was not modified.
+- This evidence is for the React/Tauri lifecycle. Separate native-Iced two-peer parity was not exercised; the Iced friend tests/build are reported in the task handoff, not inferred from this E2E.
 
 ## Latest verification (2026-12-11)
 
