@@ -200,12 +200,25 @@ pub(crate) fn maybe_stage_signed_update(
             .endpoints(vec![inputs.endpoint])?
             .build()?;
         let staged = tauri::async_runtime::block_on(async {
-            let update = updater.check().await?.ok_or_else(|| {
-                tauri_plugin_updater::Error::Network(
-                    "loopback updater returned no candidate".into(),
-                )
-            })?;
-            StagedUpdate::download(update, |_, _| {}, || {}).await
+            let update = match updater.check().await {
+                Ok(Some(update)) => update,
+                Ok(None) => {
+                    return Err(tauri_plugin_updater::Error::Network(
+                        "loopback updater returned no candidate".into(),
+                    ));
+                }
+                Err(error) => {
+                    eprintln!("BORU_DIAGNOSTICS_UPDATE_CHECK_REJECTED: {error}");
+                    return Err(error);
+                }
+            };
+            match StagedUpdate::download(update, |_, _| {}, || {}).await {
+                Ok(staged) => Ok(staged),
+                Err(error) => {
+                    eprintln!("BORU_DIAGNOSTICS_UPDATE_DOWNLOAD_REJECTED: {error}");
+                    Err(error)
+                }
+            }
         })?;
         update_supervisor::stage_signed_update(staged, &inputs.data_dir, "Boru")?;
         Ok(())

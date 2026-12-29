@@ -190,7 +190,10 @@ pub(super) fn run(data_dir_override: Option<PathBuf>) -> Result<(), SupervisorEr
     fs::create_dir_all(&data_dir)?;
     let installed_executable = env::current_exe()?;
     let user_sid = current_user_sid()?;
-    let mut journal = ActivationJournal::open(data_dir.join(ACTIVATION_FILE), INSTALLED_SLOT)?;
+    let activation_dir = data_dir.join("activation");
+    fs::create_dir_all(&activation_dir)?;
+    let mut journal =
+        ActivationJournal::open(activation_dir.join(ACTIVATION_FILE), INSTALLED_SLOT)?;
     #[cfg(all(feature = "diagnostics-test", debug_assertions))]
     let mut stage_trigger = crate::diagnostics_update_test::OneShotStageTrigger::from_environment();
 
