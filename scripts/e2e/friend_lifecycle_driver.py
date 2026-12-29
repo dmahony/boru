@@ -575,7 +575,14 @@ class ReactLifecycleRun:
         # The typed backend rejection is the security assertion.
         result = peer_a.execute_async_script("""const done = arguments[arguments.length - 1];
           window.__TAURI_INTERNALS__.invoke('friend_request', { args: { peerId: arguments[0], message: null } })
-            .then(() => done({ok:true})).catch(e => done({ok:false,error:String(e)}));""", identity_b)
+            .then(() => done({ok:true})).catch(e => {
+              let code = '';
+              if (e && typeof e === 'object' && typeof e.code === 'string') code = e.code;
+              else if (typeof e === 'string') {
+                try { code = JSON.parse(e)?.code || e; } catch { code = e; }
+              }
+              done({ok:false,error:code || 'UNKNOWN'});
+            });""", identity_b)
         if result.get("ok") or "BLOCKED_PEER" not in result.get("error", ""):
             raise DriverError("JavaScript-originated request bypass did not receive BLOCKED_PEER")
         self.record("javascript_bypass_rejected_with_blocked_peer")
