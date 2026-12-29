@@ -607,16 +607,17 @@ class ReactLifecycleRun:
         if blocked_after_restart.get("ok") or "BLOCKED_PEER" not in blocked_after_restart.get("error", ""):
             raise DriverError("blocked relationship did not survive process restart")
         self.record("blocked_relationship_persisted_after_restart")
-        self.click_button(peer_a, "Chats", prefix=True)
+        peer_b = self.restart_peer("B")
+        self.click_button(peer_b, "Chats", prefix=True)
         room = wait_until(
-            lambda: peer_a.execute_script("""const peerId = arguments[0];
+            lambda: peer_b.execute_script("""const peerId = arguments[0];
               return Array.from(document.querySelectorAll('nav.room-list button'))
-                .find(button => (button.textContent || '').includes(peerId)) || false;""", identity_b),
+                .find(button => (button.textContent || '').includes(peerId)) || false;""", identity_a),
             "persisted DM conversation after reopen",
             self.deadline,
         )
         room.click()
-        wait_until(lambda: any(message in e.text for e in peer_a.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "persisted DM history after reopen", self.deadline)
+        wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "persisted DM history after reopen", self.deadline)
         self.record("dm_history_persisted_after_restart")
 
     def restart_peer(self, label: str) -> Any:
