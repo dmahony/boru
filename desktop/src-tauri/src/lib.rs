@@ -700,10 +700,18 @@ fn run_tauri_app() {
             #[cfg(all(feature = "diagnostics-test", debug_assertions))]
             eprintln!("BORU_DIAGNOSTICS_CHILD_TRIGGER: {:?}", std::env::var_os(diagnostics_update_test::STAGE_TRIGGER_ENV));
             #[cfg(all(feature = "diagnostics-test", debug_assertions))]
-            if diagnostics_update_test::maybe_stage_signed_update(app.handle(), &data_dir)? {
-                // The launcher observes the durable activation intent and starts
-                // the candidate in a fresh supervised child. Do not load the UI.
-                std::process::exit(0);
+            match diagnostics_update_test::maybe_stage_signed_update(app.handle(), &data_dir) {
+                Ok(true) => {
+                    // The launcher observes the durable activation intent and starts
+                    // the candidate in a fresh supervised child. Do not load the UI.
+                    std::process::exit(0);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    // A rejected diagnostics-only request must not prevent the
+                    // known-good app from reaching readiness in the outer launcher.
+                    eprintln!("BORU_DIAGNOSTICS_UPDATE_STAGE_FAILED: {error:#}");
+                }
             }
             if identity::probe(&data_dir).map_err(|error| anyhow::anyhow!("identity startup probe failed: {error}"))? == StartupState::Existing {
                 let raw = std::fs::read_to_string(data_dir.join("secret_key.txt"))?;
