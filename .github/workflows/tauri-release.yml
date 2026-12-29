@@ -1,0 +1,92 @@
+name: Tauri desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag (for example v0.2.0)
+        required: true
+        type: string
+      draft:
+        description: Keep the GitHub Release as a draft
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and publish (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - name: Linux x86_64
+            runner: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+          - name: Windows x86_64
+            runner: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+          - name: macOS arm64
+            runner: macos-14
+            rust_target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Require production key gate for public releases
+        if: ${{ !inputs.draft }}
+        shell: bash
+        env:
+          PRODUCTION_READY: ${{ vars.BORU_TAURI_UPDATER_PRODUCTION_READY }}
+        run: |
+          set -eu
+          if [[ "$PRODUCTION_READY" != "true" ]]; then
+            echo "Refusing non-draft publication: install the production updater public key and matching repository secrets, then set BORU_TAURI_UPDATER_PRODUCTION_READY=true."
+            exit 1
+          fi
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.23.0
+          run_install: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          tagName: ${{ inputs.version }}
+          releaseName: ${{ inputs.version }}
+          releaseBody: "Signed Boru desktop bundles and updater metadata."
+          releaseDraft: ${{ inputs.draft }}
+          prerelease: false
+          uploadUpdaterJson: true
+          args: --target ${{ matrix.rust_target }}
