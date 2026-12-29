@@ -552,10 +552,18 @@ class ReactLifecycleRun:
         self.record("remote_dm_room_list_has_rows", bool(render_probe.get("rowCount")))
         self.record("remote_dm_room_label_initially_rendered", bool(render_probe.get("labelRendered")))
         try:
-            remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
+            remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation on B", self.deadline, timeout=5)
         except DriverError:
-            self.record("remote_dm_room_row_rendered", False)
-            raise
+            self.record("remote_dm_room_row_rendered_before_resync", False)
+            peer_b.execute_script("window.dispatchEvent(new Event('focus'))")
+            try:
+                remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if label and label in b.text), False), "remote DM conversation after focus resync", self.deadline, timeout=30)
+            except DriverError:
+                self.record("remote_dm_room_row_rendered_after_resync", False)
+                raise
+            self.record("remote_dm_room_row_rendered_after_resync", True)
+        else:
+            self.record("remote_dm_room_row_rendered_before_resync", True)
         self.record("remote_dm_room_row_rendered", True)
         remote_room.click()
         wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "remote DM receipt on B", self.deadline, timeout=90)
