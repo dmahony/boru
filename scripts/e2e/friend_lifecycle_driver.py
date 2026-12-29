@@ -527,7 +527,26 @@ class ReactLifecycleRun:
         self.record("direct_message_started_and_sent")
         # A remote receipt is required; local send success alone is not delivery.
         self.click_button(peer_b, "Chats", prefix=True)
-        remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if identity_a in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
+        snapshot_probe = peer_b.execute_async_script("""const done = arguments[arguments.length - 1];
+          const peerId = arguments[0];
+          window.__TAURI_INTERNALS__.invoke('get_app_snapshot')
+            .then(value => {
+              const directMessages = value?.snapshot?.direct_messages;
+              done({available:Array.isArray(directMessages),present:Array.isArray(directMessages) && directMessages.some(dm => dm.peer_id === peerId)});
+            })
+            .catch(() => done({available:false,present:false}));""", identity_a)
+        self.record("remote_dm_backend_snapshot_available", bool(snapshot_probe.get("available")))
+        self.record("remote_dm_backend_snapshot_contains_peer", bool(snapshot_probe.get("present")))
+        if not snapshot_probe.get("available"):
+            raise DriverError("authoritative app snapshot did not return direct-message entries")
+        if not snapshot_probe.get("present"):
+            raise DriverError("accepted peer missing from authoritative direct-message snapshot")
+        try:
+            remote_room = wait_until(lambda: next((b for b in peer_b.find_elements(self.By.CSS_SELECTOR, "nav.room-list button") if identity_a in b.text), False), "remote DM conversation on B", self.deadline, timeout=90)
+        except DriverError:
+            self.record("remote_dm_room_row_rendered", False)
+            raise
+        self.record("remote_dm_room_row_rendered", True)
         remote_room.click()
         wait_until(lambda: any(message in e.text for e in peer_b.find_elements(self.By.CSS_SELECTOR, ".messages article.message")), "remote DM receipt on B", self.deadline, timeout=90)
         self.record("remote_peer_rendered_dm_receipt")
