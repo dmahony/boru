@@ -246,10 +246,17 @@ fn run_if_triggered<T>(
 mod tests {
     use super::{
         parse_stage_inputs, run_if_triggered, selected_data_dir, validate_data_dir,
-        validate_loopback_endpoint, OneShotStageTrigger, StageInputs, DATA_DIR_ENV,
-        STAGE_TRIGGER_ENV, STAGE_TRIGGER_VALUE,
+        validate_loopback_endpoint, OneShotStageTrigger, StageInputs, DATA_DIR_ENV, ENDPOINT_ENV,
+        PUBLIC_KEY_ENV, STAGE_TRIGGER_ENV, STAGE_TRIGGER_VALUE,
     };
-    use std::{ffi::OsString, path::PathBuf, process::Command};
+    use std::{
+        ffi::OsString,
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        path::PathBuf,
+        process::Command,
+        thread,
+    };
 
     fn disposable_data_dir() -> PathBuf {
         std::env::temp_dir().join("boru-updater-test")
@@ -379,6 +386,65 @@ mod tests {
         assert!(relaunch
             .get_envs()
             .all(|(name, _)| name != STAGE_TRIGGER_ENV));
+    }
+
+    #[test]
+    fn supervised_child_request_helper() {
+        if std::env::var_os("BORU_DIAGNOSTICS_REQUEST_HELPER").is_none() {
+            return;
+        }
+        let inputs = super::read_stage_inputs(
+            std::env::var_os(STAGE_TRIGGER_ENV).expect("supervisor forwarded trigger"),
+        )
+        .expect("child parses forwarded updater inputs");
+        let address = format!("{}:{}", inputs.endpoint.host_str().unwrap(), inputs.endpoint.port().unwrap());
+        let mut stream = TcpStream::connect(address).expect("connect to loopback updater fixture");
+        let path = inputs.endpoint.path();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", inputs.endpoint.host_str().unwrap()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    }
+
+    #[test]
+    fn forwarded_trigger_reaches_child_and_makes_loopback_request() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://127.0.0.1:{}/update", listener.local_addr().unwrap().port());
+        let data_dir = std::env::temp_dir().join(format!("boru-updater-child-{}", std::process::id()));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("diagnostics_update_test::tests::supervised_child_request_helper")
+            .arg("--nocapture")
+            .env("BORU_DIAGNOSTICS_REQUEST_HELPER", "1")
+            .env(STAGE_TRIGGER_ENV, STAGE_TRIGGER_VALUE)
+            .env(PUBLIC_KEY_ENV, "ephemeral-test-public-key")
+            .env(ENDPOINT_ENV, &endpoint)
+            .env(DATA_DIR_ENV, &data_dir)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut request = None;
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
+                    let mut bytes = [0u8; 4096];
+                    let count = stream.read(&mut bytes).unwrap();
+                    request = Some(String::from_utf8_lossy(&bytes[..count]).into_owned());
+                    stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(std::time::Duration::from_millis(10)),
+                Err(error) => panic!("loopback listener failed: {error}"),
+            }
+        }
+        let status = child.wait().unwrap();
+        assert!(status.success(), "supervised-child test helper failed: {status}");
+        let request = request.expect("supervised child made an HTTP request");
+        assert!(request.starts_with("GET /update HTTP/1.1"), "{request}");
+        let _ = std::fs::remove_dir_all(data_dir);
     }
 
     #[test]
