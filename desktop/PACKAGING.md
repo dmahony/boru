@@ -4,6 +4,8 @@
 
 The Tauri bundle configuration explicitly enables Windows x86_64 NSIS and MSI installers, and Linux x86_64 DEB and AppImage artifacts. macOS is not a release target. Tauri packages the four checked-in Boru icon sizes. The React production bundle includes Lucide icon code and the pinned Twemoji SVG set; neither is fetched at runtime. No GPU driver, GStreamer, or other media codec runtime is currently part of the Tauri React desktop runtime; this UI has no native video playback feature. Do not infer Iced media feature support from this package.
 
+Keep the Tauri JavaScript API and CLI on the same minor release as the resolved Rust `tauri` crate. The current desktop toolchain pins `@tauri-apps/cli` 2.12.4 and `@tauri-apps/api` 2.12.5; the desktop lockfile resolves Rust `tauri` 2.12.7. The CLI rejects mismatched API/Rust minor releases during packaging.
+
 ## Platform prerequisites
 
 - **Windows 10/11 x86_64:** WebView2 Evergreen Runtime is required. NSIS/MSI are configured to use the WebView2 download bootstrapper when missing, so installation may require network access. Offline clean-machine installation is not guaranteed; arrange WebView2 before installing in an offline environment. Windows versions no longer serviced by Microsoft are unsupported. Windows ARM64 is not currently packaged or validated.
