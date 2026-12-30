@@ -45,8 +45,8 @@ The project provides a Rust library (`boru_core`) and a GUI application (`src/bi
 │  ┌──────────────────────────────────────────────────┐    │
 │  │                 Storage Layer                     │    │
 │  │  • SQLite `Storage` (boru.db) — core store,       │    │
-│  │    schema v29 (see `CURRENT_SCHEMA_VERSION` in    │    │
-│  │    `src/storage.rs`).                             │    │
+│  │    schema v32 (see `CURRENT_SCHEMA_VERSION` in    │    │
+│  │    `src/storage/mod.rs`).                         │    │
 │  │  • SQLite `MessageStore` (message_store.db) —     │    │
 │  │    live chat-history `messages` table.            │    │
 │  │  • JSON files — legacy read-only migration        │    │
@@ -202,14 +202,14 @@ and operator guidance.
 
 ### Storage Layer
 
-SQLite is the authoritative store. `boru.db` (schema v29, tracked by
+SQLite is the authoritative store. `boru.db` (schema v32, tracked by
 `CURRENT_SCHEMA_VERSION` in `src/storage/mod.rs`) holds durable core state;
 `message_store.db` holds live chat-message history. Legacy JSON stores are
 read-only migration inputs: their `save()` methods are deprecated no-ops.
 
 | Module | Backend | Purpose |
 |--------|---------|---------|
-| `storage` | SQLite (`boru.db`) | Durable core store: inbox/outbox envelopes, file objects, shared files, permissions, downloads, DM messages, outgoing messages, groups, rings, chat_messages (v19, used by backfill); forward-only versioned migrations (v1–v19) |
+| `storage` | SQLite (`boru.db`) | Durable core store: inbox/outbox envelopes, file objects, shared files, permissions, downloads, DM messages, outgoing messages, groups, rings, chat_messages (v19, used by backfill); forward-only versioned migrations (v1–v32) |
 | `store` | SQLite (`message_store.db`) | Live chat-message history (`messages` table) and inbox/outbox envelope storage; written by the GUI on every message |
 | `chat_history` | JSON (legacy) | One-time migration input (`migrate_legacy_json`) into `message_store.db`; `save()` is a no-op |
 | `conversations` | JSON | Conversation metadata (unread, mute, archive) — loaded at startup |

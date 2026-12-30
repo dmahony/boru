@@ -20,7 +20,7 @@ expect, and what to do if something goes wrong.
 | JSON `save()` methods | Active writes | No-ops (deprecated) |
 | GUI outgoing queue | `outbox.json` | SQLite `outgoing_messages` table (V10) |
 | `PersistenceCoordinator` | Managed periodic flushes | Removed |
-| Schema version | V2 | V29 |
+| Schema version | V2 | V32 |
 | `UserProfile` | JSON — writes disabled | JSON — still active (no SQLite equivalent) |
 | `AppSettings` | JSON — active | JSON — still active (no SQLite equivalent) |
 
@@ -95,7 +95,7 @@ sequence. Each migration runs in its own transaction and is recorded in the
 `schema_version` table. If a migration crashes mid-way, the next `open()`
 re-runs only the unapplied versions.
 
-The application starts at V1 and migrates forward through V2, V3, ..., V29.
+The application starts at V1 and migrates forward through V2, V3, ..., V32.
 See [`message-storage-design.md`](message-storage-design.md) for the full
 schema history.
 
@@ -116,7 +116,7 @@ After the first run with the new version:
 2. Check that `boru.db` has the expected schema version:
    ```sh
    sqlite3 ~/.local/share/boru/boru.db "SELECT MAX(version) FROM schema_version;"
-   # Expected: 10
+   # Expected: 32
    ```
 3. Check that your conversations, messages, and friends are still visible
    in the GUI
