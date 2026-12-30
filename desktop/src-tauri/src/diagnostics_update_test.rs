@@ -410,8 +410,9 @@ mod tests {
             inputs.endpoint.host_str().unwrap()
         )
         .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
+        let mut response = [0u8; 512];
+        let count = stream.read(&mut response).unwrap();
+        let response = String::from_utf8_lossy(&response[..count]);
         assert!(response.starts_with("HTTP/1.1 500"), "{response}");
     }
 
@@ -431,11 +432,19 @@ mod tests {
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                 .unwrap();
+            let mut request = Vec::new();
             let mut bytes = [0u8; 4096];
-            let count = stream.read(&mut bytes).expect("read updater request");
-            let request = String::from_utf8_lossy(&bytes[..count]).into_owned();
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let count = stream.read(&mut bytes).expect("read updater request");
+                if count == 0 {
+                    break;
+                }
+                request.extend_from_slice(&bytes[..count]);
+            }
             stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-            observed_tx.send((peer, request)).unwrap();
+            observed_tx
+                .send((peer, String::from_utf8_lossy(&request).into_owned()))
+                .unwrap();
         });
         ready_rx
             .recv_timeout(std::time::Duration::from_secs(2))
