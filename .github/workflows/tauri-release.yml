@@ -36,6 +36,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Validate release version against shared metadata
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          python3 scripts/check-version-metadata.py
+          python3 scripts/release-validate.py "$RELEASE_VERSION"
+
       - name: Require production key gate for public releases
         if: ${{ !inputs.draft }}
         shell: bash
