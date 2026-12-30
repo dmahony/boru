@@ -1,4 +1,8 @@
 * { box-sizing: border-box; }
+@font-face { font-family: Inter; src: url("/fonts/Inter-Regular.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: Inter; src: url("/fonts/Inter-Medium.woff2") format("woff2"); font-style: normal; font-weight: 500; font-display: swap; }
+@font-face { font-family: Inter; src: url("/fonts/Inter-SemiBold.woff2") format("woff2"); font-style: normal; font-weight: 600; font-display: swap; }
+@font-face { font-family: Inter; src: url("/fonts/Inter-Bold.woff2") format("woff2"); font-style: normal; font-weight: 700 900; font-display: swap; }
 :root { font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #eaf0f6; background: #111820; font-synthesis: none; font-size: 14px; }
 html, body, #root { width: 100%; min-width: 320px; height: 100%; min-height: 100%; margin: 0; }
 body { overflow: hidden; }
