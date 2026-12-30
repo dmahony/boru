@@ -9,7 +9,7 @@
     "active": true,
     "targets": ["nsis", "msi", "deb", "appimage"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
-    "resources": ["licenses/Inter-OFL-1.1.txt", "licenses/THIRD-PARTY-NOTICES.md"],
+    "resources": ["licenses/Boru-MIT.txt", "licenses/Boru-APACHE.txt", "licenses/Inter-OFL-1.1.txt", "licenses/Lucide-ISC.txt", "licenses/THIRD-PARTY-NOTICES.md", "licenses/JAVASCRIPT-PRODUCTION-DEPENDENCIES.json", "licenses/RUST-WORKSPACE-DEPENDENCIES.json"],
     "windows": { "webviewInstallMode": { "type": "downloadBootstrapper" } },
     "linux": { "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1", "librsvg2-2"] } }
   }

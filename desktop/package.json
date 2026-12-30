@@ -13,6 +13,8 @@
     "lint": "eslint .",
     "format": "prettier --write eslint.config.js index.html 'src/**/*.{ts,tsx,css}' tsconfig.json vite.config.ts package.json README.md",
     "format:check": "prettier --check eslint.config.js index.html 'src/**/*.{ts,tsx,css}' tsconfig.json vite.config.ts package.json README.md",
+    "generate:twemoji": "node scripts/generate-twemoji-assets.mjs",
+    "licenses:inventory": "node scripts/generate-js-license-inventory.mjs && node scripts/generate-rust-license-inventory.mjs",
     "test": "vitest run"
   },
   "dependencies": {
